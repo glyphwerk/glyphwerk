@@ -79,6 +79,23 @@ glyphwerk secret-scan .
 - **External BPS Wrapper (`glyphwerk.porter.bps`)**: Calls user-installed `flips` externally without vendoring GPLv3 code.
 - **Deterministic Bot Harness (`glyphwerk.bot`)**: Flag-aware BFS world router (`LiveFlags` + fail-closed verified script warps) + BPRE mGBA `explorer.lua`.
 
+## FAQ
+
+### Which languages and games?
+
+**Games:** Glyphwerk is built for the Gen-3 GBA engine. It ships one complete profile, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), and a template for expanded 32 MB CFRU-style builds, [`profiles/cfru_template.json`](profiles/cfru_template.json), whose addresses you fill in for your own project. Other Gen-3 games need their own profile; none has been tested yet. The mGBA bot script (`explorer.lua`) defaults to FireRed RAM addresses; other addresses can be passed in (`BOT_WRAM`).
+
+**What does not depend on the language:** pointer scanning (4-byte and unaligned XSE), free-space allocation, the binary gates (`gfx_pointers`, `rom_header`, the table guard) and version porting between base-ROM builds work on bytes and addresses, not on words.
+
+**What depends on the language:** the character table and the glyph widths.
+- The codec ([`glyphwerk/codec/pcs.py`](glyphwerk/codec/pcs.py)) has the Western Gen-3 character table built in (English, German, French, Italian, Spanish).
+- Glyph widths come from [`glyphwerk/codec/font_widths_bpre.json`](glyphwerk/codec/font_widths_bpre.json) (FireRed's Western font). `FontWidths.load(path)` accepts another width file.
+- Box limits (`windows`) and buffer widths (`buffer_max_px`) come from the game profile ([schema](docs/GAME_PROFILE_SCHEMA.md)).
+
+**Japanese:** not supported today, and we have not tested a Japanese ROM. Japanese Gen-3 ROMs use their own character table and font. Support would need a Japanese character table, Japanese glyph widths, and a way to choose table and widths per profile (today the table is fixed in the codec).
+
+**Contributions welcome:** if you want to add a profile for another game, region or language, please open an issue first and say which ROM (game code from the header at `0xAC`) it is for and where your offsets come from. Profiles contain offsets and sizes only: never attach ROMs, saves or dumped game text.
+
 ## Documentation
 - [Architecture (EN)](docs/ARCHITECTURE.md) · [Architektur (DE)](docs/ARCHITECTURE.de.md)
 - [Game Profile Schema](docs/GAME_PROFILE_SCHEMA.md)

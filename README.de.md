@@ -46,6 +46,23 @@ glyphwerk secret-scan .
 - **`glyphwerk.gates`**: `gfx_pointers`, `strcpy_safety`, `rom_header`, `text_diff`, `terminology`, `secret_scan`.
 - **`glyphwerk.bot`**: Deterministischer BFS-Weltrouter mit **Live-RAM-Flag-Auswertung (`LiveFlags`)** und fail-closed Skript-Warps + konfigurierbares BPRE-`explorer.lua` für mGBA.
 
+## FAQ
+
+### Welche Sprachen und Spiele?
+
+**Spiele:** Glyphwerk ist für die Gen-3-Engine des GBA gebaut. Es gibt ein vollständiges Profil, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), und eine Vorlage für erweiterte 32-MB-Projekte im CFRU-Stil, [`profiles/cfru_template.json`](profiles/cfru_template.json), deren Adressen man für das eigene Projekt einträgt. Andere Gen-3-Spiele brauchen ein eigenes Profil; getestet ist bisher keines. Das mGBA-Bot-Skript (`explorer.lua`) nutzt standardmäßig FireRed-RAM-Adressen; andere lassen sich übergeben (`BOT_WRAM`).
+
+**Was nicht von der Sprache abhängt:** Zeigerscan (4-Byte und unausgerichtete XSE-Zeiger), Freiraum-Vergabe, die Binär-Gates (`gfx_pointers`, `rom_header`, Tabellenbasis-Wächter) und die Portierung zwischen Basis-ROM-Ständen arbeiten mit Bytes und Adressen, nicht mit Wörtern.
+
+**Was von der Sprache abhängt:** Zeichentabelle und Zeichenbreiten.
+- Der Codec ([`glyphwerk/codec/pcs.py`](glyphwerk/codec/pcs.py)) hat die westliche Gen-3-Zeichentabelle fest eingebaut (Englisch, Deutsch, Französisch, Italienisch, Spanisch).
+- Die Zeichenbreiten kommen aus [`glyphwerk/codec/font_widths_bpre.json`](glyphwerk/codec/font_widths_bpre.json) (westliche FireRed-Schrift). `FontWidths.load(pfad)` nimmt auch eine andere Breitendatei.
+- Boxgrenzen (`windows`) und Pufferbreiten (`buffer_max_px`) kommen aus dem Spielprofil ([Schema](docs/GAME_PROFILE_SCHEMA.md)).
+
+**Japanisch:** heute nicht unterstützt, eine japanische ROM haben wir nicht getestet. Japanische Gen-3-ROMs haben eine eigene Zeichentabelle und Schrift. Nötig wären eine japanische Zeichentabelle, japanische Zeichenbreiten und eine Möglichkeit, Tabelle und Breiten je Profil zu wählen (heute ist die Tabelle im Codec fest).
+
+**Beiträge willkommen:** Wer ein Profil für ein anderes Spiel, eine andere Region oder Sprache beitragen will, öffnet bitte zuerst ein Issue und nennt die ROM (Spielcode aus dem Header bei `0xAC`) und woher die Offsets stammen. Profile enthalten nur Offsets und Größen: niemals ROMs, Spielstände oder ausgelesene Spieltexte anhängen.
+
 ## Dokumentation
 - [Architektur (DE)](docs/ARCHITECTURE.de.md) · [Architecture (EN)](docs/ARCHITECTURE.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
