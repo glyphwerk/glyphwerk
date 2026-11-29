@@ -90,7 +90,7 @@ glyphwerk secret-scan .
 **What depends on the language:** the character table and the glyph widths.
 - The codec ([`glyphwerk/codec/pcs.py`](glyphwerk/codec/pcs.py)) has the Western Gen-3 character table built in (English, German, French, Italian, Spanish).
 - Glyph widths come from [`glyphwerk/codec/font_widths_bpre.json`](glyphwerk/codec/font_widths_bpre.json) (FireRed's Western font). `FontWidths.load(path)` accepts another width file.
-- Box limits (`windows`) and buffer widths (`buffer_max_px`) come from the game profile ([schema](docs/GAME_PROFILE_SCHEMA.md)).
+- The game profile ([schema](docs/GAME_PROFILE_SCHEMA.md)) records box sizes (`windows`) and worst-case buffer widths (`buffer_max_px`). The width linter takes the box limit as an argument (`max_line_px`, CLI `--max-px`).
 
 **Japanese:** not supported today, and we have not tested a Japanese ROM. Japanese Gen-3 ROMs use their own character table and font. Support would need a Japanese character table, Japanese glyph widths, and a way to choose table and widths per profile (today the table is fixed in the codec).
 

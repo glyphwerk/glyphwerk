@@ -57,7 +57,7 @@ glyphwerk secret-scan .
 **Was von der Sprache abhängt:** Zeichentabelle und Zeichenbreiten.
 - Der Codec ([`glyphwerk/codec/pcs.py`](glyphwerk/codec/pcs.py)) hat die westliche Gen-3-Zeichentabelle fest eingebaut (Englisch, Deutsch, Französisch, Italienisch, Spanisch).
 - Die Zeichenbreiten kommen aus [`glyphwerk/codec/font_widths_bpre.json`](glyphwerk/codec/font_widths_bpre.json) (westliche FireRed-Schrift). `FontWidths.load(pfad)` nimmt auch eine andere Breitendatei.
-- Boxgrenzen (`windows`) und Pufferbreiten (`buffer_max_px`) kommen aus dem Spielprofil ([Schema](docs/GAME_PROFILE_SCHEMA.md)).
+- Das Spielprofil ([Schema](docs/GAME_PROFILE_SCHEMA.md)) hält Boxgrößen (`windows`) und maximale Pufferbreiten (`buffer_max_px`) fest. Der Breiten-Linter bekommt die Boxgrenze als Argument (`max_line_px`, CLI `--max-px`).
 
 **Japanisch:** heute nicht unterstützt, eine japanische ROM haben wir nicht getestet. Japanische Gen-3-ROMs haben eine eigene Zeichentabelle und Schrift. Nötig wären eine japanische Zeichentabelle, japanische Zeichenbreiten und eine Möglichkeit, Tabelle und Breiten je Profil zu wählen (heute ist die Tabelle im Codec fest).
 
