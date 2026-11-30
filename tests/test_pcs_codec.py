@@ -1,4 +1,5 @@
 """Unit tests for glyphwerk.codec.pcs (lossless Gen-3 PCS codec)."""
+
 from glyphwerk.codec.pcs import decode, encode
 
 
@@ -31,8 +32,8 @@ def test_control_codes_fc_fd_raw_roundtrip():
     text = "[#FC0106]Wichtig![#FC0108]\\nHallo [#FD01], [#FD04]!"
     raw, bad = encode(text)
     assert bad == []
-    assert b"\xFC\x01\x06" in raw
-    assert b"\xFD\x01" in raw
+    assert b"\xfc\x01\x06" in raw
+    assert b"\xfd\x01" in raw
     assert decode(raw) == text
 
 
@@ -40,3 +41,11 @@ def test_unencodable_characters_reported():
     raw, bad = encode("Hallo 🚀 Welt")
     assert "🚀" in bad
     assert decode(raw) == "Hallo  Welt"
+
+
+def test_western_romance_letters_roundtrip():
+    """Every accented letter in the PCS table (issue #29) must round-trip losslessly."""
+    text = "¿Señor? ¡Œuvre! À la française, già, niño"
+    raw, bad = encode(text)
+    assert bad == []
+    assert decode(raw) == text
