@@ -25,7 +25,12 @@ def _cmd_encode(args: argparse.Namespace) -> int:
 
 
 def _cmd_decode(args: argparse.Namespace) -> int:
-    raw = bytes.fromhex(args.hex.replace(" ", ""))
+    hex_text = args.hex.replace(" ", "")
+    try:
+        raw = bytes.fromhex(hex_text)
+    except ValueError:
+        print(f"error: not valid hex: {hex_text}", file=sys.stderr)
+        return 2
     print(decode(raw))
     return 0
 
