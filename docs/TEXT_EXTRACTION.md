@@ -36,6 +36,24 @@ glyphwerk extract game.gba --out private/catalog.json --min-offset 0x100000
 `--min-offset` and `--max-offset` restrict targets when a ROM keeps code and
 data in separate regions. Offsets accept decimal or `0x` notation.
 
+### Budgets: source bytes or table slots
+
+By default `max_bytes` is the original string length including the terminator.
+Name tables usually pad short entries with `0x00`, so a longer German name may
+still fit in place. `--budget slot` extends the budget over a pure zero run up
+to the next accepted string, capped by `--slot-cap` (default 255):
+
+```bash
+glyphwerk extract game.gba --out private/catalog.json --manifest private/pointers.json --budget slot
+```
+
+The extension is only used when every byte between the two strings is `0x00`
+and the next byte starts another accepted string. Any other gap keeps the
+source length. Both numbers stay visible: the catalog stores the chosen
+`max_bytes`, the manifest stores `byte_length` and `inplace_budget` next to the
+pointer sites. Review the boundary once per table; switch back to `source` for
+a ROM where the zero runs are not padding.
+
 ## Pointer shapes
 
 | Kind | Evidence |
@@ -67,6 +85,7 @@ references later:
       "id": "str.172315",
       "offset": 1516309,
       "byte_length": 54,
+      "inplace_budget": 54,
       "sites": [
         {"offset": 1269764, "kind": "xse_loadpointer", "aligned": false}
       ]
@@ -76,9 +95,10 @@ references later:
 ```
 
 Catalog ids are `str.<hex offset>` and stay stable for one ROM build. The
-catalog's `max_bytes` is the original byte length including the terminator, so
-`glyphwerk l10n check` reports every translation that would grow past its
-in-place slot. A relocation plan can relax that budget later.
+catalog's `max_bytes` is the chosen in-place budget (source length by default,
+or the padded slot with `--budget slot`), so `glyphwerk l10n check` reports
+every translation that would grow past it. A relocation plan can relax that
+budget later.
 
 Use `--no-dedupe` when two identical strings need different translations by
 context; the manifest still lists one entry per pointer target.

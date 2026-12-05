@@ -117,6 +117,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         max_offset=args.max_offset,
         pointer_kinds=kinds,
         allow_inner=args.allow_inner,
+        budget=args.budget,
+        slot_cap=args.slot_cap,
     )
     Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n",
                               encoding="utf-8", newline="\n")
@@ -378,6 +380,10 @@ def build_parser() -> argparse.ArgumentParser:
     pext.add_argument("--pointer-kinds", help="comma-separated subset of: " + ", ".join(extract.POINTER_KINDS))
     pext.add_argument("--allow-inner", action="store_true",
                       help="also keep targets that start inside another string (review them manually)")
+    pext.add_argument("--budget", choices=["source", "slot"], default="source",
+                      help="source: original bytes only; slot: also zero padding up to the next string")
+    pext.add_argument("--slot-cap", type=int, default=255,
+                      help="slot budget: maximum bytes to claim (default: 255)")
     pext.add_argument("--no-dedupe", action="store_true", help="keep one entry per pointer target")
     pext.set_defaults(func=_cmd_extract)
 

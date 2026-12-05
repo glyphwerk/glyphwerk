@@ -140,6 +140,49 @@ def test_cli_writes_catalog_and_manifest(tmp_path, synthetic_rom):
     assert data["pointer_targets"] > 0
 
 
+def test_slot_budget_claims_zero_padding_up_to_next_string():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Alpha")   # 6 bytes, ends 0x206
+    _put_string(rom, 0x20A, "Beta")    # 5 bytes, ends 0x20F
+    _put_string(rom, 0x20F, "Gamma")   # adjacent to Beta
+    _put_pointer(rom, 0x400, 0x200)
+    _put_pointer(rom, 0x404, 0x20A)
+    _put_pointer(rom, 0x408, 0x20F)
+
+    source = {entry["source"]: entry for entry in extract.extract_rom(rom).catalog["entries"]}
+    assert source["Alpha"]["max_bytes"] == 6
+    assert source["Beta"]["max_bytes"] == 5
+
+    slots = {entry["source"]: entry for entry in
+             extract.extract_rom(rom, budget="slot").catalog["entries"]}
+    assert slots["Alpha"]["max_bytes"] == 0x20A - 0x200
+    assert slots["Beta"]["max_bytes"] == 0x20F - 0x20A  # no zero gap, no growth
+    assert slots["Gamma"]["max_bytes"] == 6
+
+    capped = {entry["source"]: entry for entry in
+              extract.extract_rom(rom, budget="slot", slot_cap=8).catalog["entries"]}
+    assert capped["Alpha"]["max_bytes"] == 8
+
+
+def test_slot_budget_requires_a_pure_zero_gap():
+    strings = [
+        extract.ExtractedString(offset=0x200, byte_length=6, text="Alpha", sites=()),
+        extract.ExtractedString(offset=0x20A, byte_length=5, text="Beta", sites=()),
+    ]
+    rom = bytearray(0x1000)
+    assert [s.inplace_budget for s in extract.slot_budgets(rom, strings)] == [10, 5]
+    rom[0x208] = 0x01
+    assert [s.inplace_budget for s in extract.slot_budgets(rom, strings)] == [6, 5]
+
+
+def test_budget_argument_validation(synthetic_rom):
+    with pytest.raises(ValueError, match="budget"):
+        extract.extract_rom(synthetic_rom.rom, budget="big")
+    with pytest.raises(ValueError, match="slot_cap"):
+        extract.extract_rom(synthetic_rom.rom, budget="slot", slot_cap=1)
+
+
 def test_inner_starts_are_skipped_by_default():
     rom = bytearray(0x1000)
     rom[0x1FF] = 0xFF

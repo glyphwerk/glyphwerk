@@ -53,6 +53,12 @@ class ExtractedString:
     byte_length: int
     text: str
     sites: tuple[PointerSite, ...]
+    budget: int = 0
+
+    @property
+    def inplace_budget(self) -> int:
+        """Bytes available at the original offset (source length unless slot mode)."""
+        return self.budget or self.byte_length
 
 
 @dataclass
@@ -257,6 +263,40 @@ def read_strict_pcs(
     return None
 
 
+def slot_budgets(
+    rom: bytes | bytearray,
+    strings: list[ExtractedString],
+    *,
+    cap: int = 255,
+) -> list[ExtractedString]:
+    """Extend each budget over zero padding up to the next accepted string.
+
+    Text tables pad short entries with ``0x00``. That padding is free space for
+    a longer translation as long as the next string stays intact. Only a run of
+    zero bytes that ends exactly at another accepted string qualifies; any other
+    gap keeps the source length, so the default remains conservative.
+    """
+    ordered = sorted(strings, key=lambda string: string.offset)
+    out = []
+    for index, string in enumerate(ordered):
+        budget = string.byte_length
+        if index + 1 < len(ordered):
+            next_offset = ordered[index + 1].offset
+            end = string.offset + string.byte_length
+            if string.offset < next_offset and end <= next_offset:
+                gap = rom[end:next_offset]
+                if gap and all(byte == 0x00 for byte in gap):
+                    budget = min(next_offset - string.offset, max(string.byte_length, cap))
+        out.append(ExtractedString(
+            offset=string.offset,
+            byte_length=string.byte_length,
+            text=string.text,
+            sites=string.sites,
+            budget=budget,
+        ))
+    return out
+
+
 def _merge_duplicates(strings: list[ExtractedString]) -> list[ExtractedString]:
     grouped: dict[str, list[ExtractedString]] = {}
     for string in strings:
@@ -270,6 +310,7 @@ def _merge_duplicates(strings: list[ExtractedString]) -> list[ExtractedString]:
             byte_length=max(string.byte_length for string in group),
             text=text,
             sites=sites,
+            budget=max(string.inplace_budget for string in group),
         ))
     return sorted(merged, key=lambda string: string.offset)
 
@@ -287,6 +328,8 @@ def extract_rom(
     max_offset: int | None = None,
     pointer_kinds: tuple[str, ...] | None = None,
     allow_inner: bool = False,
+    budget: str = "source",
+    slot_cap: int = 255,
 ) -> Extraction:
     """Extract strings and build a schema-v1 catalog plus a pointer-site manifest."""
     if not rom:
@@ -308,6 +351,10 @@ def extract_rom(
         raise ValueError(f"Unknown pointer kinds: {', '.join(sorted(unknown))}")
     if not selected:
         raise ValueError("At least one pointer kind is required")
+    if budget not in {"source", "slot"}:
+        raise ValueError("budget must be 'source' or 'slot'")
+    if slot_cap < 2:
+        raise ValueError("slot_cap must be at least 2")
 
     targets = discover_pointer_targets(rom, min_offset=min_offset, max_offset=hi)
     accepted: list[ExtractedString] = []
@@ -337,6 +384,8 @@ def extract_rom(
         text, byte_length = parsed
         accepted.append(ExtractedString(offset=target, byte_length=byte_length, text=text, sites=tuple(sites)))
 
+    if budget == "slot" and accepted:
+        accepted = slot_budgets(rom, accepted, cap=slot_cap)
     strings = _merge_duplicates(accepted) if dedupe else accepted
     duplicates = len(accepted) - len(strings)
 
@@ -349,7 +398,7 @@ def extract_rom(
             "target": "",
             "category": "rom_text",
             "context": f"ROM text; {len(string.sites)} pointer site(s): {', '.join(kinds)}",
-            "max_bytes": string.byte_length,
+            "max_bytes": string.inplace_budget,
             "pointer_sites": len(string.sites),
         })
 
@@ -358,6 +407,7 @@ def extract_rom(
             "id": entry["id"],
             "offset": string.offset,
             "byte_length": string.byte_length,
+            "inplace_budget": string.inplace_budget,
             "sites": [site.as_dict() for site in string.sites],
         }
         for entry, string in zip(entries, strings, strict=True)
