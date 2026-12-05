@@ -81,6 +81,7 @@ glyphwerk secret-scan .
 - **Zero-Dependency Gen-3 PCS Codec (`glyphwerk.codec.pcs`)**: Full EN/DE/FR/IT/ES character map, `FC` argument-length awareness, `FD`/`F7`/`F8`/`F9` tokens, `\p` vs `\pk\mn` protection, `[#HHHH]` lossless raw-byte roundtrip.
 - **Pixel-Accurate Width Linter & Balanced Wrapper (`glyphwerk.codec.width`, `glyphwerk.porter.dex_wrap`)**: Uses BPRE advance widths + worst-case buffer expansion (`FD xx`), plus optimal balanced N-line wrapping (e.g. `<= 230 px` for Pokédex boxes).
 - **In-Place-First Relocator with Graphic & Table Guards (`glyphwerk.rom`)**: Protects preceding `0xFF` terminators (`+2 B`), locks all referenced GBA BIOS `0x10` LZ77 streams (`graphic_lock_ranges`), detects Thumb `ldr`+`lsls`/`adds` table-base literals (`table_guard`), tracks both 4B-aligned and unaligned XSE script pointers, and supports fail-closed pointer lock lists.
+- **Conservative ROM text extraction (CLI `glyphwerk extract`)**: invert aligned and XSE pointers into a private catalog and pointer-site manifest, with strict PCS validation, control-code argument lengths, boundary checks, byte-share filtering and deduplication. The output stays in your project; Glyphwerk ships no game text. See [Text extraction](docs/TEXT_EXTRACTION.md).
 - **Translator Exchange via gettext PO and XLIFF 2.0 (`glyphwerk.l10n`, CLI `glyphwerk l10n`)**: export a catalog to PO or XLIFF for Weblate, Crowdin, Lokalise, Phrase, memoQ, Trados or Poedit, import it back with source-drift protection, and check every string for encodability, control-code parity, window width and lines per page, and in-place byte budget, with GitHub annotations and coverage. A local review workshop (`glyphwerk l10n review`) lets a team edit, comment and approve AI drafts with live checks, style rules and two-person consensus; `glyphwerk l10n stats` reports progress and achievements as JSON, an HTML page and a badge. See [Localization pipeline](docs/LOCALIZATION_PIPELINE.md).
 - **Hard Binary Quality Gates (`glyphwerk.gates`)**:
   - `gfx_pointers`: zero retargeted pointer-like words inside LZ77 graphic blocks
@@ -111,6 +112,7 @@ glyphwerk secret-scan .
 ## Documentation
 - [Architecture (EN)](docs/ARCHITECTURE.md) · [Architektur (DE)](docs/ARCHITECTURE.de.md)
 - [Game Profile Schema](docs/GAME_PROFILE_SCHEMA.md)
+- [Text extraction: pointer-referenced PCS strings](docs/TEXT_EXTRACTION.md)
 - [Localization pipeline: PO exchange and game checks](docs/LOCALIZATION_PIPELINE.md)
 - [Agent skills for Claude Code, Codex and others](docs/AGENT_SKILLS.md)
 - [Graphics: manifest, PNG round trip and labels in the game font](docs/GRAPHICS.md)

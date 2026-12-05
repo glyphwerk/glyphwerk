@@ -52,6 +52,7 @@ glyphwerk secret-scan .
 ## Kernmodule
 - **`glyphwerk.codec`**: Verlustfreier Gen-3-PCS-Encoder/Decoder (`\p` vs. `\pk\mn`, `FC`-Argumentlängen, `FD`/`F7`/`F8`/`F9`, `[#HHHH]`) + pixelgenauer Breiten-Linter (`font_widths_bpre.json`).
 - **`glyphwerk.rom`**: 4B- & unausgerichteter XSE-Zeigerscanner, fail-closed Zeigersperrliste, `0xFF`-Pool-Relokator (`+2 B`-Terminatorschutz, LZ77-`graphic_lock_ranges`, Zeigerketten-Schutz) und Thumb-Tabellenbasis-Wächter (`table_guard`).
+- **`glyphwerk.extract`**: Konservative ROM-Textextraktion über ausgerichtete und XSE-Zeiger: strikte PCS-Prüfung, Steuercode-Argumentlängen, Wortgrenzen, Byteanteil-Filter, Deduplizierung und ein lokales Zeigerstellen-Manifest. Die Ausgabe bleibt im privaten Projekt; Glyphwerk liefert keine Spieltexte mit.
 - **`glyphwerk.porter`**: Versions-Anker-Matcher (`anchor_match`), optimal balancierter N-Zeilen-Umbruch (`dex_wrap`), EN-geguardeter Tabellen-Patcher (`tables`) und externer `flips`-BPS-Wrapper (`bps`, ohne GPLv3-Binärdatei im Repo).
 - **`glyphwerk.gfx`**: Reiner Python-LZ77-Codec (GBA BIOS Typ `0x10`) und 4bpp-Kachel-Audit.
 - **`glyphwerk.gates`**: `gfx_pointers`, `strcpy_safety`, `rom_header`, `text_diff`, `terminology`, `secret_scan`.
@@ -79,6 +80,7 @@ glyphwerk secret-scan .
 - [Byteguards und native Textprüfung](docs/GUARDED_RELEASE.md)
 - [Spiel- und Sprachprofile planen](docs/LANGUAGE_PROFILES.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
+- [Text extrahieren: zeigerreferenzierte PCS-Strings (EN)](docs/TEXT_EXTRACTION.md): Katalog und Zeigerstellen-Manifest aus dem ROM, mit strikter Validierung und Deduplizierung; die Ausgabe gehört ins private Projekt.
 - [Übersetzungs-Pipeline: PO-Austausch und Spielprüfungen (EN)](docs/LOCALIZATION_PIPELINE.md): Kataloge als gettext-PO oder XLIFF 2.0 für Weblate, Crowdin, Phrase, memoQ, Trados oder Poedit, Rückimport mit Schutz vor geänderten Quelltexten, Prüfung jeder Zeile auf Zeichensatz, Steuercodes, Fensterbreite, Zeilen pro Seite und Bytebudget. Dazu eine lokale Review-Werkstatt (`glyphwerk l10n review`) mit Live-Prüfung, Stilregeln und Freigabe durch zwei Personen sowie Fortschritt und Erfolge mit `glyphwerk l10n stats`.
 - [KI-Entwürfe mit eigenem Abo oder eigener API (EN)](docs/AI_PROVIDERS.md): Claude Code, Codex oder Gemini CLI oder eine API; Modell je Rolle selbst wählen, Kostenbremse und Kontingent-Stopp; jeder Entwurf wird geprüft und bleibt bis zur menschlichen Bestätigung markiert.
 - [Gesammelte Erkenntnisse & Fehlerklassen](docs/ERKENNTNISSE.md)
