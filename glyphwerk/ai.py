@@ -47,9 +47,10 @@ from glyphwerk import l10n
 from glyphwerk.codec.width import FontWidths
 from glyphwerk.glossary import TermBase
 from glyphwerk.profile import GameProfile
+from glyphwerk.review import StyleRules, style_findings
 
 PROVIDER_KINDS = {"cli", "anthropic", "openai"}
-STRATEGIES = {"priority", "spread"}
+STRATEGIES = {"priority", "spread", "quota"}
 
 
 class BudgetExceeded(RuntimeError):
@@ -177,6 +178,22 @@ class Budget:
                 return f"{account_key}: {window} quota at {used}% (stop at {limit}%)"
         return None
 
+    def quota_load(self, account_key: str, week: float | None = None, five: float | None = None) -> float | None:
+        """How close ``account_key`` is to its stop threshold, 0.0 (fresh) to 1.0 (stop); None without data."""
+        if not self.quota_file:
+            return None
+        data = json.loads(Path(self.quota_file).read_text(encoding="utf-8"))
+        account = next((a for a in data.get("accounts", []) if a.get("key") == account_key), None)
+        if account is None:
+            return None
+        loads = []
+        for window, limit in (("week", self.stop_at_week_percent if week is None else week),
+                              ("five", self.stop_at_five_percent if five is None else five)):
+            used = (account.get(window) or {}).get("used")
+            if isinstance(used, (int, float)):
+                loads.append(used / (limit if limit else 100.0))
+        return max(loads) if loads else None
+
 
 class Router:
     """Sends prompts along a role's provider chain (see module docstring). Thread-safe."""
@@ -204,6 +221,15 @@ class Router:
                                             spec.get("stop_at_five_percent"))
         return None
 
+    def _quota_key(self, name: str) -> tuple[int, float]:
+        """Subscriptions with the most headroom first; providers without quota data after them, in chain order."""
+        spec = self.specs[name]
+        load = None
+        if spec.get("quota_account"):
+            load = self.budget.quota_load(spec["quota_account"], spec.get("stop_at_week_percent"),
+                                          spec.get("stop_at_five_percent"))
+        return (1, 0.0) if load is None else (0, load)
+
     def _acquire(self, tried: set[str], prompt: str) -> str:
         with self._cond:
             while True:
@@ -219,7 +245,9 @@ class Router:
                     else:
                         free.append(name)
                 if free:
-                    if self.strategy == "spread":
+                    if self.strategy == "quota":
+                        free.sort(key=self._quota_key)
+                    elif self.strategy == "spread":
                         free.sort(key=lambda n: (self.usage[n]["calls"] + self._busy[n])
                                   / self.specs[n].get("instances", 1))
                     name = free[0]
@@ -300,14 +328,30 @@ def parse_answer(text: str) -> dict[str, str]:
             if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("target"), str)}
 
 
+def style_prompt(style: StyleRules | None) -> str:
+    """The team's style rules as instructions, so drafts start out the way reviewers want them."""
+    if style is None:
+        return ""
+    lines = []
+    if style.max_sentence_words:
+        lines.append(f"Keep sentences at most {style.max_sentence_words} words.")
+    for _regex, pattern, hint in style.avoid:
+        lines.append(f"Avoid /{pattern}/" + (f": {hint}" if hint else "."))
+    for regex, replacement, hint in style.prefer:
+        lines.append(f"Prefer {replacement!r} over /{regex.pattern}/" + (f": {hint}" if hint else "."))
+    return (" House style from the review team: " + " ".join(lines)) if lines else ""
+
+
 def build_prompt(batch: list[dict], catalog: dict, profile: GameProfile, termbase: TermBase | None,
-                 feedback: dict[str, list[str]] | None = None) -> tuple[str, str]:
+                 feedback: dict[str, list[str]] | None = None, style: StyleRules | None = None) -> tuple[str, str]:
     language = catalog.get("language", "the target language")
     system = (
         f"You translate video game text from {catalog.get('source_language', 'en')} into {language}. "
         "Keep every control code exactly: {PLAYER}, {BUFFER1}, [#..] and other brace or bracket codes. "
         "\\n starts a new line, \\l scrolls, \\p starts a new page; you may move line breaks to fit the window. "
-        "Write natural, idiomatic dialogue, not a literal gloss. Use official terms where given. "
+        "Write natural, idiomatic dialogue, not a literal gloss: short sentences, the way people talk. "
+        "Use official terms where given."
+        + style_prompt(style) + " "
         'Answer with a JSON list only: [{"id": "...", "target": "..."}].'
     )
     items = []
@@ -345,7 +389,7 @@ class SuggestResult:
 def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "translate",
             glossary: list[dict] | None = None, ids: list[str] | None = None, limit: int | None = None,
             batch_size: int = 20, dry_run: bool = False, budget: Budget | None = None,
-            fonts: FontWidths | None = None, parallel: int = 1) -> SuggestResult:
+            fonts: FontWidths | None = None, parallel: int = 1, style: StyleRules | None = None) -> SuggestResult:
     l10n.validate_catalog(catalog)
     validate_config(config)
     budget = budget or Budget()
@@ -358,7 +402,7 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
     todo = [e for e in merged["entries"] if (e["id"] in wanted if wanted else not e.get("target"))][:limit]
     batches = [todo[i:i + batch_size] for i in range(0, len(todo), batch_size)]
     if dry_run:
-        chars = sum(len("".join(build_prompt(b, merged, profile, termbase))) for b in batches)
+        chars = sum(len("".join(build_prompt(b, merged, profile, termbase, style=style))) for b in batches)
         return SuggestResult(merged, [], {}, 0, chars, len(batches), router.usage)
     accepted, rejected, provenance = set(), {}, {}
     lock = threading.Lock()
@@ -366,8 +410,8 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
     def run(batch: list[dict]) -> None:
         feedback: dict[str, list[str]] = {}
         pending = batch
-        for _attempt in range(2):
-            system, prompt = build_prompt(pending, merged, profile, termbase, feedback)
+        for attempt in range(2):
+            system, prompt = build_prompt(pending, merged, profile, termbase, feedback, style)
             provider, answers = router.call(system, prompt)
             retry = []
             for entry in pending:
@@ -378,6 +422,9 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
                     continue
                 findings = [f for f in l10n.check_entry({**entry, "target": draft}, profile, fonts, termbase)
                             if f.severity == "error"]
+                if not findings and style is not None and attempt == 0:
+                    # style is a soft rule: one redraft with the hints, then the draft is taken as it is
+                    findings = style_findings(entry["id"], draft, style)
                 if findings:
                     feedback[entry["id"]] = [f"{f.code}: {f.message}" for f in findings]
                     retry.append(entry)
