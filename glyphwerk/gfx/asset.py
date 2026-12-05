@@ -200,6 +200,8 @@ def import_image(rom: bytes, asset: Asset, image: IndexedImage) -> list[dict]:
     if max(image.pixels) >= asset.colours:
         raise ValueError(f"{asset.name}: palette index {max(image.pixels)} does not exist in {asset.bpp}bpp")
     tiles = encode_tiles(image.pixels, asset.bpp, asset.width_tiles, asset.height_tiles)
+    if tiles == data[:len(tiles)]:
+        return []  # same pixels: never rewrite stored bytes just because another compressor would pack them differently
     if asset.compression == "lz77":
         new = compress_lz77(tiles + data[len(tiles):], vram_safe=True)
         room = len(stored)

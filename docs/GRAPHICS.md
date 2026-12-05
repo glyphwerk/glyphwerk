@@ -52,6 +52,8 @@ Import writes nothing when:
 - the ROM bytes do not match `source_sha256`,
 - the recompressed data does not fit where the original was stored, plus free `capacity`. Moving data elsewhere needs relocation and a pointer update, which this tool deliberately does not do.
 
+If the pixels did not change, import writes nothing, even when another compressor packed the original differently. Glyphwerk's LZ77 writer is VRAM-safe; on a real FireRed-engine ROM it reproduced a 1,501-byte compressed block byte for byte, and a one-pixel edit fit into the block's 3 bytes of alignment padding (`capacity`) without touching the next block.
+
 The result is an operations file with `input_sha256`, `output_sha256` and byte-guarded `ops`, the same format as every other Glyphwerk change. It goes through `glyphwerk operations` and the release gates like any text change.
 
 Only indexed PNGs are read (colour type 3, 1/2/4/8 bit). An image saved as RGB is refused instead of being guessed back into palette indices.

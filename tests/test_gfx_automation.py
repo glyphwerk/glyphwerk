@@ -203,3 +203,15 @@ def test_cli_describe_export_import_label(tmp_path, capsys):
     assert main(["gfx", "import", *common, "--name", "caption", "--png", str(labelled), "--out", str(ops)]) == 0
     assert json.loads(capsys.readouterr().out)["ops"] >= 1
     assert main(["operations", "--base", str(tmp_path / "game.gba"), "--operations", str(ops)]) in (0, 1)
+
+
+def test_unchanged_pixels_never_rewrite_foreign_compression():
+    _, raw = tiles_pattern(2, 1)
+    literal = bytearray(b"\x10" + len(raw).to_bytes(3, "little"))  # literal-only LZ77, as another tool might write
+    for i in range(0, len(raw), 8):
+        literal += b"\x00" + raw[i:i + 8]
+    rom = bytearray(0x1000)
+    rom[0x400:0x400 + len(literal)] = literal
+    item = gfx.Asset("other", 0x400, 4, 2, 1, "lz77")
+    image = gfx.export_image(bytes(rom), item)
+    assert gfx.import_image(bytes(rom), item, image) == []
