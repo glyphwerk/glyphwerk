@@ -263,30 +263,40 @@ def read_strict_pcs(
     return None
 
 
+def _next_pcs_start(rom: bytes | bytearray, start: int, *, cap: int) -> int | None:
+    """Return the first valid PCS string after a zero run beginning at ``start``."""
+    limit = min(len(rom), start + cap)
+    position = start
+    while position < limit and rom[position] == 0x00:
+        position += 1
+    if position == start or position >= len(rom):
+        return None
+    if read_strict_pcs(rom, position, min_letters=1, min_core_share=0.0, max_bytes=cap) is None:
+        return None
+    return position
+
+
 def slot_budgets(
     rom: bytes | bytearray,
     strings: list[ExtractedString],
     *,
     cap: int = 255,
 ) -> list[ExtractedString]:
-    """Extend each budget over zero padding up to the next accepted string.
+    """Extend each budget over zero padding up to the next valid string.
 
     Text tables pad short entries with ``0x00``. That padding is free space for
-    a longer translation as long as the next string stays intact. Only a run of
-    zero bytes that ends exactly at another accepted string qualifies; any other
-    gap keeps the source length, so the default remains conservative.
+    a longer translation as long as the next string stays intact. Only a pure
+    zero run that ends exactly at a valid PCS string qualifies, so table entries
+    that are not pointer targets still bound the slot. Any other gap keeps the
+    source length, so the default remains conservative.
     """
-    ordered = sorted(strings, key=lambda string: string.offset)
     out = []
-    for index, string in enumerate(ordered):
+    for string in strings:
         budget = string.byte_length
-        if index + 1 < len(ordered):
-            next_offset = ordered[index + 1].offset
-            end = string.offset + string.byte_length
-            if string.offset < next_offset and end <= next_offset:
-                gap = rom[end:next_offset]
-                if gap and all(byte == 0x00 for byte in gap):
-                    budget = min(next_offset - string.offset, max(string.byte_length, cap))
+        end = string.offset + string.byte_length
+        next_start = _next_pcs_start(rom, end, cap=cap)
+        if next_start is not None and next_start > end:
+            budget = min(next_start - string.offset, max(string.byte_length, cap))
         out.append(ExtractedString(
             offset=string.offset,
             byte_length=string.byte_length,

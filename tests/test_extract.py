@@ -171,9 +171,23 @@ def test_slot_budget_requires_a_pure_zero_gap():
         extract.ExtractedString(offset=0x20A, byte_length=5, text="Beta", sites=()),
     ]
     rom = bytearray(0x1000)
+    rom[0x20A:0x20F] = encode("Beta", terminate=True)[0]
     assert [s.inplace_budget for s in extract.slot_budgets(rom, strings)] == [10, 5]
-    rom[0x208] = 0x01
+    rom[0x208:0x20A] = b"\xFC\x7F"  # unknown control code: not a string start
     assert [s.inplace_budget for s in extract.slot_budgets(rom, strings)] == [6, 5]
+
+
+def test_slot_budget_stops_at_an_unreferenced_table_entry():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Alpha")
+    _put_string(rom, 0x208, "Mid")   # valid string, no pointer of its own
+    _put_string(rom, 0x212, "Beta")
+    _put_pointer(rom, 0x400, 0x200)
+
+    entries = {entry["source"]: entry for entry in
+               extract.extract_rom(rom, budget="slot").catalog["entries"]}
+    assert entries["Alpha"]["max_bytes"] == 0x208 - 0x200
 
 
 def test_budget_argument_validation(synthetic_rom):
