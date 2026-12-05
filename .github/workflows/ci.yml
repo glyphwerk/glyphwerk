@@ -26,6 +26,8 @@ jobs:
         run: pytest -v
       - name: Run synthetic end-to-end demo
         run: python examples/minimal_synthetic_demo/run_demo.py
+      - name: Run synthetic ROM-hack onboarding and port demo
+        run: python examples/romhack_demo/run_demo.py
       - name: Check the example translation catalog
         run: glyphwerk l10n check --catalog examples/l10n/catalog.json --profile profiles/firered_bpre.json --format github
       - name: Progress report for the example catalog

@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, glossary, l10n, language, review, stats
+from glyphwerk import __version__, ai, glossary, l10n, language, onboard, review, stats
 from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
@@ -101,6 +102,55 @@ def _cmd_secret_scan(args: argparse.Namespace) -> int:
         print(f"RED [{f.rule}] {f.path}: {f.detail}")
     print(f"[secret-scan] path={args.path} findings={len(findings)} -> {'RED' if findings else 'GREEN'}")
     return 1 if findings else 0
+
+
+def _write_new_text(path: Path, text: str, *, force: bool) -> None:
+    mode = "w" if force else "x"
+    with path.open(mode, encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def _default_profile_id(rom_path: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(rom_path).stem).strip("._-").lower()
+    return f"{stem or 'rom'}_draft"
+
+
+def _cmd_onboard(args: argparse.Namespace) -> int:
+    rom = Path(args.rom).read_bytes()
+    profile_id = args.profile_id or _default_profile_id(args.rom)
+    title = args.title or f"Draft profile for {Path(args.rom).name}"
+    result = onboard.draft_profile(
+        rom,
+        profile_id=profile_id,
+        title=title,
+        min_run_bytes=args.min_run_bytes,
+    )
+    out = Path(args.out)
+    report_path = Path(args.report) if args.report else None
+    if report_path is not None and report_path.resolve() == out.resolve():
+        raise ValueError("--out and --report must be different files")
+    targets = [out] + ([report_path] if report_path is not None else [])
+    if not args.force:
+        existing = [str(path) for path in targets if path.exists()]
+        if existing:
+            raise ValueError(f"refusing to overwrite existing file(s): {', '.join(existing)} (use --force)")
+    _write_new_text(out, json.dumps(result.profile, indent=2) + "\n", force=args.force)
+    if report_path is not None:
+        _write_new_text(report_path, json.dumps(result.report, indent=2) + "\n", force=args.force)
+    print(json.dumps({
+        "ok": True,
+        "profile_id": result.profile["profile_id"],
+        "status": result.profile["status"],
+        "out": str(out),
+        "report": str(report_path) if report_path is not None else None,
+        "rom_size_bytes": result.report["rom"]["size_bytes"],
+        "game_code": result.report["rom"]["game_code"],
+        "free_space_runs": result.report["free_space"]["runs"],
+        "pcs_candidates": result.report["pcs_candidates"]["candidates"],
+        "referenced_lz77_streams": result.report["lz77"]["referenced_valid_streams"],
+        "xse_loadpointer_candidates": result.report["pointers"]["xse_loadpointer_candidates"],
+    }))
+    return 0
 
 
 def _cmd_bot(args: argparse.Namespace) -> int:
@@ -391,6 +441,15 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--ban", action="append", default=[])
     ps.set_defaults(func=_cmd_secret_scan)
 
+    poa = sub.add_parser("onboard", help="Draft a planning profile and count-only discovery report from a ROM")
+    poa.add_argument("--rom", required=True, help="ROM to scan locally; it is never copied or written into the outputs")
+    poa.add_argument("--out", required=True, help="planning profile JSON to write")
+    poa.add_argument("--report", help="optional discovery report JSON with counts only")
+    poa.add_argument("--profile-id", help="profile identifier (default: <rom-stem>_draft)")
+    poa.add_argument("--title", help="human-readable profile title")
+    poa.add_argument("--min-run-bytes", type=int, default=64, help="minimum free 0xFF run to count (default: 64)")
+    poa.add_argument("--force", action="store_true", help="overwrite existing output files")
+    poa.set_defaults(func=_cmd_onboard)
     pbot = sub.add_parser("bot", help="Generate the mGBA harness Lua header from a game profile")
     pbot.add_argument("action", choices=["header"])
     pbot.add_argument("--profile", required=True, help="game profile JSON")
@@ -514,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "bot", "language"}:
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "onboard", "bot", "language"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:
