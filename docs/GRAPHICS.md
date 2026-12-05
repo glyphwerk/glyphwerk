@@ -28,7 +28,8 @@ One JSON file per project lists the graphics you localise. It holds offsets and 
 | `palette_offset` | Optional BGR555 palette (16 colours for 4bpp, 256 for 8bpp). Without it, the PNG gets a grey ramp. |
 | `capacity` | Optional: bytes usable at `offset`. A recompressed block may grow into the space after it only if that space is all `00` or all `FF`. |
 | `source_sha256` | SHA-256 of the stored bytes. Export and import refuse a ROM whose bytes differ. |
-| `pointers` | ROM offsets of pointers to this asset; `describe` checks that they still point here. |
+| `pointers` | ROM offsets of pointers to this asset; `describe` checks that they still point here. Needed for relocation. |
+| `runtime_indices` | Optional: palette indices the game recolours at runtime, such as lit windows at night (day/night systems) or animated water. Import refuses edits that move pixels onto these indices; pixels that already used them may stay. |
 
 ```bash
 glyphwerk gfx describe --rom base.gba --manifest gfx.json
@@ -50,7 +51,16 @@ Import writes nothing when:
 - the image size differs from the asset,
 - the palette was changed (edit pixels, not colours) or a pixel uses an index the format does not have (above 15 in 4bpp),
 - the ROM bytes do not match `source_sha256`,
-- the recompressed data does not fit where the original was stored, plus free `capacity`. Moving data elsewhere needs relocation and a pointer update, which this tool deliberately does not do.
+- an edited pixel now uses one of the asset's `runtime_indices`,
+- the recompressed data does not fit where the original was stored, plus free `capacity`, and no `--relocate-to` was given.
+
+### Relocation
+
+`--relocate-to 0x1632920` moves a grown LZ77 block to free space and rewrites every pointer listed in the manifest. The target must be 4-byte aligned and all `FF`, with 16 bytes of `FF` before and after the block. The old block is left untouched, so anything that still reads it keeps working. Check the target with your project's free-space and pointer scan first: no table or code pointer may point into it.
+
+### Why `runtime_indices` exists
+
+A translated shop sign looked right by day and turned yellow at night. Its letters used the palette index that the day/night system swaps for lit Pokémon Center windows. Nothing in the tile data was wrong; only the index choice was. In CFRU-based ROMs those indices are listed in the day/night table (`gSpecificTilesetFades`: tileset, palette, indices); put them into `runtime_indices` and the mistake cannot be imported again.
 
 If the pixels did not change, import writes nothing, even when another compressor packed the original differently. Glyphwerk's LZ77 writer is VRAM-safe; on a real FireRed-engine ROM it reproduced a 1,501-byte compressed block byte for byte, and a one-pixel edit fit into the block's 3 bytes of alignment padding (`capacity`) without touching the next block.
 

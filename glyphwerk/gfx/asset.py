@@ -54,6 +54,8 @@ class Asset:
     source_sha256: str | None = None
     pointers: tuple[int, ...] = ()
     capacity: int | None = None  # bytes usable at offset; the part after the stored data must be free (00 or FF)
+    # palette indices the game recolours at runtime (day/night lights, palette animation): edits may not move pixels onto them
+    runtime_indices: tuple[int, ...] = ()
 
     @classmethod
     def from_dict(cls, row: dict) -> Asset:
@@ -65,11 +67,15 @@ class Asset:
         for key in ("width_tiles", "height_tiles"):
             if type(row.get(key)) is not int or not 1 <= row[key] <= 128:
                 raise ValueError(f"{row.get('name')}: {key} must be an integer 1..128")
+        runtime = row.get("runtime_indices", [])
+        if not isinstance(runtime, list) or any(type(i) is not int or not 0 <= i < (16 if bpp == 4 else 256)
+                                                for i in runtime):
+            raise ValueError(f"{row.get('name')}: runtime_indices must be a list of palette indices")
         return cls(str(row["name"]), _offset(row["offset"]), bpp, row["width_tiles"], row["height_tiles"],
                    row.get("compression"),
                    _offset(row["palette_offset"]) if row.get("palette_offset") is not None else None,
                    row.get("source_sha256"), tuple(_offset(p) for p in row.get("pointers", [])),
-                   row.get("capacity"))
+                   row.get("capacity"), tuple(runtime))
 
     @property
     def raw_size(self) -> int:
@@ -189,8 +195,16 @@ def export_image(rom: bytes, asset: Asset) -> IndexedImage:
     return IndexedImage(asset.width_tiles * TILE, asset.height_tiles * TILE, pixels, palette_of(rom, asset))
 
 
-def import_image(rom: bytes, asset: Asset, image: IndexedImage) -> list[dict]:
-    """Guarded in-place operations for an edited image, or ValueError with the reason."""
+RELOCATION_MARGIN = 16  # free FF bytes required before and after a relocated block
+
+
+def import_image(rom: bytes, asset: Asset, image: IndexedImage, *, relocate_to: int | None = None) -> list[dict]:
+    """Guarded operations for an edited image, or ValueError with the reason.
+
+    In place when the data fits (plus free ``capacity``). A grown LZ77 block is moved only when ``relocate_to`` is
+    given: the target must be 4-aligned, all FF with a 16-byte FF margin, and the asset must list its ``pointers``,
+    which are rewritten. The old block stays untouched, so nothing that still reads it breaks.
+    """
     stored, data = _check_source(rom, asset)
     width, height = asset.width_tiles * TILE, asset.height_tiles * TILE
     if (image.width, image.height) != (width, height):
@@ -199,6 +213,13 @@ def import_image(rom: bytes, asset: Asset, image: IndexedImage) -> list[dict]:
         raise ValueError(f"{asset.name}: palette changed; keep the exported palette (edit pixels, not colours)")
     if max(image.pixels) >= asset.colours:
         raise ValueError(f"{asset.name}: palette index {max(image.pixels)} does not exist in {asset.bpp}bpp")
+    if asset.runtime_indices:
+        before = decode_tiles(data, asset.bpp, asset.width_tiles, asset.height_tiles)
+        moved = sorted({new for old, new in zip(before, image.pixels, strict=True)
+                        if new != old and new in asset.runtime_indices})
+        if moved:
+            raise ValueError(f"{asset.name}: edited pixels use palette index {', '.join(map(str, moved))}, which the "
+                             "game recolours at runtime (runtime_indices, e.g. lit windows at night); pick another index")
     tiles = encode_tiles(image.pixels, asset.bpp, asset.width_tiles, asset.height_tiles)
     if tiles == data[:len(tiles)]:
         return []  # same pixels: never rewrite stored bytes just because another compressor would pack them differently
@@ -209,9 +230,11 @@ def import_image(rom: bytes, asset: Asset, image: IndexedImage) -> list[dict]:
             tail = rom[asset.offset + len(stored):asset.offset + asset.capacity]
             if len(tail) == asset.capacity - len(stored) and len(set(tail)) <= 1 and set(tail) <= {0x00, 0xFF}:
                 room = asset.capacity
+        if len(new) > room and relocate_to is not None:
+            return _relocation_ops(rom, asset, new, relocate_to)
         if len(new) > room:
             raise ValueError(f"{asset.name}: compressed data grows from {len(stored)} to {len(new)} bytes and "
-                             f"only {room} are free here; it needs relocation, which this tool does not do")
+                             f"only {room} are free here; it needs relocation (--relocate-to with listed pointers)")
         old = rom[asset.offset:asset.offset + max(len(stored), len(new))]
         new = new + old[len(new):]
     else:
@@ -219,6 +242,29 @@ def import_image(rom: bytes, asset: Asset, image: IndexedImage) -> list[dict]:
     if new == old:
         return []
     return _diff_ops(asset, old, new)
+
+
+def _relocation_ops(rom: bytes, asset: Asset, block: bytes, target: int) -> list[dict]:
+    if not asset.pointers:
+        raise ValueError(f"{asset.name}: relocation needs the asset's pointers in the manifest")
+    if target % 4:
+        raise ValueError(f"{asset.name}: relocation target {target:#x} is not 4-byte aligned")
+    start, end = target - RELOCATION_MARGIN, target + len(block) + RELOCATION_MARGIN
+    if start < 0 or end > len(rom) or rom[start:end] != b"\xff" * (end - start):
+        raise ValueError(f"{asset.name}: relocation target {target:#x} needs {len(block)} free bytes plus "
+                         f"{RELOCATION_MARGIN} bytes of FF before and after")
+    if asset.offset <= target < asset.offset + asset.raw_size or target <= asset.offset < target + len(block):
+        raise ValueError(f"{asset.name}: relocation target overlaps the asset")
+    want = (0x08000000 + asset.offset).to_bytes(4, "little")
+    ops = [{"offset": f"{target:#x}", "expected_hex": "ff" * len(block), "replace_hex": block.hex(),
+            "grund": f"gfx {asset.name} (relocated)"}]
+    for pointer in asset.pointers:
+        if rom[pointer:pointer + 4] != want:
+            raise ValueError(f"{asset.name}: pointer at {pointer:#x} does not point to the asset")
+        ops.append({"offset": f"{pointer:#x}", "expected_hex": want.hex(),
+                    "replace_hex": (0x08000000 + target).to_bytes(4, "little").hex(),
+                    "grund": f"gfx {asset.name} pointer"})
+    return ops
 
 
 def _diff_ops(asset: Asset, old: bytes, new: bytes) -> list[dict]:

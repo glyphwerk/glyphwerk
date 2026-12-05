@@ -275,7 +275,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         Path(args.out).write_bytes(write_png(gfx_asset.export_image(rom, item)))
         print(json.dumps({"ok": True, "asset": item.name, "out": args.out}))
         return 0
-    ops = gfx_asset.import_image(rom, item, read_png(Path(args.png).read_bytes()))
+    target = int(args.relocate_to, 0) if args.relocate_to else None
+    ops = gfx_asset.import_image(rom, item, read_png(Path(args.png).read_bytes()), relocate_to=target)
     if not ops:
         print(json.dumps({"ok": True, "asset": item.name, "ops": 0, "note": "no change"}))
         return 0
@@ -381,6 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
     pg.add_argument("--out", help="export/label: PNG to write; import: operations JSON to write")
+    pg.add_argument("--relocate-to", help="import: free FF offset for a grown LZ77 block (pointers are rewritten)")
     pg.add_argument("--font-sheet", help="label: indexed PNG with glyphs in PCS order, 16 cells per row")
     pg.add_argument("--cell", default="16x16", help="label: glyph cell size WxH (default 16x16)")
     pg.add_argument("--sheet-background", type=int, default=0, help="label: transparent index on the sheet")
