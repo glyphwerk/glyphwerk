@@ -223,6 +223,7 @@ def _cmd_ai(args: argparse.Namespace) -> int:
             ids=args.ids.split(",") if args.ids else None, limit=args.limit, batch_size=args.batch_size,
             dry_run=args.dry_run, budget=budget,
             fonts=FontWidths.load(args.font_widths) if args.font_widths else None, parallel=args.parallel,
+            style=review.StyleRules.load(args.style) if args.style else None,
         )
     except ai.BudgetExceeded as exc:
         print(json.dumps({"ok": False, "stopped": str(exc), "calls": budget.calls}), file=sys.stderr)
@@ -343,6 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--font-widths", help="suggest: glyph advances for the selected game's font")
     pa.add_argument("--parallel", type=int, default=1,
                     help="suggest: batches in flight at once, spread over the role's providers and their instances")
+    pa.add_argument("--style", help="suggest: team style rules JSON; in the prompt, and one redraft on style hints")
     pa.set_defaults(func=_cmd_ai)
 
     return p

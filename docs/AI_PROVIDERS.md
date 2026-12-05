@@ -55,6 +55,8 @@ How a draft is accepted:
 3. Failing drafts are sent back once, together with their findings. Drafts that still fail are not written; the run reports them.
 4. Accepted drafts are stored with `"review": "ai"`. PO export marks them `#, fuzzy` and XLIFF export marks them `state="initial"`. A human confirms them in Weblate, Crowdin, Poedit or your review tool, and the import removes the mark.
 
+With `--style style.json` the review team's style rules (sentence length, phrases to avoid, preferred words) go into the prompt, and a draft that still trips one is sent back once with the hints. Style never rejects a draft. See [AGENT_SKILLS.md](AGENT_SKILLS.md) for ready-made agent skills.
+
 Exit codes: 0 when every draft was accepted, 1 when some were rejected, 3 when the budget or quota stopped the run.
 
 ## Several providers, accounts and instances
@@ -83,7 +85,7 @@ A team rarely has one big quota. It has a few subscriptions, maybe a second acco
 | `quota_account` | The provider is skipped while its account in the quota file is at or past `stop_at_week_percent` / `stop_at_five_percent` (per provider, else the budget's values). |
 | `max_calls` (provider) | Cost cap for this provider alone; then the next one takes over. |
 | `instances` | How many calls may run on this provider at the same time. |
-| `routing.strategy` | `priority`: always the first usable provider. `spread`: the least loaded one, relative to its instances. |
+| `routing.strategy` | `priority`: always the first usable provider. `spread`: the least loaded one, relative to its instances. `quota`: the subscription furthest from its stop threshold (highest of week and 5-hour use, relative to the stop values); providers without quota data come last, in chain order. |
 | `routing.failure_limit` | After this many failures in a row (exit code, timeout, network error, answer without JSON), the provider is out for the rest of the run. A failed batch goes on to the next provider at once. |
 | `--parallel N` | Batches in flight at once. Results keep the catalog order. |
 
