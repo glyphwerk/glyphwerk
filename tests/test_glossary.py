@@ -97,3 +97,58 @@ def test_cli_build_and_enforce_glossary(tmp_path, capsys):
     assert [f["code"] for f in report["findings"]] == ["glossary"]
     with pytest.raises(SystemExit):
         main(["l10n", "glossary", "--out", str(out)])
+
+
+TERMS_FILL = [
+    {"source": "Glare", "target": "Schlangenblick", "kind": "move"},
+    {"source": "Psychic", "target": "Psycho", "kind": "type"},
+    {"source": "Psychic", "target": "Psychokinese", "kind": "move"},
+    {"source": "Bag", "target": "Beutel", "kind": "menu", "categories": ["menu"]},
+]
+
+
+def _fill_catalog():
+    return {"schema_version": 1, "language": "de", "entries": [
+        {"id": "a", "source": "Glare"},
+        {"id": "b", "source": "Bag", "category": "menu"},
+        {"id": "c", "source": "Bag", "category": "dialogue"},
+        {"id": "d", "source": "Psychic"},
+        {"id": "e", "source": "Use Glare!"},
+        {"id": "f", "source": "Glare", "target": "Giftblick", "translated_by": "ana"},
+    ]}
+
+
+def test_fill_from_glossary_only_exact_unambiguous_categories():
+    filled, report = l10n.fill_from_glossary(_fill_catalog(), TERMS_FILL)
+    entries = {entry["id"]: entry for entry in filled["entries"]}
+    assert entries["a"]["target"] == "Schlangenblick"
+    assert entries["a"]["review"] == "ai" and entries["a"]["translated_by"] == "PokeAPI glossary"
+    assert entries["b"]["target"] == "Beutel" and entries["b"]["category"] == "menu_names"
+    assert "target" not in entries["c"]  # category does not match
+    assert "target" not in entries["d"]  # Psychic has two targets: no guessing
+    assert "target" not in entries["e"]  # not a whole-string match
+    assert entries["f"]["target"] == "Giftblick"  # existing translation kept
+    assert report == {"matched": 4, "filled": 2, "already_translated": 1, "ambiguous": 1,
+                      "by_kind": {"menu": 1, "move": 1}}
+
+
+def test_fill_from_glossary_overwrite_replaces_ai_drafts():
+    filled, report = l10n.fill_from_glossary(_fill_catalog(), TERMS_FILL, overwrite=True)
+    entries = {entry["id"]: entry for entry in filled["entries"]}
+    assert entries["f"]["target"] == "Schlangenblick"
+    assert report["already_translated"] == 0 and report["filled"] == 3
+
+
+def test_cli_fill_writes_catalog(tmp_path, capsys):
+    catalog = tmp_path / "cat.json"
+    catalog.write_text(json.dumps(_fill_catalog()), encoding="utf-8")
+    terms = tmp_path / "terms.json"
+    terms.write_text(json.dumps({"language": "de", "terms": TERMS_FILL}), encoding="utf-8")
+    out = tmp_path / "filled.json"
+
+    assert main(["l10n", "fill", "--catalog", str(catalog), "--glossary", str(terms), "--out", str(out)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["filled"] == 2 and report["coverage"]["translated"] == 3
+    assert json.loads(out.read_text(encoding="utf-8"))["entries"][0]["target"] == "Schlangenblick"
+    with pytest.raises(SystemExit):
+        main(["l10n", "fill", "--catalog", str(catalog), "--out", str(out)])
