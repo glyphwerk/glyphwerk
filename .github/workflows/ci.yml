@@ -28,5 +28,7 @@ jobs:
         run: python examples/minimal_synthetic_demo/run_demo.py
       - name: Check the example translation catalog
         run: glyphwerk l10n check --catalog examples/l10n/catalog.json --profile profiles/firered_bpre.json --format github
+      - name: Progress report for the example catalog
+        run: glyphwerk l10n stats --catalog examples/l10n/catalog.json --profile profiles/firered_bpre.json --html "$RUNNER_TEMP/progress.html" --badge "$RUNNER_TEMP/badge.json" > /dev/null
       - name: Run repository hygiene & secret scan
         run: glyphwerk secret-scan .

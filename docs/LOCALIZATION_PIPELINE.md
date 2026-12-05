@@ -37,6 +37,8 @@ Your project extracts its strings into a JSON catalog. Glyphwerk never ships gam
 | `context` | Hint for translators, exported as a PO comment. |
 | `category` | Optional group such as `move_names` or `menu`; glossary terms can be limited to categories. |
 | `display` | Optional short form that the game shows when the full `target` does not fit a fixed slot (`Schlangenblick` → `Schlangenbl.`). Width, lines, bytes, encoding and control codes are checked on `display`; the glossary is checked on `target`. A `display` that is not an abbreviation of `target` gives the warning `display-form`. |
+| `translated_by` | Optional name of the person who wrote the current `target`; credited in `l10n stats`. |
+| `reviewed_by` | Optional list of people who approved the entry; credited in `l10n stats`. |
 
 A synthetic example is in [`examples/l10n/catalog.json`](../examples/l10n/catalog.json).
 
@@ -83,6 +85,21 @@ The exit code is 1 when there are errors. JSON output includes coverage (`total`
 ```
 
 `--format github` prints workflow annotations, so every finding shows up on the pull request with its id and message.
+
+## Progress and achievements
+
+```bash
+glyphwerk l10n stats --catalog catalog.json --profile profiles/firered_bpre.json --glossary terms_de.json --out stats.json --html progress.html --badge badge.json --previous last-stats.json
+```
+
+- **Numbers:** translated, reviewed by people, AI drafts still waiting (`review: ai`), entries with check errors, and findings per rule. All counts come from the same checks as `l10n check`.
+- **Groups:** coverage per `category` (or per `window`, or per id prefix), so a team sees which menus or chapters are closest to done.
+- **People:** strings written (`translated_by`) and approved (`reviewed_by`) per person.
+- **Achievements:** first string, a quarter, halfway, every string translated, 100 % reviewed by people, zero check errors, everything fits the game, glossary clean, team of three, and one per group. Each has a progress value between 0 and 1.
+- **Next steps:** the shortest list of what to do next, for example "Review 12 AI drafts" or the group with the fewest strings left.
+- **Change:** with `--previous` the report shows the difference to an earlier run, for example per release or per week.
+
+`progress.html` is one static page without scripts or external files, so it can be published with GitHub Pages or attached to a CI run. `badge.json` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) for a README badge.
 
 ## Glossary: official terms
 
