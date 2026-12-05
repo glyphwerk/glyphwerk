@@ -7,7 +7,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, glossary, l10n, review, stats
+from glyphwerk import __version__, ai, glossary, l10n, language, review, stats
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -207,6 +207,44 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
+def _cmd_language(args: argparse.Namespace) -> int:
+    if args.action == "list":
+        rows = []
+        for path in sorted(Path(args.dir).glob("*.json")):
+            profile = language.load_language_profile(path)
+            rows.append({
+                "file": path.name,
+                "language_tag": profile.language_tag,
+                "status": profile.status,
+                "bytes_per_glyph": int(profile.encoding.get("bytes_per_glyph", 1)),
+            })
+        print(json.dumps({"ok": True, "profiles": rows}, ensure_ascii=False))
+        return 0
+
+    profile = language.load_language_profile(args.profile)
+    if args.action == "check":
+        if args.catalog:
+            result = language.check_catalog(l10n.load_catalog(args.catalog), profile)
+            result.update({"language_tag": profile.language_tag, "status": profile.status,
+                           "usable": profile.usable})
+        else:
+            checks = [{"text": text, **language.check_text(text, profile).as_dict()}
+                      for text in (args.text or list(profile.first_probe))]
+            result = {"ok": all(check["ok"] for check in checks), "language_tag": profile.language_tag,
+                      "status": profile.status, "usable": profile.usable, "checks": checks}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+
+    reserved = tuple(int(value, 0) for value in profile.encoding.get("reserved_bytes", []))
+    plan = language.plan_single_byte_remap(profile, reserved_bytes=reserved)
+    data = plan.as_dict()
+    if args.out:
+        Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                  encoding="utf-8", newline="\n")
+    print(json.dumps(data, ensure_ascii=False))
+    return 0 if data["ok"] else 1
+
+
 def _cmd_ai(args: argparse.Namespace) -> int:
     config = ai.load_config(args.config)
     budget = ai.Budget.from_config(config, Path(args.config).resolve().parent)
@@ -395,6 +433,15 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
     pg.set_defaults(func=_cmd_gfx)
 
+    plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
+    plang.add_argument("action", choices=["list", "check", "plan"])
+    plang.add_argument("--profile", help="language profile JSON under profiles/languages/")
+    plang.add_argument("--dir", default="profiles/languages", help="list: directory of language profiles")
+    plang.add_argument("--catalog", help="check: check every translated target in a catalog")
+    plang.add_argument("--text", action="append", help="check: text to check (repeatable; default: first_probe)")
+    plang.add_argument("--out", help="plan: write the plan JSON")
+    plang.set_defaults(func=_cmd_language)
+
     pa = sub.add_parser("ai", help="AI drafts with your own subscription CLI or API, checked against the game")
     pa.add_argument("action", choices=["providers", "suggest"])
     pa.add_argument("--config", required=True, help="AI config JSON: providers, roles, budget (docs/AI_PROVIDERS.md)")
@@ -429,13 +476,15 @@ def main(argv: list[str] | None = None) -> int:
         needed = ["catalog", "profile"] + ([] if args.dry_run else ["out"])
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"ai suggest needs --{' --'.join(missing)}")
+    if args.cmd == "language" and args.action != "list" and not args.profile:
+        parser.error(f"language {args.action} needs --profile")
     if args.cmd == "gfx":
         needed = {"describe": ["rom", "manifest"], "export": ["rom", "manifest", "name", "out"],
                   "import": ["rom", "manifest", "name", "png", "out"],
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx"}:
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "language"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:

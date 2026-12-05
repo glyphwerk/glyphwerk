@@ -2,11 +2,17 @@
   "schema_version": 1,
   "language_tag": "ru",
   "status": "planning",
+  "title": "Russian (one-byte remap, planning)",
   "unicode_normalization": "NFC",
   "alphabet": "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя",
   "baseline_source_characters": " 0123456789.,!?—«»()-:;…",
   "font": {"glyph_width_px": 8, "glyph_height_px": 16, "bits_per_pixel": 2, "license_to_verify": "OFL-1.1"},
-  "encoding": {"strategy": "one-byte remap after free-slot and control-code inventory", "bytes_per_glyph": 1},
+  "encoding": {
+    "strategy": "one-byte remap after free-slot and control-code inventory",
+    "bytes_per_glyph": 1,
+    "reserved_bytes": [],
+    "candidate_policy": "free PCS slots only; never recycle a Latin glyph"
+  },
   "first_probe": ["Ёжик", "Съешь ещё", "Новый этап"],
   "unsupported_policy": "reject",
   "planned_incremental_bitmap_bytes": 2112
