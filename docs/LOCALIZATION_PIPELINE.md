@@ -149,7 +149,7 @@ The builder pairs official names by id for species, moves, items, abilities, typ
 ]}
 ```
 
-A term applies when its source appears as a whole word in the entry's source text. If the term lists `categories`, it applies only to entries with a matching `category` field. The translation must then contain the target, otherwise `glossary` is reported as an error. Longer terms take precedence over terms they contain (`Mega Punch` before `Punch`). If one source term has several targets (`Psychic` is a type and a move), any of them is accepted.
+A term applies when its source appears as a whole word in the entry's source text. Spaces and hyphens count as the same separator, so an official `Savage Spin-Out` also matches `Savage Spin Out` in game text. If the term lists `categories`, it applies only to entries with a matching `category` field. The translation must then contain the target, otherwise `glossary` is reported as an error. Longer terms take precedence over terms they contain (`Mega Punch` before `Punch`, `Never-Ending Nightmare` before `Nightmare`). If one source term has several targets (`Psychic` is a type and a move), any of them is accepted.
 
 ## XLIFF 2.0
 
