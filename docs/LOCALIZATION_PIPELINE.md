@@ -101,6 +101,34 @@ glyphwerk l10n stats --catalog catalog.json --profile profiles/firered_bpre.json
 
 `progress.html` is one static page without scripts or external files, so it can be published with GitHub Pages or attached to a CI run. `badge.json` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) for a README badge.
 
+## Review workshop: make AI drafts read like people wrote them
+
+```bash
+glyphwerk l10n review --catalog catalog.json --profile profiles/firered_bpre.json --glossary terms_de.json --style examples/l10n/style_de.json --reviewer ana --consensus 2 --out catalog.json --open
+```
+
+A small local web app for the team, started on `127.0.0.1` only. No account, no internet, nothing loaded from outside.
+
+- **One card per entry:** source, current draft, context and window. Filters for AI drafts, entries with errors, untranslated entries, and a search.
+- **Live checks while typing:** font, control codes, width and lines per page, byte budget, glossary, plus the team's style rules.
+- **Approve with consensus:** an approval is recorded in `reviewed_by`. With `--consensus 2` an AI draft loses `review: ai` only after two different people approved it. Entries with check errors cannot be approved. Changing the wording clears earlier approvals.
+- **Comments** are stored with the entry, and `translated_by` records who changed the text.
+- **Saved after every action** to `--out` in the normal catalog format, so `export`, `check` and `stats` keep working.
+
+Each reviewer starts their own session with their own `--reviewer` name. The page carries a per-session token and the server only answers local requests, so other websites open in the same browser cannot change the catalog.
+
+### Style rules
+
+Style rules turn what reviewers keep correcting into warnings that appear before anyone has to say it again:
+
+```json
+{"max_sentence_words": 16,
+ "avoid":  [{"pattern": "\\bEs ist wichtig\\b", "hint": "Sag es direkt."}],
+ "prefer": [{"from": "Sie", "to": "du", "hint": "Die Figuren duzen die Spielfigur."}]}
+```
+
+`avoid` entries are case-insensitive regular expressions; `prefer` matches whole words by default (`"whole_word": false` to match inside words). Control codes and line breaks are ignored for these checks. Style findings are warnings: they guide, they never block. `l10n check --style` reports them in CI as well. A German example is in [`examples/l10n/style_de.json`](../examples/l10n/style_de.json).
+
 ## Glossary: official terms
 
 Keep official names consistent across thousands of strings with a term base:

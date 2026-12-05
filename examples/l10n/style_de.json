@@ -1,0 +1,24 @@
+{
+  "about": "German example. Limit and the marked rules come from 309 reviewer edits of AI and first drafts in a German fan translation: sentences over 16 words fell from 92 to 68, modal particles (doch, mal, ja, na) rose from 16 to 24, 'dass' fell from 28 to 22, 'um ... zu' from 12 to 8.",
+  "max_sentence_words": 16,
+  "avoid": [
+    {"pattern": "\\bHe\\b(?=[,!])", "hint": "Englische Interjektion; Reviewer schreiben „Hey“ (aus Korrekturen)."},
+    {"pattern": "\\bzahlreich\\w*", "hint": "Im Dialog „viele“ (aus Korrekturen)."},
+    {"pattern": "\\bdies\\b", "hint": "Gesprochen meist „dieses“ oder „das“ (aus Korrekturen)."},
+    {"pattern": "\\b(?:habt ihr|ihr seid|ihr habt)\\b", "hint": "Spricht die Figur eine Person an, dann „du“ (aus Korrekturen)."},
+    {"pattern": "\\bwirklich\\b", "hint": "Oft Füllwort; Reviewer streichen es häufig."},
+    {"pattern": "\\bEs ist wichtig\\b", "hint": "Sag es direkt."},
+    {"pattern": "\\bIn der Tat\\b", "hint": "Klingt übersetzt; meist streichen."},
+    {"pattern": "\\bdarüber hinaus\\b", "hint": "Im Dialog lieber „außerdem“ oder streichen."},
+    {"pattern": "\\bnichtsdestotrotz\\b", "hint": "Im Dialog lieber „trotzdem“."},
+    {"pattern": "\\bbezüglich\\b", "hint": "Amtsdeutsch; lieber „zu“ oder „über“."},
+    {"pattern": "\\bseitens\\b", "hint": "Amtsdeutsch; umformulieren."},
+    {"pattern": "\\bmittels\\b", "hint": "Amtsdeutsch; lieber „mit“."},
+    {"pattern": "\\bgemäß\\b", "hint": "Amtsdeutsch; lieber „nach“ oder „laut“."},
+    {"pattern": "!!+", "hint": "Ein Ausrufezeichen reicht."},
+    {"pattern": "\\.\\.\\.(?!\\s|$)", "hint": "Nach Auslassungspunkten ein Leerzeichen."}
+  ],
+  "prefer": [
+    {"from": "Sie", "to": "du", "hint": "Die Figuren duzen die Spielfigur; nur ändern, wenn nicht „sie“ (dritte Person) gemeint ist."}
+  ]
+}
