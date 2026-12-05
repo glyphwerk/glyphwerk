@@ -14,7 +14,7 @@ catalog.json ──export──▶ de.po ──translators (Weblate/Crowdin/Poed
 
 ## 1. Catalog
 
-Your project extracts its strings into a JSON catalog. Glyphwerk never ships game text; the catalog lives in your own private repository.
+Your project extracts its strings into a JSON catalog. Glyphwerk never ships game text; the catalog lives in your own private repository. `glyphwerk extract` performs a conservative loop over aligned and XSE pointers; see [Text extraction](TEXT_EXTRACTION.md) for its validation rules and pointer-site manifest.
 
 ```json
 {

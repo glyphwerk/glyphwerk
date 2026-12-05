@@ -8,7 +8,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, glossary, l10n, language, onboard, review, stats
+from glyphwerk import __version__, ai, extract, glossary, l10n, language, onboard, review, stats
 from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
@@ -102,6 +102,35 @@ def _cmd_secret_scan(args: argparse.Namespace) -> int:
         print(f"RED [{f.rule}] {f.path}: {f.detail}")
     print(f"[secret-scan] path={args.path} findings={len(findings)} -> {'RED' if findings else 'GREEN'}")
     return 1 if findings else 0
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    kinds = tuple(part.strip() for part in args.pointer_kinds.split(",") if part.strip()) \
+        if args.pointer_kinds else None
+    result = extract.extract_file(
+        args.rom,
+        language=args.language,
+        source_language=args.source_language,
+        dedupe=not args.no_dedupe,
+        min_letters=args.min_letters,
+        min_core_share=args.min_core_share / 100.0,
+        max_bytes=args.max_bytes,
+        min_offset=args.min_offset,
+        max_offset=args.max_offset,
+        pointer_kinds=kinds,
+        allow_inner=args.allow_inner,
+        budget=args.budget,
+        slot_cap=args.slot_cap,
+    )
+    Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n",
+                              encoding="utf-8", newline="\n")
+    if args.manifest:
+        Path(args.manifest).write_text(json.dumps(result.manifest, ensure_ascii=False, indent=2) + "\n",
+                                       encoding="utf-8", newline="\n")
+    summary = result.summary()
+    summary.update({"out": args.out, "manifest": args.manifest})
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0
 
 
 def _write_new_text(path: Path, text: str, *, force: bool) -> None:
@@ -441,6 +470,30 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--ban", action="append", default=[])
     ps.set_defaults(func=_cmd_secret_scan)
 
+    pext = sub.add_parser("extract", help="Extract pointer-referenced PCS text into a private catalog")
+    pext.add_argument("rom")
+    pext.add_argument("--out", help="catalog JSON to write (keep it out of public repositories)")
+    pext.add_argument("--manifest", help="pointer-site manifest JSON to write alongside the catalog")
+    pext.add_argument("--language", default="de", help="catalog target language")
+    pext.add_argument("--source-language", default="en", help="catalog source language")
+    pext.add_argument("--min-letters", type=int, default=3, help="require this many letters (default: 3)")
+    pext.add_argument("--min-core-share", type=float, default=70.0,
+                      help="minimum percent of core text bytes (default: 70)")
+    pext.add_argument("--max-bytes", type=int, default=512,
+                      help="maximum bytes per string including terminator (default: 512)")
+    pext.add_argument("--min-offset", type=lambda s: int(s, 0), default=0,
+                      help="only pointer targets at or above this ROM offset")
+    pext.add_argument("--max-offset", type=lambda s: int(s, 0), default=None,
+                      help="only pointer targets below this ROM offset")
+    pext.add_argument("--pointer-kinds", help="comma-separated subset of: " + ", ".join(extract.POINTER_KINDS))
+    pext.add_argument("--allow-inner", action="store_true",
+                      help="also keep targets that start inside another string (review them manually)")
+    pext.add_argument("--budget", choices=["source", "slot"], default="source",
+                      help="source: original bytes only; slot: also zero padding up to the next string")
+    pext.add_argument("--slot-cap", type=int, default=255,
+                      help="slot budget: maximum bytes to claim (default: 255)")
+    pext.add_argument("--no-dedupe", action="store_true", help="keep one entry per pointer target")
+    pext.set_defaults(func=_cmd_extract)
     poa = sub.add_parser("onboard", help="Draft a planning profile and count-only discovery report from a ROM")
     poa.add_argument("--rom", required=True, help="ROM to scan locally; it is never copied or written into the outputs")
     poa.add_argument("--out", required=True, help="planning profile JSON to write")
@@ -561,6 +614,10 @@ def main(argv: list[str] | None = None) -> int:
                   "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
+    if args.cmd == "extract":
+        needed = ["rom", "out"]
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"extract needs --{' --'.join(missing)}")
     if args.cmd == "ai" and args.action == "suggest":
         needed = ["catalog", "profile"] + ([] if args.dry_run else ["out"])
         if missing := [name for name in needed if not getattr(args, name)]:
@@ -573,7 +630,7 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "onboard", "bot", "language"}:
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot", "language"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:
