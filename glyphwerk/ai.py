@@ -7,7 +7,9 @@ Every team picks its own providers and models in a small JSON config::
         "claude-sub": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet"},
         "codex-sub":  {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5"},
         "anthropic":  {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
-        "local":      {"kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3"}
+        "ollama":     {"kind": "ollama", "model": "qwen3:8b"},
+        "llama-srv":  {"kind": "llamacpp", "base_url": "http://127.0.0.1:8080", "model": "local",
+                       "gguf": "models/qwen3-8b-q4_k_m.gguf", "sha256": "<published checksum>"}
       },
       "roles": {"translate": "claude-sub"},
       "budget": {"max_calls": 50, "max_prompt_chars": 300000,
@@ -18,6 +20,15 @@ Every team picks its own providers and models in a small JSON config::
 (a subscription such as Claude Code, Codex CLI or Gemini CLI); the prompt goes to
 stdin and the answer is read from stdout. Glyphwerk never stores credentials:
 API providers read their key from the named environment variable.
+
+Local models keep the text on the machine and cost no subscription quota:
+``ollama`` talks to an Ollama server (``/api/chat``), ``llamacpp`` to llama.cpp's
+``llama-server`` (OpenAI-compatible ``/v1/chat/completions``) and ``llamacpp-python``
+loads a GGUF file in-process with the optional ``llama-cpp-python`` package. Local
+endpoints must be loopback addresses unless ``"allow_remote": true`` is set, so a
+typo can never send a catalog to another host. A ``gguf`` path with a ``sha256``
+pins the model file: :func:`provider_status` reports a mismatch and the in-process
+provider refuses to load it. The same budget, routing and checks apply to every kind.
 
 A role may name a chain of providers (``"translate": ["claude-sub", "codex-sub", "local"]``).
 The :class:`Router` then spreads batches over several subscriptions, accounts and instances:
@@ -49,8 +60,42 @@ from glyphwerk.glossary import TermBase
 from glyphwerk.profile import GameProfile
 from glyphwerk.review import StyleRules, style_findings
 
-PROVIDER_KINDS = {"cli", "anthropic", "openai"}
+PROVIDER_KINDS = {"cli", "anthropic", "openai", "ollama", "llamacpp", "llamacpp-python"}
+LOCAL_KINDS = {"ollama", "llamacpp", "llamacpp-python"}
+LOCAL_DEFAULT_URL = {"ollama": "http://127.0.0.1:11434", "llamacpp": "http://127.0.0.1:8080"}
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 STRATEGIES = {"priority", "spread", "quota"}
+
+
+def _is_loopback(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").lower()
+    return host in LOOPBACK_HOSTS or host.startswith("127.")
+
+
+def file_sha256(path: str | Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def gguf_check(spec: dict) -> tuple[bool, str]:
+    """Is the pinned GGUF file present and does it match its published SHA-256?"""
+    path = spec.get("gguf") or spec.get("model_path")
+    if not path:
+        return True, "no model file pinned"
+    if not Path(path).is_file():
+        return False, f"model file missing: {path}"
+    want = (spec.get("sha256") or "").lower()
+    if not want:
+        return False, f"{path} has no sha256 pin (download only from the official source and pin its checksum)"
+    have = file_sha256(path)
+    return (have == want, "sha256 ok" if have == want else f"sha256 mismatch: {have[:12]}… != {want[:12]}…")
 
 
 class BudgetExceeded(RuntimeError):
@@ -82,8 +127,19 @@ def validate_config(config: dict) -> dict:
             command = spec.get("command")
             if not isinstance(command, list) or not command or not all(isinstance(p, str) for p in command):
                 raise ValueError(f"Provider {name}: command must be a list of strings (no shell)")
+        elif kind == "llamacpp-python":
+            if not isinstance(spec.get("model_path") or spec.get("gguf"), str):
+                raise ValueError(f"Provider {name}: llamacpp-python needs model_path (a GGUF file)")
         elif not isinstance(spec.get("model"), str):
             raise ValueError(f"Provider {name}: model is required")
+        if kind in LOCAL_KINDS and kind != "llamacpp-python":
+            url = spec.get("base_url", LOCAL_DEFAULT_URL[kind])
+            if not _is_loopback(url) and spec.get("allow_remote") is not True:
+                raise ValueError(f"Provider {name}: local provider points to {url}; set allow_remote: true "
+                                 "if the text may leave this machine")
+        for key in ("max_tokens", "num_ctx"):
+            if key in spec and (not isinstance(spec[key], int) or isinstance(spec[key], bool) or spec[key] < 1):
+                raise ValueError(f"Provider {name}: {key} must be an integer >= 1")
         for key, low in (("instances", 1), ("max_calls", 0)):
             if key in spec and (not isinstance(spec[key], int) or isinstance(spec[key], bool) or spec[key] < low):
                 raise ValueError(f"Provider {name}: {key} must be an integer >= {low}")
@@ -113,6 +169,8 @@ def provider_status(config: dict, budget: Budget | None = None) -> list[dict]:
         if spec["kind"] == "cli":
             ready = shutil.which(spec["command"][0]) is not None
             detail = spec["command"][0]
+        elif spec["kind"] in LOCAL_KINDS:
+            ready, detail = local_status(spec)
         else:
             env = spec.get("api_key_env") or ("ANTHROPIC_API_KEY" if spec["kind"] == "anthropic" else "")
             ready = not env or bool(os.environ.get(env))
@@ -287,8 +345,74 @@ class Router:
             return name, answers
 
 
+def _get(url: str, timeout: float) -> dict:
+    with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 - loopback URL from the user config
+        return json.loads(response.read().decode("utf-8") or "{}")
+
+
+def local_status(spec: dict, timeout: float = 1.5) -> tuple[bool, str]:
+    """Probe a local provider without sending any catalog text."""
+    ok, detail = gguf_check(spec)
+    if not ok:
+        return False, detail
+    kind = spec["kind"]
+    if kind == "llamacpp-python":
+        try:
+            import llama_cpp  # noqa: F401
+        except ImportError:
+            return False, "pip install llama-cpp-python (optional, pin the version)"
+        return True, detail
+    base = spec.get("base_url", LOCAL_DEFAULT_URL[kind]).rstrip("/")
+    try:
+        if kind == "ollama":
+            names = {m.get("name") for m in _get(base + "/api/tags", timeout).get("models", [])}
+            model = spec["model"]
+            found = model in names or f"{model}:latest" in names
+            return found, f"{base} up" + ("" if found else f", model {model} not pulled (ollama pull {model})")
+        _get(base + "/health", timeout)
+        return True, f"{base} up, {detail}"
+    except (OSError, ValueError) as exc:
+        return False, f"{base} not reachable ({exc.__class__.__name__})"
+
+
+_LLAMA_CACHE: dict[str, object] = {}
+_LLAMA_LOCK = threading.Lock()
+
+
+def _llamacpp_python(spec: dict, prompt: str, system: str) -> str:
+    path = spec.get("model_path") or spec["gguf"]
+    with _LLAMA_LOCK:
+        llm = _LLAMA_CACHE.get(path)
+        if llm is None:
+            ok, detail = gguf_check({**spec, "gguf": path})
+            if not ok:
+                raise RuntimeError(f"refusing to load {path}: {detail}")
+            from llama_cpp import Llama
+
+            llm = Llama(model_path=str(path), n_ctx=spec.get("num_ctx", 8192), verbose=False)
+            _LLAMA_CACHE[path] = llm
+        out = llm.create_chat_completion(
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            temperature=spec.get("temperature", 0.2), max_tokens=spec.get("max_tokens", 4096))
+    return out["choices"][0]["message"]["content"]
+
+
 def call_provider(spec: dict, prompt: str, *, system: str, timeout: int = 300) -> str:
     kind, model = spec["kind"], spec.get("model", "")
+    if kind == "llamacpp-python":
+        return _llamacpp_python(spec, prompt, system)
+    if kind == "ollama":
+        options = {"temperature": spec.get("temperature", 0.2)}
+        if spec.get("num_ctx"):
+            options["num_ctx"] = spec["num_ctx"]
+        if spec.get("max_tokens"):
+            options["num_predict"] = spec["max_tokens"]
+        body = {"model": model, "stream": False, "options": options,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+        url = spec.get("base_url", LOCAL_DEFAULT_URL["ollama"]).rstrip("/") + "/api/chat"
+        return _post(url, body, {"content-type": "application/json"}, timeout)["message"]["content"]
+    if kind == "llamacpp":
+        spec = {**spec, "base_url": spec.get("base_url", LOCAL_DEFAULT_URL["llamacpp"]).rstrip("/") + "/v1"}
     if kind == "cli":
         command = [part.replace("{model}", model) for part in spec["command"]]
         result = subprocess.run(command, input=system + "\n\n" + prompt, capture_output=True, text=True,
