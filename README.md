@@ -113,6 +113,7 @@ glyphwerk secret-scan .
 - [Game Profile Schema](docs/GAME_PROFILE_SCHEMA.md)
 - [Localization pipeline: PO exchange and game checks](docs/LOCALIZATION_PIPELINE.md)
 - [Agent skills for Claude Code, Codex and others](docs/AGENT_SKILLS.md)
+- [Graphics: manifest, PNG round trip and labels in the game font](docs/GRAPHICS.md)
 - [AI drafts with your own subscription or API](docs/AI_PROVIDERS.md): Claude Code, Codex or Gemini CLI, or an API; models per role, budget and quota stop, every draft checked
 - [Guarded release and native print checks](docs/GUARDED_RELEASE.md)
 - [Planning game and language profiles](docs/LANGUAGE_PROFILES.md)
