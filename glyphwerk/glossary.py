@@ -9,8 +9,10 @@ Glossary JSON (compatible with simple ``terms`` lists used by other Gen-3 transl
 A term applies to a catalog entry when its ``source`` appears as a whole word in
 the entry's source text and, if the term lists ``categories``, the entry's
 ``category`` is one of them. The translation must then contain the term's
-``target``. When one source term has several targets (``Psychic`` is a type and
-a move), any of them is accepted. Longer terms win over the terms they contain.
+``target``. Spaces and hyphens are interchangeable, so a CSV ``Savage Spin-Out``
+matches a game's ``Savage Spin Out``. When one source term has several targets
+(``Psychic`` is a type and a move), any of them is accepted. Longer terms win
+over the terms they contain.
 
 ``from_pokeapi_csv`` builds a glossary offline from the CSV export of the PokeAPI
 project (``data/v2/csv`` in github.com/PokeAPI/pokeapi), so official names for
@@ -53,7 +55,16 @@ def load_glossary(path: str | Path) -> list[dict]:
 
 
 def _word(term: str) -> re.Pattern[str]:
-    return re.compile(r"(?<![\w])" + re.escape(term) + r"(?![\w])")
+    """Whole-word pattern that treats spaces and hyphens as interchangeable.
+
+    Official names differ between sources (``Savage Spin-Out`` in a CSV export,
+    ``Savage Spin Out`` in game text), and a longer name must mask the shorter
+    move contained in it (``Spin Out``). Normalizing the separators makes the
+    longest-first masking work for those pairs.
+    """
+    parts = [part for part in re.split(r"[\s-]+", term.strip()) if part]
+    body = r"[\s-]+".join(re.escape(part) for part in parts)
+    return re.compile(r"(?<![\w])" + body + r"(?![\w])")
 
 
 class TermBase:
