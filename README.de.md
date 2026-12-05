@@ -53,6 +53,7 @@ glyphwerk secret-scan .
 - **`glyphwerk.codec`**: Verlustfreier Gen-3-PCS-Encoder/Decoder (`\p` vs. `\pk\mn`, `FC`-Argumentlängen, `FD`/`F7`/`F8`/`F9`, `[#HHHH]`) + pixelgenauer Breiten-Linter (`font_widths_bpre.json`).
 - **`glyphwerk.rom`**: 4B- & unausgerichteter XSE-Zeigerscanner, fail-closed Zeigersperrliste, `0xFF`-Pool-Relokator (`+2 B`-Terminatorschutz, LZ77-`graphic_lock_ranges`, Zeigerketten-Schutz) und Thumb-Tabellenbasis-Wächter (`table_guard`).
 - **`glyphwerk.porter`**: Versions-Anker-Matcher (`anchor_match`), optimal balancierter N-Zeilen-Umbruch (`dex_wrap`), EN-geguardeter Tabellen-Patcher (`tables`) und externer `flips`-BPS-Wrapper (`bps`, ohne GPLv3-Binärdatei im Repo).
+- **`glyphwerk.language`**: Prüfbare Sprachprofile für EN/DE/FR/IT/ES mit Alphabet, Grundzeichen und Probe-Texten; `glyphwerk language check` findet fehlende oder nicht kodierbare Glyphen und NFC-Abweichungen in einem Katalog. `language plan` entwirft eine russische Ein-Byte-Remap aus freien PCS-Slots, ohne lateinische Glyphen zu recyceln; Planungsprofile bleiben sichtbar unbenutzbar, bis Schrift- und Fensterproben vorliegen.
 - **`glyphwerk.gfx`**: Reiner Python-LZ77-Codec (GBA BIOS Typ `0x10`) und 4bpp-Kachel-Audit.
 - **`glyphwerk.gates`**: `gfx_pointers`, `strcpy_safety`, `rom_header`, `text_diff`, `terminology`, `secret_scan`.
 - **`glyphwerk.bot`**: Deterministischer BFS-Weltrouter mit **Live-RAM-Flag-Auswertung (`LiveFlags`)** und fail-closed Skript-Warps + konfigurierbares BPRE-`explorer.lua` für mGBA.
