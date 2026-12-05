@@ -241,6 +241,51 @@ def _cmd_ai(args: argparse.Namespace) -> int:
     return int(bool(result.rejected))
 
 
+def _cmd_gfx(args: argparse.Namespace) -> int:
+    from glyphwerk.gfx import asset as gfx_asset
+    from glyphwerk.gfx.png import read_png, write_png
+
+    if args.action == "label":
+        sheet_w, sheet_h = (int(v) for v in args.cell.lower().split("x"))
+        sheet = gfx_asset.FontSheet(read_png(Path(args.font_sheet).read_bytes()), sheet_w, sheet_h,
+                                    background=args.sheet_background)
+        box = tuple(int(v) for v in args.box.split(","))
+        if len(box) != 4:
+            raise ValueError("--box needs x,y,w,h")
+        colours = {int(a): int(b) for a, b in (pair.split(":") for pair in args.map.split(","))} if args.map else None
+        image = gfx_asset.render_label(read_png(Path(args.png).read_bytes()), args.text, box, sheet,
+                                       FontWidths.load(args.font_widths) if args.font_widths else FontWidths.load(),
+                                       align=args.align, colours=colours,
+                                       background=None if args.keep_background else args.background)
+        Path(args.out).write_bytes(write_png(image))
+        print(json.dumps({"ok": True, "out": args.out}))
+        return 0
+    rom = Path(args.rom).read_bytes()
+    manifest, assets = gfx_asset.load_manifest(args.manifest)
+    if manifest.get("rom_sha256") and manifest["rom_sha256"] != gfx_asset._sha(rom):
+        raise ValueError("ROM does not match the manifest's rom_sha256")
+    if args.action == "describe":
+        rows = [gfx_asset.describe(rom, a) for a in assets.values()]
+        print(json.dumps({"ok": all(r["pointers_ok"] for r in rows), "assets": rows}, ensure_ascii=False))
+        return int(not all(r["pointers_ok"] for r in rows))
+    if args.name not in assets:
+        raise ValueError(f"Unknown asset {args.name!r}")
+    item = assets[args.name]
+    if args.action == "export":
+        Path(args.out).write_bytes(write_png(gfx_asset.export_image(rom, item)))
+        print(json.dumps({"ok": True, "asset": item.name, "out": args.out}))
+        return 0
+    ops = gfx_asset.import_image(rom, item, read_png(Path(args.png).read_bytes()))
+    if not ops:
+        print(json.dumps({"ok": True, "asset": item.name, "ops": 0, "note": "no change"}))
+        return 0
+    spec = gfx_asset.operations_file(rom, ops)
+    Path(args.out).write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"ok": True, "asset": item.name, "ops": len(ops), "out": args.out,
+                      "output_sha256": spec["output_sha256"]}))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="glyphwerk", description=f"Glyphwerk GBA Toolkit v{__version__}")
     p.add_argument("--version", action="version", version=f"glyphwerk {__version__}")
@@ -329,6 +374,25 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--open", action="store_true", help="review: open the browser")
     pl.set_defaults(func=_cmd_l10n)
 
+    pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
+    pg.add_argument("action", choices=["describe", "export", "import", "label"])
+    pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for")
+    pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
+    pg.add_argument("--name", help="export/import: asset name")
+    pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
+    pg.add_argument("--out", help="export/label: PNG to write; import: operations JSON to write")
+    pg.add_argument("--font-sheet", help="label: indexed PNG with glyphs in PCS order, 16 cells per row")
+    pg.add_argument("--cell", default="16x16", help="label: glyph cell size WxH (default 16x16)")
+    pg.add_argument("--sheet-background", type=int, default=0, help="label: transparent index on the sheet")
+    pg.add_argument("--font-widths", help="label: glyph advances (default FireRed widths)")
+    pg.add_argument("--text", help="label: plain text to set")
+    pg.add_argument("--box", help="label: x,y,w,h in pixels")
+    pg.add_argument("--align", choices=["left", "center", "right"], default="left")
+    pg.add_argument("--map", help="label: sheet index to image index, e.g. 1:3,2:4 (text, shadow)")
+    pg.add_argument("--background", type=int, default=0, help="label: index to clear the box with")
+    pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
+    pg.set_defaults(func=_cmd_gfx)
+
     pa = sub.add_parser("ai", help="AI drafts with your own subscription CLI or API, checked against the game")
     pa.add_argument("action", choices=["providers", "suggest"])
     pa.add_argument("--config", required=True, help="AI config JSON: providers, roles, budget (docs/AI_PROVIDERS.md)")
@@ -363,7 +427,13 @@ def main(argv: list[str] | None = None) -> int:
         needed = ["catalog", "profile"] + ([] if args.dry_run else ["out"])
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"ai suggest needs --{' --'.join(missing)}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai"}:
+    if args.cmd == "gfx":
+        needed = {"describe": ["rom", "manifest"], "export": ["rom", "manifest", "name", "out"],
+                  "import": ["rom", "manifest", "name", "png", "out"],
+                  "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:
