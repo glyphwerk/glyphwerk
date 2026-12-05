@@ -8,7 +8,8 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, glossary, l10n, onboard, review, stats
+from glyphwerk import __version__, ai, glossary, l10n, language, onboard, review, stats
+from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -152,6 +153,25 @@ def _cmd_onboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bot(args: argparse.Namespace) -> int:
+    profile = load_profile(args.profile)
+    bot_harness.write_header(
+        args.out,
+        profile,
+        out_dir=args.out_dir,
+        frames=args.frames,
+        seconds=args.seconds,
+        start=args.start,
+    )
+    print(json.dumps({
+        "ok": True,
+        "out": args.out,
+        "profile_id": profile.profile_id,
+        "wram_keys": sorted(bot_harness.wram_values(profile)),
+    }))
+    return 0
+
+
 def _read_json(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -255,6 +275,44 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": not errors, "coverage": l10n.coverage(catalog), "errors": len(errors),
                           "findings": [f.as_dict() for f in findings]}, ensure_ascii=False))
     return int(bool(errors))
+
+
+def _cmd_language(args: argparse.Namespace) -> int:
+    if args.action == "list":
+        rows = []
+        for path in sorted(Path(args.dir).glob("*.json")):
+            profile = language.load_language_profile(path)
+            rows.append({
+                "file": path.name,
+                "language_tag": profile.language_tag,
+                "status": profile.status,
+                "bytes_per_glyph": int(profile.encoding.get("bytes_per_glyph", 1)),
+            })
+        print(json.dumps({"ok": True, "profiles": rows}, ensure_ascii=False))
+        return 0
+
+    profile = language.load_language_profile(args.profile)
+    if args.action == "check":
+        if args.catalog:
+            result = language.check_catalog(l10n.load_catalog(args.catalog), profile)
+            result.update({"language_tag": profile.language_tag, "status": profile.status,
+                           "usable": profile.usable})
+        else:
+            checks = [{"text": text, **language.check_text(text, profile).as_dict()}
+                      for text in (args.text or list(profile.first_probe))]
+            result = {"ok": all(check["ok"] for check in checks), "language_tag": profile.language_tag,
+                      "status": profile.status, "usable": profile.usable, "checks": checks}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+
+    reserved = tuple(int(value, 0) for value in profile.encoding.get("reserved_bytes", []))
+    plan = language.plan_single_byte_remap(profile, reserved_bytes=reserved)
+    data = plan.as_dict()
+    if args.out:
+        Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                  encoding="utf-8", newline="\n")
+    print(json.dumps(data, ensure_ascii=False))
+    return 0 if data["ok"] else 1
 
 
 def _cmd_ai(args: argparse.Namespace) -> int:
@@ -392,6 +450,15 @@ def build_parser() -> argparse.ArgumentParser:
     poa.add_argument("--min-run-bytes", type=int, default=64, help="minimum free 0xFF run to count (default: 64)")
     poa.add_argument("--force", action="store_true", help="overwrite existing output files")
     poa.set_defaults(func=_cmd_onboard)
+    pbot = sub.add_parser("bot", help="Generate the mGBA harness Lua header from a game profile")
+    pbot.add_argument("action", choices=["header"])
+    pbot.add_argument("--profile", required=True, help="game profile JSON")
+    pbot.add_argument("--out", required=True, help="Lua header file to write")
+    pbot.add_argument("--out-dir", default="bot-out/", help="BOT_OUT directory, with a trailing slash")
+    pbot.add_argument("--frames", type=int, default=18000, help="frame limit for the harness")
+    pbot.add_argument("--seconds", type=int, default=300, help="wall-clock limit for the harness")
+    pbot.add_argument("--start", help="optional savestate path for BOT_START")
+    pbot.set_defaults(func=_cmd_bot)
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
     po.add_argument("--base", required=True)
@@ -455,6 +522,15 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
     pg.set_defaults(func=_cmd_gfx)
 
+    plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
+    plang.add_argument("action", choices=["list", "check", "plan"])
+    plang.add_argument("--profile", help="language profile JSON under profiles/languages/")
+    plang.add_argument("--dir", default="profiles/languages", help="list: directory of language profiles")
+    plang.add_argument("--catalog", help="check: check every translated target in a catalog")
+    plang.add_argument("--text", action="append", help="check: text to check (repeatable; default: first_probe)")
+    plang.add_argument("--out", help="plan: write the plan JSON")
+    plang.set_defaults(func=_cmd_language)
+
     pa = sub.add_parser("ai", help="AI drafts with your own subscription CLI or API, checked against the game")
     pa.add_argument("action", choices=["providers", "suggest"])
     pa.add_argument("--config", required=True, help="AI config JSON: providers, roles, budget (docs/AI_PROVIDERS.md)")
@@ -489,13 +565,15 @@ def main(argv: list[str] | None = None) -> int:
         needed = ["catalog", "profile"] + ([] if args.dry_run else ["out"])
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"ai suggest needs --{' --'.join(missing)}")
+    if args.cmd == "language" and args.action != "list" and not args.profile:
+        parser.error(f"language {args.action} needs --profile")
     if args.cmd == "gfx":
         needed = {"describe": ["rom", "manifest"], "export": ["rom", "manifest", "name", "out"],
                   "import": ["rom", "manifest", "name", "png", "out"],
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "onboard"}:
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "onboard", "bot", "language"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:

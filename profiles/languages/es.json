@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "language_tag": "es",
+  "status": "supported",
+  "title": "Spanish (Gen-3 Western PCS)",
+  "character_table": "gen3_pcs_western",
+  "unicode_normalization": "NFC",
+  "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÑÓÚÜabcdefghijklmnopqrstuvwxyzáéíñóúüºª¿¡",
+  "baseline_source_characters": " 0123456789.,!?;:'\"()-…/&%+=×·▶",
+  "encoding": {
+    "strategy": "single-byte Gen-3 PCS",
+    "bytes_per_glyph": 1
+  },
+  "first_probe": [
+    "¿Qué tal?",
+    "Mañana",
+    "Año"
+  ],
+  "unsupported_policy": "reject"
+}
