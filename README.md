@@ -111,6 +111,7 @@ glyphwerk secret-scan .
 ## Documentation
 - [Architecture (EN)](docs/ARCHITECTURE.md) · [Architektur (DE)](docs/ARCHITECTURE.de.md)
 - [Game Profile Schema](docs/GAME_PROFILE_SCHEMA.md)
+- [Onboarding a ROM hack: draft planning profiles from structural counts](docs/ROM_HACK_ONBOARDING.md)
 - [Localization pipeline: PO exchange and game checks](docs/LOCALIZATION_PIPELINE.md)
 - [Agent skills for Claude Code, Codex and others](docs/AGENT_SKILLS.md)
 - [Graphics: manifest, PNG round trip and labels in the game font](docs/GRAPHICS.md)

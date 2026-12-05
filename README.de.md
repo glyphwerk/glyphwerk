@@ -78,6 +78,7 @@ glyphwerk secret-scan .
 - [Architektur (DE)](docs/ARCHITECTURE.de.md) · [Architecture (EN)](docs/ARCHITECTURE.md)
 - [Byteguards und native Textprüfung](docs/GUARDED_RELEASE.md)
 - [Spiel- und Sprachprofile planen](docs/LANGUAGE_PROFILES.md)
+- [ROM-Hacks onboarden: Planungsprofile aus Strukturzahlen (EN)](docs/ROM_HACK_ONBOARDING.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
 - [Übersetzungs-Pipeline: PO-Austausch und Spielprüfungen (EN)](docs/LOCALIZATION_PIPELINE.md): Kataloge als gettext-PO oder XLIFF 2.0 für Weblate, Crowdin, Phrase, memoQ, Trados oder Poedit, Rückimport mit Schutz vor geänderten Quelltexten, Prüfung jeder Zeile auf Zeichensatz, Steuercodes, Fensterbreite, Zeilen pro Seite und Bytebudget. Dazu eine lokale Review-Werkstatt (`glyphwerk l10n review`) mit Live-Prüfung, Stilregeln und Freigabe durch zwei Personen sowie Fortschritt und Erfolge mit `glyphwerk l10n stats`.
 - [KI-Entwürfe mit eigenem Abo oder eigener API (EN)](docs/AI_PROVIDERS.md): Claude Code, Codex oder Gemini CLI oder eine API; Modell je Rolle selbst wählen, Kostenbremse und Kontingent-Stopp; jeder Entwurf wird geprüft und bleibt bis zur menschlichen Bestätigung markiert.
