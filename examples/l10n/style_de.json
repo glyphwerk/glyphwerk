@@ -1,0 +1,20 @@
+{
+  "max_sentence_words": 16,
+  "avoid": [
+    {"pattern": "\\bEs ist wichtig\\b", "hint": "Sag es direkt."},
+    {"pattern": "\\bIn der Tat\\b", "hint": "Klingt übersetzt; meist streichen."},
+    {"pattern": "\\bdarüber hinaus\\b", "hint": "Im Dialog lieber „außerdem“ oder streichen."},
+    {"pattern": "\\bnichtsdestotrotz\\b", "hint": "Im Dialog lieber „trotzdem“."},
+    {"pattern": "\\bbezüglich\\b", "hint": "Amtsdeutsch; lieber „zu“ oder „über“."},
+    {"pattern": "\\bseitens\\b", "hint": "Amtsdeutsch; umformulieren."},
+    {"pattern": "\\bmittels\\b", "hint": "Amtsdeutsch; lieber „mit“."},
+    {"pattern": "\\bgemäß\\b", "hint": "Amtsdeutsch; lieber „nach“ oder „laut“."},
+    {"pattern": "\\bOkay\\b", "hint": "Im Spieltext „Okay“ nur, wenn die Figur so spricht; sonst „Gut“ oder „In Ordnung“."},
+    {"pattern": "!!+", "hint": "Ein Ausrufezeichen reicht."},
+    {"pattern": "\\.\\.\\.(?!\\s|$)", "hint": "Nach Auslassungspunkten ein Leerzeichen."}
+  ],
+  "prefer": [
+    {"from": "Sie", "to": "du", "hint": "Die Figuren duzen die Spielfigur; nur ändern, wenn nicht die dritte Person gemeint ist."},
+    {"from": "Ihr", "to": "dein", "hint": "Anrede prüfen."}
+  ]
+}
