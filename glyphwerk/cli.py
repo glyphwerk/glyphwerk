@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from glyphwerk import __version__, ai, glossary, l10n, review, stats
+from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -100,6 +101,25 @@ def _cmd_secret_scan(args: argparse.Namespace) -> int:
         print(f"RED [{f.rule}] {f.path}: {f.detail}")
     print(f"[secret-scan] path={args.path} findings={len(findings)} -> {'RED' if findings else 'GREEN'}")
     return 1 if findings else 0
+
+
+def _cmd_bot(args: argparse.Namespace) -> int:
+    profile = load_profile(args.profile)
+    bot_harness.write_header(
+        args.out,
+        profile,
+        out_dir=args.out_dir,
+        frames=args.frames,
+        seconds=args.seconds,
+        start=args.start,
+    )
+    print(json.dumps({
+        "ok": True,
+        "out": args.out,
+        "profile_id": profile.profile_id,
+        "wram_keys": sorted(bot_harness.wram_values(profile)),
+    }))
+    return 0
 
 
 def _read_json(path: str) -> dict:
@@ -333,6 +353,16 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--ban", action="append", default=[])
     ps.set_defaults(func=_cmd_secret_scan)
 
+    pbot = sub.add_parser("bot", help="Generate the mGBA harness Lua header from a game profile")
+    pbot.add_argument("action", choices=["header"])
+    pbot.add_argument("--profile", required=True, help="game profile JSON")
+    pbot.add_argument("--out", required=True, help="Lua header file to write")
+    pbot.add_argument("--out-dir", default="bot-out/", help="BOT_OUT directory, with a trailing slash")
+    pbot.add_argument("--frames", type=int, default=18000, help="frame limit for the harness")
+    pbot.add_argument("--seconds", type=int, default=300, help="wall-clock limit for the harness")
+    pbot.add_argument("--start", help="optional savestate path for BOT_START")
+    pbot.set_defaults(func=_cmd_bot)
+
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
     po.add_argument("--base", required=True)
     po.add_argument("--operations", required=True)
@@ -435,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx"}:
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "bot"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:
