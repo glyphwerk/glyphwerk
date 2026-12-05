@@ -3,7 +3,8 @@
 --   BOT_OUT (directory path ending with /), BOT_FRAMES, BOT_SECONDS,
 --   BOT_PLAN (list of step tables from glyphwerk.bot.router),
 --   BOT_START (optional savestate path), BOT_BOOT (boolean cold-start macro),
---   BOT_WRAM (optional table overriding default BPRE WRAM addresses).
+--   BOT_WRAM (optional table overriding default BPRE WRAM addresses; keys match
+--   profiles/*.json wram_bpre, e.g. battle_flags_addr and string_var4_addr).
 -- Output: <BOT_OUT>events.tsv + DONE + end.ss0 + end.png
 
 local K = C.GBA_KEY
@@ -12,9 +13,9 @@ local W = BOT_WRAM or {}
 local ADDR_SB1_PTR      = W.save_block_1_ptr or 0x03005008
 local ADDR_SCRIPT_LOCK  = W.script_lock_byte or 0x03000F9C
 local ADDR_MAIN_CB2     = W.main_cb2_ptr     or 0x030030F4
-local ADDR_BATTLE_FLAGS = W.battle_flags     or 0x03003529
-local ADDR_STR_VAR4     = W.string_var4      or 0x02021D18
-local BASE_FLAGS_OFF    = W.base_flags_off   or 0x0EE0
+local ADDR_BATTLE_FLAGS = W.battle_flags_addr or W.battle_flags or 0x03003529
+local ADDR_STR_VAR4     = W.string_var4_addr or W.string_var4 or 0x02021D18
+local BASE_FLAGS_OFF    = W.base_flags_offset or W.base_flags_off or 0x0EE0
 local BASE_FLAGS_SIZE   = W.base_flags_size  or 0x0120
 local EXT_FLAGS_ADDR    = W.ext_flags_addr   -- nil on vanilla BPRE
 local EXT_FLAGS_SIZE    = W.ext_flags_size   or 0
