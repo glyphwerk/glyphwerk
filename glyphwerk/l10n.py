@@ -274,10 +274,11 @@ def import_xliff(catalog: dict, xliff_text: str, *, keep_fuzzy: bool = False) ->
 def fill_from_glossary(catalog: dict, terms: list[dict], *, overwrite: bool = False) -> tuple[dict, dict]:
     """Fill entries whose entire source is an unambiguous glossary term.
 
-    Only exact whole-string matches are filled. A source with several different
-    targets (``Psychic`` as a type and a move) is skipped instead of guessed.
-    Filled entries keep provenance: ``translated_by`` names the term base and
-    ``review`` stays ``ai`` until a person confirms the text.
+    Only whole-string matches are filled; surrounding spaces from fixed-width
+    game tables are ignored for the match and preserved in the target. A source
+    with several different targets (``Psychic`` as a type and a move) is skipped
+    instead of guessed. Filled entries keep provenance: ``translated_by`` names
+    the term base and ``review`` stays ``ai`` until a person confirms the text.
     """
     validate_catalog(catalog)
     terms = validate_glossary({"terms": terms})
@@ -288,7 +289,9 @@ def fill_from_glossary(catalog: dict, terms: list[dict], *, overwrite: bool = Fa
     merged = json.loads(json.dumps(catalog))
     stats = {"matched": 0, "filled": 0, "already_translated": 0, "ambiguous": 0, "by_kind": Counter()}
     for entry in merged["entries"]:
-        candidates = grouped.get(entry["source"])
+        source = entry["source"]
+        core = source.strip()
+        candidates = grouped.get(core)
         if not candidates:
             continue
         category = entry.get("category")
@@ -304,7 +307,11 @@ def fill_from_glossary(catalog: dict, terms: list[dict], *, overwrite: bool = Fa
         if entry.get("target") and not overwrite:
             stats["already_translated"] += 1
             continue
-        entry["target"] = targets[0]
+        # Game tables pad cells with spaces; keep the source's surrounding
+        # whitespace so the filled target stays in the same visual column.
+        prefix = source[: len(source) - len(source.lstrip())]
+        suffix = source[len(source.rstrip()):]
+        entry["target"] = prefix + targets[0] + suffix
         entry["review"] = "ai"
         entry["translated_by"] = "PokeAPI glossary"
         kinds = sorted({term["kind"] for term in applicable if term.get("kind")})

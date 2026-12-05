@@ -152,3 +152,15 @@ def test_cli_fill_writes_catalog(tmp_path, capsys):
     assert json.loads(out.read_text(encoding="utf-8"))["entries"][0]["target"] == "Schlangenblick"
     with pytest.raises(SystemExit):
         main(["l10n", "fill", "--catalog", str(catalog), "--out", str(out)])
+
+
+def test_fill_matches_terms_around_table_padding_and_keeps_it():
+    catalog = {"schema_version": 1, "language": "de", "entries": [
+        {"id": "p", "source": "  Glare "},
+        {"id": "q", "source": "Glare!"},
+    ]}
+    filled, report = l10n.fill_from_glossary(catalog, TERMS_FILL)
+    entries = {entry["id"]: entry for entry in filled["entries"]}
+    assert entries["p"]["target"] == "  Schlangenblick "
+    assert "target" not in entries["q"]
+    assert report["matched"] == 1 and report["filled"] == 1
