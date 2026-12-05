@@ -24,7 +24,7 @@ from pathlib import Path
 
 from glyphwerk.codec.pcs import FC_ARGS, encode
 from glyphwerk.codec.width import FontWidths
-from glyphwerk.glossary import TermBase
+from glyphwerk.glossary import TermBase, validate_glossary
 from glyphwerk.profile import GameProfile
 
 _ID = re.compile(r"[A-Za-z0-9_.:/-]{1,200}")
@@ -274,6 +274,62 @@ def parse_xliff(text: str) -> dict[str, tuple[str, str, bool]]:
 def import_xliff(catalog: dict, xliff_text: str, *, keep_fuzzy: bool = False) -> tuple[dict, list[Finding]]:
     """Merge XLIFF 2.0 translations; segments in state ``initial`` count as unconfirmed."""
     return _merge(catalog, parse_xliff(xliff_text), keep_fuzzy=keep_fuzzy)
+
+
+# --- glossary prefill -------------------------------------------------------
+
+def fill_from_glossary(catalog: dict, terms: list[dict], *, overwrite: bool = False) -> tuple[dict, dict]:
+    """Fill entries whose entire source is an unambiguous glossary term.
+
+    Only whole-string matches are filled; surrounding spaces from fixed-width
+    game tables are ignored for the match and preserved in the target. A source
+    with several different targets (``Psychic`` as a type and a move) is skipped
+    instead of guessed. Filled entries keep provenance: ``translated_by`` names
+    the term base and ``review`` stays ``ai`` until a person confirms the text.
+    """
+    validate_catalog(catalog)
+    terms = validate_glossary({"terms": terms})
+    grouped: dict[str, list[dict]] = {}
+    for term in terms:
+        grouped.setdefault(term["source"], []).append(term)
+
+    merged = json.loads(json.dumps(catalog))
+    stats = {"matched": 0, "filled": 0, "already_translated": 0, "ambiguous": 0, "by_kind": Counter()}
+    for entry in merged["entries"]:
+        source = entry["source"]
+        core = source.strip()
+        candidates = grouped.get(core)
+        if not candidates:
+            continue
+        category = entry.get("category")
+        applicable = [term for term in candidates
+                      if not term.get("categories") or category in term["categories"]]
+        if not applicable:
+            continue
+        stats["matched"] += 1
+        targets = sorted({term["target"] for term in applicable})
+        if len(targets) != 1:
+            stats["ambiguous"] += 1
+            continue
+        if entry.get("target") and not overwrite:
+            stats["already_translated"] += 1
+            continue
+        # Game tables pad cells with spaces; keep the source's surrounding
+        # whitespace so the filled target stays in the same visual column.
+        prefix = source[: len(source) - len(source.lstrip())]
+        suffix = source[len(source.rstrip()):]
+        entry["target"] = prefix + targets[0] + suffix
+        entry["review"] = "ai"
+        entry["translated_by"] = "PokeAPI glossary"
+        kinds = sorted({term["kind"] for term in applicable if term.get("kind")})
+        if len(kinds) == 1:
+            entry["category"] = f"{kinds[0]}_names"
+        for kind in kinds:
+            stats["by_kind"][kind] += 1
+        stats["filled"] += 1
+
+    stats["by_kind"] = dict(sorted(stats["by_kind"].items()))
+    return merged, stats
 
 
 # --- game checks ------------------------------------------------------------

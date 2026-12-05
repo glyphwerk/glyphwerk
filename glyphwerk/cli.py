@@ -253,6 +253,14 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": True, "terms": len(built["terms"]), "kinds": built["kinds"], "out": args.out}))
         return 0
     catalog = l10n.load_catalog(args.catalog)
+    if args.action == "fill":
+        merged, filled = l10n.fill_from_glossary(catalog, glossary.load_glossary(args.glossary),
+                                                 overwrite=args.overwrite)
+        Path(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+                                  newline="\n")
+        print(json.dumps({"ok": True, "coverage": l10n.coverage(merged), **filled, "out": args.out},
+                         ensure_ascii=False))
+        return 0
     if args.action == "export":
         writer = l10n.export_xliff if _is_xliff(args.out) else l10n.export_po
         Path(args.out).write_text(writer(catalog), encoding="utf-8", newline="\n")
@@ -532,15 +540,16 @@ def build_parser() -> argparse.ArgumentParser:
     pn.set_defaults(func=_cmd_native_print)
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
-    pl.add_argument("action", choices=["export", "import", "check", "glossary", "stats", "review"])
+    pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review"])
     pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
-    pl.add_argument("--glossary", help="check: term base JSON; translations must use its target terms")
+    pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms")
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
     pl.add_argument("--source-lang", default="en", help="glossary: PokeAPI language identifier of the source")
     pl.add_argument("--target-lang", default="de", help="glossary: PokeAPI language identifier of the target")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; stats: stats JSON")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
     pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
+    pl.add_argument("--overwrite", action="store_true", help="fill: also replace existing targets")
     pl.add_argument("--profile", help="check: game profile JSON")
     pl.add_argument("--font-widths", help="check: glyph advances for the selected game's font")
     pl.add_argument("--format", choices=["json", "github"], default="json", help="check: output format")
@@ -610,7 +619,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "l10n":
         needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
-                  "stats": ["catalog", "profile"],
+                  "stats": ["catalog", "profile"], "fill": ["catalog", "glossary", "out"],
                   "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")

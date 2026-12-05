@@ -142,7 +142,17 @@ glyphwerk l10n glossary --pokeapi-csv path/to/data/v2/csv --source-lang en --tar
 glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json --glossary terms_de.json --format github
 ```
 
-The builder pairs official names by id for species, moves, items, abilities, types and natures. Review the generated file before enforcing it, because a ROM hack may rename things on purpose. You can also write terms by hand:
+The builder pairs official names by id for species, moves, items, abilities, types and natures. Review the generated file before enforcing it, because a ROM hack may rename things on purpose.
+
+Prefill what the term base already answers exactly, so translators spend their time on sentences:
+
+```bash
+glyphwerk l10n fill --catalog catalog.json --glossary terms_de.json --out catalog.json
+```
+
+Only an entry whose entire source is a glossary term is filled. A term with several targets (`Psychic` as a type and a move) is skipped rather than guessed, and an existing target is kept unless `--overwrite` is given. Filled entries carry `translated_by: "PokeAPI glossary"` and `review: "ai"`: they still need a person to confirm them, and the normal `l10n review` workflow removes that marker.
+
+You can also write terms by hand:
 
 ```json
 {"language": "de", "terms": [
