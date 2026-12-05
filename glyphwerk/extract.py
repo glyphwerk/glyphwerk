@@ -1,0 +1,456 @@
+"""Extract pointer-referenced PCS text from a ROM into a private catalog.
+
+The extractor is deliberately conservative: a candidate is accepted only when a
+ROM pointer points at it, the byte run is valid Gen-3 PCS (including control-code
+argument lengths), it has a terminator, enough letters, and a high share of core
+text bytes. Identical decoded strings are deduplicated; the catalog keeps one
+entry while the manifest keeps every pointer site for later in-place edits or
+relocation.
+
+Game text never belongs in Glyphwerk itself. Write the catalog and manifest into
+your own private project repository.
+"""
+from __future__ import annotations
+
+import hashlib
+import struct
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from glyphwerk.codec.pcs import FC_ARGS, PCS_BYTE_TO_CHAR, decode
+
+ROM_BASE = 0x08000000
+
+POINTER_KINDS = (
+    "aligned",
+    "xse_loadpointer",
+    "xse_bufferstring",
+    "xse_msgbox",
+    "xse_trainerbattle",
+)
+
+# Digits, punctuation, uppercase/lowercase Latin letters and umlauts. Layout and
+# directive bytes are not core text; a run dominated by them is usually binary.
+CORE_BYTES = frozenset({0x00}) | frozenset(range(0xA1, 0xF7))
+
+
+@dataclass(frozen=True)
+class PointerSite:
+    """One place in the ROM that holds ``ROM_BASE + target``."""
+
+    offset: int
+    kind: str
+    aligned: bool
+
+    def as_dict(self) -> dict:
+        return {"offset": self.offset, "kind": self.kind, "aligned": self.aligned}
+
+
+@dataclass(frozen=True)
+class ExtractedString:
+    offset: int
+    byte_length: int
+    text: str
+    sites: tuple[PointerSite, ...]
+    budget: int = 0
+
+    @property
+    def inplace_budget(self) -> int:
+        """Bytes available at the original offset (source length unless slot mode)."""
+        return self.budget or self.byte_length
+
+
+@dataclass
+class Extraction:
+    catalog: dict
+    manifest: dict
+    strings: list[ExtractedString]
+    pointer_targets: int
+    accepted: int
+    rejected_boundary: int
+    rejected_invalid: int
+    duplicates: int
+    inner_starts: int = 0
+
+    def summary(self) -> dict:
+        kinds = Counter(site.kind for string in self.strings for site in string.sites)
+        return {
+            "ok": True,
+            "rom_sha256": self.manifest["rom_sha256"],
+            "rom_size": self.manifest["rom_size"],
+            "pointer_targets": self.pointer_targets,
+            "accepted": self.accepted,
+            "rejected_boundary": self.rejected_boundary,
+            "rejected_invalid": self.rejected_invalid,
+            "entries": len(self.catalog["entries"]),
+            "duplicates": self.duplicates,
+            "inner_starts": self.inner_starts,
+            "pointer_kinds": dict(sorted(kinds.items())),
+            "source_bytes": sum(entry["max_bytes"] for entry in self.catalog["entries"]),
+        }
+
+
+def _add_site(
+    targets: dict[int, list[PointerSite]],
+    *,
+    target: int,
+    site_offset: int,
+    kind: str,
+    aligned: bool,
+    rom_size: int,
+    min_offset: int,
+    max_offset: int,
+) -> None:
+    if not (0 <= target < rom_size) or not (min_offset <= target < max_offset):
+        return
+    site = PointerSite(offset=site_offset, kind=kind, aligned=aligned)
+    targets.setdefault(target, []).append(site)
+
+
+def discover_pointer_targets(
+    rom: bytes | bytearray,
+    *,
+    min_offset: int = 0,
+    max_offset: int | None = None,
+    rom_base: int = ROM_BASE,
+) -> dict[int, list[PointerSite]]:
+    """Return every ROM offset carrying a plausible pointer to a text target."""
+    rom = bytes(rom)
+    size = len(rom)
+    hi = size if max_offset is None else min(size, max_offset)
+    targets: dict[int, list[PointerSite]] = {}
+
+    def add(target: int, site_offset: int, kind: str) -> None:
+        _add_site(
+            targets,
+            target=target,
+            site_offset=site_offset,
+            kind=kind,
+            aligned=(site_offset & 3) == 0,
+            rom_size=size,
+            min_offset=min_offset,
+            max_offset=hi,
+        )
+
+    # 4-byte aligned ROM words.
+    for index, (value,) in enumerate(struct.iter_unpack("<I", rom[: size // 4 * 4])):
+        if rom_base <= value < rom_base + size:
+            add(value - rom_base, index * 4, "aligned")
+
+    # XSE loadpointer (0F xx) and bufferstring (85 xx), xx <= 03.
+    for opcode, kind in ((0x0F, "xse_loadpointer"), (0x85, "xse_bufferstring")):
+        for argument in range(4):
+            needle = bytes((opcode, argument))
+            position = 0
+            while True:
+                found = rom.find(needle, position)
+                if found < 0 or found + 6 > size:
+                    break
+                (value,) = struct.unpack_from("<I", rom, found + 2)
+                if rom_base <= value < rom_base + size:
+                    add(value - rom_base, found + 2, kind)
+                position = found + 1
+
+    # XSE msgbox (67 <ptr>).
+    position = 0
+    while True:
+        found = rom.find(b"\x67", position)
+        if found < 0 or found + 5 > size:
+            break
+        (value,) = struct.unpack_from("<I", rom, found + 1)
+        if rom_base <= value < rom_base + size:
+            add(value - rom_base, found + 1, "xse_msgbox")
+        position = found + 1
+
+    # XSE trainerbattle variants (5C ... <introPtr> <defeatPtr>).
+    position = 0
+    while True:
+        found = rom.find(b"\x5C", position)
+        if found < 0 or found + 5 > size:
+            break
+        for delta in (6, 10, 14):
+            site = found + delta
+            if site + 4 > size:
+                continue
+            (value,) = struct.unpack_from("<I", rom, site)
+            if rom_base <= value < rom_base + size:
+                add(value - rom_base, site, "xse_trainerbattle")
+        position = found + 1
+
+    for target, sites in targets.items():
+        unique: dict[tuple[int, str], PointerSite] = {}
+        for site in sites:
+            unique[(site.offset, site.kind)] = site
+        targets[target] = [unique[key] for key in sorted(unique)]
+    return targets
+
+
+def has_clean_start(rom: bytes | bytearray, offset: int) -> bool:
+    """True when ``offset`` does not continue an earlier string.
+
+    A clean start follows a terminator directly, or follows zero padding whose
+    first non-zero byte is a terminator. A target in the middle of a sentence
+    (for example after an inner space) is not a clean start and is skipped by
+    default: the full string is normally extracted at its real start.
+    """
+    if offset <= 0:
+        return True
+    previous = rom[offset - 1]
+    if previous == 0xFF:
+        return True
+    if previous != 0x00:
+        return False
+    position = offset - 2
+    while position >= 0 and rom[position] == 0x00:
+        position -= 1
+    return position >= 0 and rom[position] == 0xFF
+
+
+def read_strict_pcs(
+    rom: bytes | bytearray,
+    offset: int,
+    *,
+    min_letters: int = 3,
+    min_core_share: float = 0.70,
+    max_bytes: int = 512,
+) -> tuple[str, int] | None:
+    """Decode one conservative PCS string; return ``(source_notation, byte_length)``.
+
+    ``byte_length`` includes the 0xFF terminator. Unknown bytes, unknown FC
+    subcommands, missing terminators and implausible byte runs return ``None``.
+    """
+    if max_bytes < 2 or not (0 <= offset < len(rom)):
+        return None
+    end = min(len(rom), offset + max_bytes)
+    position = offset
+    letters = 0
+    core = 0
+    text_bytes = 0
+    while position < end:
+        byte = rom[position]
+        if byte == 0xFF:
+            if letters < min_letters or text_bytes == 0:
+                return None
+            if core / text_bytes < min_core_share:
+                return None
+            return decode(rom[offset:position]), position - offset + 1
+        if byte == 0xFC:
+            if position + 1 >= end:
+                return None
+            subcommand = rom[position + 1]
+            if subcommand not in FC_ARGS:
+                return None
+            step = 2 + FC_ARGS[subcommand]
+            if position + step > end:
+                return None
+            position += step
+            continue
+        if byte in (0xF7, 0xF8, 0xF9, 0xFD):
+            if position + 2 > end:
+                return None
+            position += 2
+            continue
+        character = PCS_BYTE_TO_CHAR.get(byte)
+        if character is None and byte not in (0xFA, 0xFB, 0xFE):
+            return None
+        if character is not None and character.isalpha():
+            letters += 1
+        if byte in CORE_BYTES:
+            core += 1
+        text_bytes += 1
+        position += 1
+    return None
+
+
+def _next_pcs_start(rom: bytes | bytearray, start: int, *, cap: int) -> int | None:
+    """Return the first valid PCS string after a zero run beginning at ``start``."""
+    limit = min(len(rom), start + cap)
+    position = start
+    while position < limit and rom[position] == 0x00:
+        position += 1
+    if position == start or position >= len(rom):
+        return None
+    if read_strict_pcs(rom, position, min_letters=1, min_core_share=0.0, max_bytes=cap) is None:
+        return None
+    return position
+
+
+def slot_budgets(
+    rom: bytes | bytearray,
+    strings: list[ExtractedString],
+    *,
+    cap: int = 255,
+) -> list[ExtractedString]:
+    """Extend each budget over zero padding up to the next valid string.
+
+    Text tables pad short entries with ``0x00``. That padding is free space for
+    a longer translation as long as the next string stays intact. Only a pure
+    zero run that ends exactly at a valid PCS string qualifies, so table entries
+    that are not pointer targets still bound the slot. Any other gap keeps the
+    source length, so the default remains conservative.
+    """
+    out = []
+    for string in strings:
+        budget = string.byte_length
+        end = string.offset + string.byte_length
+        next_start = _next_pcs_start(rom, end, cap=cap)
+        if next_start is not None and next_start > end:
+            budget = min(next_start - string.offset, max(string.byte_length, cap))
+        out.append(ExtractedString(
+            offset=string.offset,
+            byte_length=string.byte_length,
+            text=string.text,
+            sites=string.sites,
+            budget=budget,
+        ))
+    return out
+
+
+def _merge_duplicates(strings: list[ExtractedString]) -> list[ExtractedString]:
+    grouped: dict[str, list[ExtractedString]] = {}
+    for string in strings:
+        grouped.setdefault(string.text, []).append(string)
+    merged = []
+    for text, group in grouped.items():
+        sites = tuple(sorted({site for string in group for site in string.sites},
+                             key=lambda site: (site.offset, site.kind)))
+        merged.append(ExtractedString(
+            offset=min(string.offset for string in group),
+            byte_length=max(string.byte_length for string in group),
+            text=text,
+            sites=sites,
+            budget=max(string.inplace_budget for string in group),
+        ))
+    return sorted(merged, key=lambda string: string.offset)
+
+
+def extract_rom(
+    rom: bytes | bytearray,
+    *,
+    language: str = "de",
+    source_language: str = "en",
+    dedupe: bool = True,
+    min_letters: int = 3,
+    min_core_share: float = 0.70,
+    max_bytes: int = 512,
+    min_offset: int = 0,
+    max_offset: int | None = None,
+    pointer_kinds: tuple[str, ...] | None = None,
+    allow_inner: bool = False,
+    budget: str = "source",
+    slot_cap: int = 255,
+) -> Extraction:
+    """Extract strings and build a schema-v1 catalog plus a pointer-site manifest."""
+    if not rom:
+        raise ValueError("ROM is empty")
+    if min_letters < 0:
+        raise ValueError("min_letters must be >= 0")
+    if not 0.0 <= min_core_share <= 1.0:
+        raise ValueError("min_core_share must be between 0 and 1")
+    if max_bytes < 2:
+        raise ValueError("max_bytes must be at least 2")
+    size = len(rom)
+    hi = size if max_offset is None else min(size, max_offset)
+    if not 0 <= min_offset < hi:
+        raise ValueError("min_offset must be below max_offset")
+
+    selected = set(POINTER_KINDS if pointer_kinds is None else pointer_kinds)
+    unknown = selected - set(POINTER_KINDS)
+    if unknown:
+        raise ValueError(f"Unknown pointer kinds: {', '.join(sorted(unknown))}")
+    if not selected:
+        raise ValueError("At least one pointer kind is required")
+    if budget not in {"source", "slot"}:
+        raise ValueError("budget must be 'source' or 'slot'")
+    if slot_cap < 2:
+        raise ValueError("slot_cap must be at least 2")
+
+    targets = discover_pointer_targets(rom, min_offset=min_offset, max_offset=hi)
+    accepted: list[ExtractedString] = []
+    rejected_boundary = 0
+    rejected_invalid = 0
+    inner_starts = 0
+    for target in sorted(targets):
+        sites = targets[target]
+        if not any(site.kind in selected for site in sites):
+            continue
+        clean = has_clean_start(rom, target)
+        if not clean:
+            if not allow_inner:
+                rejected_boundary += 1
+                continue
+            inner_starts += 1
+        parsed = read_strict_pcs(
+            rom,
+            target,
+            min_letters=min_letters,
+            min_core_share=min_core_share,
+            max_bytes=max_bytes,
+        )
+        if parsed is None:
+            rejected_invalid += 1
+            continue
+        text, byte_length = parsed
+        accepted.append(ExtractedString(offset=target, byte_length=byte_length, text=text, sites=tuple(sites)))
+
+    if budget == "slot" and accepted:
+        accepted = slot_budgets(rom, accepted, cap=slot_cap)
+    strings = _merge_duplicates(accepted) if dedupe else accepted
+    duplicates = len(accepted) - len(strings)
+
+    entries = []
+    for string in strings:
+        kinds = sorted({site.kind for site in string.sites})
+        entries.append({
+            "id": f"str.{string.offset:x}",
+            "source": string.text,
+            "target": "",
+            "category": "rom_text",
+            "context": f"ROM text; {len(string.sites)} pointer site(s): {', '.join(kinds)}",
+            "max_bytes": string.inplace_budget,
+            "pointer_sites": len(string.sites),
+        })
+
+    manifest_entries = [
+        {
+            "id": entry["id"],
+            "offset": string.offset,
+            "byte_length": string.byte_length,
+            "inplace_budget": string.inplace_budget,
+            "sites": [site.as_dict() for site in string.sites],
+        }
+        for entry, string in zip(entries, strings, strict=True)
+    ]
+
+    digest = hashlib.sha256(bytes(rom)).hexdigest()
+    catalog = {
+        "schema_version": 1,
+        "source_language": source_language,
+        "language": language,
+        "entries": entries,
+    }
+    manifest = {
+        "schema_version": 1,
+        "tool": "glyphwerk extract",
+        "rom_sha256": digest,
+        "rom_size": size,
+        "pointer_targets": len(targets),
+        "entries": manifest_entries,
+    }
+    return Extraction(
+        catalog=catalog,
+        manifest=manifest,
+        strings=strings,
+        pointer_targets=len(targets),
+        accepted=len(accepted),
+        rejected_boundary=rejected_boundary,
+        rejected_invalid=rejected_invalid,
+        duplicates=duplicates,
+        inner_starts=inner_starts,
+    )
+
+
+def extract_file(rom_path: str | Path, **kwargs) -> Extraction:
+    """Read ``rom_path`` and extract it; the caller owns catalog/manifest output."""
+    return extract_rom(Path(rom_path).read_bytes(), **kwargs)

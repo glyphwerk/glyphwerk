@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, glossary, l10n, review, stats
+from glyphwerk import __version__, ai, extract, glossary, l10n, language, onboard, review, stats
+from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
@@ -100,6 +102,103 @@ def _cmd_secret_scan(args: argparse.Namespace) -> int:
         print(f"RED [{f.rule}] {f.path}: {f.detail}")
     print(f"[secret-scan] path={args.path} findings={len(findings)} -> {'RED' if findings else 'GREEN'}")
     return 1 if findings else 0
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    kinds = tuple(part.strip() for part in args.pointer_kinds.split(",") if part.strip()) \
+        if args.pointer_kinds else None
+    result = extract.extract_file(
+        args.rom,
+        language=args.language,
+        source_language=args.source_language,
+        dedupe=not args.no_dedupe,
+        min_letters=args.min_letters,
+        min_core_share=args.min_core_share / 100.0,
+        max_bytes=args.max_bytes,
+        min_offset=args.min_offset,
+        max_offset=args.max_offset,
+        pointer_kinds=kinds,
+        allow_inner=args.allow_inner,
+        budget=args.budget,
+        slot_cap=args.slot_cap,
+    )
+    Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n",
+                              encoding="utf-8", newline="\n")
+    if args.manifest:
+        Path(args.manifest).write_text(json.dumps(result.manifest, ensure_ascii=False, indent=2) + "\n",
+                                       encoding="utf-8", newline="\n")
+    summary = result.summary()
+    summary.update({"out": args.out, "manifest": args.manifest})
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0
+
+
+def _write_new_text(path: Path, text: str, *, force: bool) -> None:
+    mode = "w" if force else "x"
+    with path.open(mode, encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def _default_profile_id(rom_path: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(rom_path).stem).strip("._-").lower()
+    return f"{stem or 'rom'}_draft"
+
+
+def _cmd_onboard(args: argparse.Namespace) -> int:
+    rom = Path(args.rom).read_bytes()
+    profile_id = args.profile_id or _default_profile_id(args.rom)
+    title = args.title or f"Draft profile for {Path(args.rom).name}"
+    result = onboard.draft_profile(
+        rom,
+        profile_id=profile_id,
+        title=title,
+        min_run_bytes=args.min_run_bytes,
+    )
+    out = Path(args.out)
+    report_path = Path(args.report) if args.report else None
+    if report_path is not None and report_path.resolve() == out.resolve():
+        raise ValueError("--out and --report must be different files")
+    targets = [out] + ([report_path] if report_path is not None else [])
+    if not args.force:
+        existing = [str(path) for path in targets if path.exists()]
+        if existing:
+            raise ValueError(f"refusing to overwrite existing file(s): {', '.join(existing)} (use --force)")
+    _write_new_text(out, json.dumps(result.profile, indent=2) + "\n", force=args.force)
+    if report_path is not None:
+        _write_new_text(report_path, json.dumps(result.report, indent=2) + "\n", force=args.force)
+    print(json.dumps({
+        "ok": True,
+        "profile_id": result.profile["profile_id"],
+        "status": result.profile["status"],
+        "out": str(out),
+        "report": str(report_path) if report_path is not None else None,
+        "rom_size_bytes": result.report["rom"]["size_bytes"],
+        "game_code": result.report["rom"]["game_code"],
+        "free_space_runs": result.report["free_space"]["runs"],
+        "pcs_candidates": result.report["pcs_candidates"]["candidates"],
+        "referenced_lz77_streams": result.report["lz77"]["referenced_valid_streams"],
+        "xse_loadpointer_candidates": result.report["pointers"]["xse_loadpointer_candidates"],
+    }))
+    return 0
+
+
+def _cmd_bot(args: argparse.Namespace) -> int:
+    profile = load_profile(args.profile)
+    bot_harness.write_header(
+        args.out,
+        profile,
+        out_dir=args.out_dir,
+        frames=args.frames,
+        seconds=args.seconds,
+        start=args.start,
+    )
+    print(json.dumps({
+        "ok": True,
+        "out": args.out,
+        "profile_id": profile.profile_id,
+        "wram_keys": sorted(bot_harness.wram_values(profile)),
+    }))
+    return 0
 
 
 def _read_json(path: str) -> dict:
@@ -213,6 +312,44 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": not errors, "coverage": l10n.coverage(catalog), "errors": len(errors),
                           "findings": [f.as_dict() for f in findings]}, ensure_ascii=False))
     return int(bool(errors))
+
+
+def _cmd_language(args: argparse.Namespace) -> int:
+    if args.action == "list":
+        rows = []
+        for path in sorted(Path(args.dir).glob("*.json")):
+            profile = language.load_language_profile(path)
+            rows.append({
+                "file": path.name,
+                "language_tag": profile.language_tag,
+                "status": profile.status,
+                "bytes_per_glyph": int(profile.encoding.get("bytes_per_glyph", 1)),
+            })
+        print(json.dumps({"ok": True, "profiles": rows}, ensure_ascii=False))
+        return 0
+
+    profile = language.load_language_profile(args.profile)
+    if args.action == "check":
+        if args.catalog:
+            result = language.check_catalog(l10n.load_catalog(args.catalog), profile)
+            result.update({"language_tag": profile.language_tag, "status": profile.status,
+                           "usable": profile.usable})
+        else:
+            checks = [{"text": text, **language.check_text(text, profile).as_dict()}
+                      for text in (args.text or list(profile.first_probe))]
+            result = {"ok": all(check["ok"] for check in checks), "language_tag": profile.language_tag,
+                      "status": profile.status, "usable": profile.usable, "checks": checks}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+
+    reserved = tuple(int(value, 0) for value in profile.encoding.get("reserved_bytes", []))
+    plan = language.plan_single_byte_remap(profile, reserved_bytes=reserved)
+    data = plan.as_dict()
+    if args.out:
+        Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                  encoding="utf-8", newline="\n")
+    print(json.dumps(data, ensure_ascii=False))
+    return 0 if data["ok"] else 1
 
 
 def _cmd_ai(args: argparse.Namespace) -> int:
@@ -341,6 +478,49 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--ban", action="append", default=[])
     ps.set_defaults(func=_cmd_secret_scan)
 
+    pext = sub.add_parser("extract", help="Extract pointer-referenced PCS text into a private catalog")
+    pext.add_argument("rom")
+    pext.add_argument("--out", help="catalog JSON to write (keep it out of public repositories)")
+    pext.add_argument("--manifest", help="pointer-site manifest JSON to write alongside the catalog")
+    pext.add_argument("--language", default="de", help="catalog target language")
+    pext.add_argument("--source-language", default="en", help="catalog source language")
+    pext.add_argument("--min-letters", type=int, default=3, help="require this many letters (default: 3)")
+    pext.add_argument("--min-core-share", type=float, default=70.0,
+                      help="minimum percent of core text bytes (default: 70)")
+    pext.add_argument("--max-bytes", type=int, default=512,
+                      help="maximum bytes per string including terminator (default: 512)")
+    pext.add_argument("--min-offset", type=lambda s: int(s, 0), default=0,
+                      help="only pointer targets at or above this ROM offset")
+    pext.add_argument("--max-offset", type=lambda s: int(s, 0), default=None,
+                      help="only pointer targets below this ROM offset")
+    pext.add_argument("--pointer-kinds", help="comma-separated subset of: " + ", ".join(extract.POINTER_KINDS))
+    pext.add_argument("--allow-inner", action="store_true",
+                      help="also keep targets that start inside another string (review them manually)")
+    pext.add_argument("--budget", choices=["source", "slot"], default="source",
+                      help="source: original bytes only; slot: also zero padding up to the next string")
+    pext.add_argument("--slot-cap", type=int, default=255,
+                      help="slot budget: maximum bytes to claim (default: 255)")
+    pext.add_argument("--no-dedupe", action="store_true", help="keep one entry per pointer target")
+    pext.set_defaults(func=_cmd_extract)
+    poa = sub.add_parser("onboard", help="Draft a planning profile and count-only discovery report from a ROM")
+    poa.add_argument("--rom", required=True, help="ROM to scan locally; it is never copied or written into the outputs")
+    poa.add_argument("--out", required=True, help="planning profile JSON to write")
+    poa.add_argument("--report", help="optional discovery report JSON with counts only")
+    poa.add_argument("--profile-id", help="profile identifier (default: <rom-stem>_draft)")
+    poa.add_argument("--title", help="human-readable profile title")
+    poa.add_argument("--min-run-bytes", type=int, default=64, help="minimum free 0xFF run to count (default: 64)")
+    poa.add_argument("--force", action="store_true", help="overwrite existing output files")
+    poa.set_defaults(func=_cmd_onboard)
+    pbot = sub.add_parser("bot", help="Generate the mGBA harness Lua header from a game profile")
+    pbot.add_argument("action", choices=["header"])
+    pbot.add_argument("--profile", required=True, help="game profile JSON")
+    pbot.add_argument("--out", required=True, help="Lua header file to write")
+    pbot.add_argument("--out-dir", default="bot-out/", help="BOT_OUT directory, with a trailing slash")
+    pbot.add_argument("--frames", type=int, default=18000, help="frame limit for the harness")
+    pbot.add_argument("--seconds", type=int, default=300, help="wall-clock limit for the harness")
+    pbot.add_argument("--start", help="optional savestate path for BOT_START")
+    pbot.set_defaults(func=_cmd_bot)
+
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
     po.add_argument("--base", required=True)
     po.add_argument("--operations", required=True)
@@ -404,6 +584,15 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
     pg.set_defaults(func=_cmd_gfx)
 
+    plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
+    plang.add_argument("action", choices=["list", "check", "plan"])
+    plang.add_argument("--profile", help="language profile JSON under profiles/languages/")
+    plang.add_argument("--dir", default="profiles/languages", help="list: directory of language profiles")
+    plang.add_argument("--catalog", help="check: check every translated target in a catalog")
+    plang.add_argument("--text", action="append", help="check: text to check (repeatable; default: first_probe)")
+    plang.add_argument("--out", help="plan: write the plan JSON")
+    plang.set_defaults(func=_cmd_language)
+
     pa = sub.add_parser("ai", help="AI drafts with your own subscription CLI or API, checked against the game")
     pa.add_argument("action", choices=["providers", "suggest"])
     pa.add_argument("--config", required=True, help="AI config JSON: providers, roles, budget (docs/AI_PROVIDERS.md)")
@@ -434,17 +623,23 @@ def main(argv: list[str] | None = None) -> int:
                   "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
+    if args.cmd == "extract":
+        needed = ["rom", "out"]
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"extract needs --{' --'.join(missing)}")
     if args.cmd == "ai" and args.action == "suggest":
         needed = ["catalog", "profile"] + ([] if args.dry_run else ["out"])
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"ai suggest needs --{' --'.join(missing)}")
+    if args.cmd == "language" and args.action != "list" and not args.profile:
+        parser.error(f"language {args.action} needs --profile")
     if args.cmd == "gfx":
         needed = {"describe": ["rom", "manifest"], "export": ["rom", "manifest", "name", "out"],
                   "import": ["rom", "manifest", "name", "png", "out"],
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx"}:
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot", "language"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:

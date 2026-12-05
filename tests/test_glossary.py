@@ -164,3 +164,21 @@ def test_fill_matches_terms_around_table_padding_and_keeps_it():
     assert entries["p"]["target"] == "  Schlangenblick "
     assert "target" not in entries["q"]
     assert report["matched"] == 1 and report["filled"] == 1
+
+
+def test_hyphen_and_space_variants_are_the_same_term_and_mask_shorter_names():
+    terms = [
+        {"source": "Savage Spin-Out", "target": "Wirbelnder Insektenhieb", "kind": "move"},
+        {"source": "Spin Out", "target": "Reifendrehung", "kind": "move"},
+        {"source": "Never-Ending Nightmare", "target": "Ewige Nacht", "kind": "move"},
+        {"source": "Nightmare", "target": "Albtraum", "kind": "move"},
+    ]
+    base = glossary.TermBase(terms)
+    assert base.missing("Savage Spin Out", "Wirbelnder Insektenhieb") == []
+    assert base.missing("Savage Spin-Out", "Wirbelnder Insektenhieb") == []
+    assert base.missing("Never Ending Nightmare", "Ewige Nacht") == []
+    assert base.missing("Spin Out", "Reifendrehung") == []
+    assert base.missing("Use Nightmare!", "Setze Albtraum ein!") == []
+    # The longer name wins: its own target is required, not the shorter move's.
+    assert base.missing("Savage Spin Out", "Reifendrehung") == [
+        ("Savage Spin-Out", ["Wirbelnder Insektenhieb"])]

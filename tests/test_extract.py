@@ -1,0 +1,216 @@
+"""Text extraction: pointer inversion, strict PCS validation, dedupe and CLI."""
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+
+import pytest
+
+from glyphwerk import extract, l10n
+from glyphwerk.cli import main
+from glyphwerk.codec.pcs import encode
+
+ROM_BASE = 0x08000000
+
+
+def _put_string(rom: bytearray, offset: int, text: str) -> int:
+    raw, bad = encode(text, terminate=True)
+    assert not bad
+    rom[offset : offset + len(raw)] = raw
+    return len(raw)
+
+
+def _put_pointer(rom: bytearray, site: int, target: int) -> None:
+    struct.pack_into("<I", rom, site, ROM_BASE + target)
+
+
+def test_extracts_pointer_strings_with_sites(synthetic_rom):
+    synthetic_rom.rom[0x2FFF] = 0xFF  # terminator before the first text block
+    result = extract.extract_rom(synthetic_rom.rom)
+
+    entries = {entry["id"]: entry for entry in result.catalog["entries"]}
+    dialog = entries["str.3100"]
+    assert dialog["source"] == "Hello [#FD01]!"
+    assert dialog["target"] == ""
+    assert dialog["max_bytes"] == len(encode("Hello [#FD01]!", terminate=True)[0])
+    assert dialog["pointer_sites"] >= 2
+    kinds = {site["kind"] for site in result.manifest["entries"][
+        [e["id"] for e in result.manifest["entries"]].index("str.3100")]["sites"]}
+    assert {"aligned", "xse_loadpointer"} <= kinds
+    assert entries["str.3000"]["source"] == "Go back now"
+    assert result.accepted >= 2
+    assert result.duplicates == 0
+    l10n.validate_catalog(result.catalog)
+
+
+def test_dedupes_identical_text_and_keeps_every_site():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Same text")
+    _put_string(rom, 0x300, "Same text")
+    _put_pointer(rom, 0x400, 0x200)
+    _put_pointer(rom, 0x404, 0x300)
+    rom[0x500:0x502] = b"\x0F\x00"
+    _put_pointer(rom, 0x502, 0x300)
+
+    result = extract.extract_rom(rom)
+
+    assert result.accepted == 2
+    assert result.duplicates == 1
+    assert len(result.catalog["entries"]) == 1
+    entry = result.catalog["entries"][0]
+    assert entry["id"] == "str.200"
+    assert entry["source"] == "Same text"
+    assert entry["pointer_sites"] == 3
+    manifest = result.manifest["entries"][0]
+    assert manifest["offset"] == 0x200
+    assert len(manifest["sites"]) == 3
+    assert {site["offset"] for site in manifest["sites"]} == {0x400, 0x404, 0x502}
+
+
+def test_strict_pcs_rejects_binary_and_incomplete_runs():
+    good, _ = encode("Hello", terminate=True)
+    assert extract.read_strict_pcs(good, 0) == ("Hello", len(good))
+    assert extract.read_strict_pcs(good[:-1], 0) is None
+    letters, _ = encode("ABC")
+    assert extract.read_strict_pcs(b"\x30" + letters + b"\xFF", 0) is None
+    assert extract.read_strict_pcs(encode("12", terminate=True)[0], 0) is None
+    assert extract.read_strict_pcs(b"\xFE" * 10 + letters + b"\xFF", 0) is None
+    assert extract.read_strict_pcs(b"\xFC\x7F" + letters + b"\xFF", 0) is None
+    assert extract.read_strict_pcs(b"\xFD\x01" + letters + b"\xFF", 0) == ("[#FD01]ABC", 2 + len(letters) + 1)
+    assert extract.read_strict_pcs(b"\xFC\x01\x04" + letters + b"\xFF", 0) == (
+        "[#FC0104]ABC", 3 + len(letters) + 1)
+
+
+def test_boundary_check_skips_targets_inside_another_string():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "AHello")
+    _put_string(rom, 0x300, "Valid line")
+    _put_pointer(rom, 0x400, 0x201)  # inside "AHello"
+    _put_pointer(rom, 0x404, 0x300)
+
+    result = extract.extract_rom(rom)
+
+    assert [entry["source"] for entry in result.catalog["entries"]] == ["Valid line"]
+    assert result.rejected_boundary == 1
+
+
+def test_pointer_kind_and_offset_filters(synthetic_rom):
+    synthetic_rom.rom[0x2FFF] = 0xFF
+    xse_only = extract.extract_rom(synthetic_rom.rom, pointer_kinds=("xse_loadpointer",))
+    ids = {entry["id"] for entry in xse_only.catalog["entries"]}
+    assert "str.3100" in ids
+    assert "str.3000" not in ids
+
+    above = extract.extract_rom(synthetic_rom.rom, min_offset=0x3001)
+    ids = {entry["id"] for entry in above.catalog["entries"]}
+    assert "str.3100" in ids
+    assert "str.3000" not in ids
+
+
+def test_extract_argument_validation(synthetic_rom):
+    with pytest.raises(ValueError, match="min_core_share"):
+        extract.extract_rom(synthetic_rom.rom, min_core_share=1.5)
+    with pytest.raises(ValueError, match="pointer kinds"):
+        extract.extract_rom(synthetic_rom.rom, pointer_kinds=("nope",))
+    with pytest.raises(ValueError, match="At least one"):
+        extract.extract_rom(synthetic_rom.rom, pointer_kinds=())
+    with pytest.raises(ValueError, match="min_offset"):
+        extract.extract_rom(synthetic_rom.rom, min_offset=0x10000)
+
+
+def test_cli_writes_catalog_and_manifest(tmp_path, synthetic_rom):
+    rom_path = tmp_path / "synthetic.gba"
+    rom = bytearray(synthetic_rom.rom)
+    rom[0x2FFF] = 0xFF
+    rom_path.write_bytes(rom)
+    out, manifest = tmp_path / "catalog.json", tmp_path / "manifest.json"
+
+    assert main(["extract", str(rom_path), "--out", str(out), "--manifest", str(manifest),
+                 "--min-offset", "0x3000", "--language", "de"]) == 0
+
+    catalog = json.loads(out.read_text(encoding="utf-8"))
+    l10n.validate_catalog(catalog)
+    assert catalog["language"] == "de"
+    assert {entry["id"] for entry in catalog["entries"]} == {"str.3000", "str.3100"}
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    assert data["rom_sha256"] == hashlib.sha256(rom).hexdigest()
+    assert data["pointer_targets"] > 0
+
+
+def test_slot_budget_claims_zero_padding_up_to_next_string():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Alpha")   # 6 bytes, ends 0x206
+    _put_string(rom, 0x20A, "Beta")    # 5 bytes, ends 0x20F
+    _put_string(rom, 0x20F, "Gamma")   # adjacent to Beta
+    _put_pointer(rom, 0x400, 0x200)
+    _put_pointer(rom, 0x404, 0x20A)
+    _put_pointer(rom, 0x408, 0x20F)
+
+    source = {entry["source"]: entry for entry in extract.extract_rom(rom).catalog["entries"]}
+    assert source["Alpha"]["max_bytes"] == 6
+    assert source["Beta"]["max_bytes"] == 5
+
+    slots = {entry["source"]: entry for entry in
+             extract.extract_rom(rom, budget="slot").catalog["entries"]}
+    assert slots["Alpha"]["max_bytes"] == 0x20A - 0x200
+    assert slots["Beta"]["max_bytes"] == 0x20F - 0x20A  # no zero gap, no growth
+    assert slots["Gamma"]["max_bytes"] == 6
+
+    capped = {entry["source"]: entry for entry in
+              extract.extract_rom(rom, budget="slot", slot_cap=8).catalog["entries"]}
+    assert capped["Alpha"]["max_bytes"] == 8
+
+
+def test_slot_budget_requires_a_pure_zero_gap():
+    strings = [
+        extract.ExtractedString(offset=0x200, byte_length=6, text="Alpha", sites=()),
+        extract.ExtractedString(offset=0x20A, byte_length=5, text="Beta", sites=()),
+    ]
+    rom = bytearray(0x1000)
+    rom[0x20A:0x20F] = encode("Beta", terminate=True)[0]
+    assert [s.inplace_budget for s in extract.slot_budgets(rom, strings)] == [10, 5]
+    rom[0x208:0x20A] = b"\xFC\x7F"  # unknown control code: not a string start
+    assert [s.inplace_budget for s in extract.slot_budgets(rom, strings)] == [6, 5]
+
+
+def test_slot_budget_stops_at_an_unreferenced_table_entry():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Alpha")
+    _put_string(rom, 0x208, "Mid")   # valid string, no pointer of its own
+    _put_string(rom, 0x212, "Beta")
+    _put_pointer(rom, 0x400, 0x200)
+
+    entries = {entry["source"]: entry for entry in
+               extract.extract_rom(rom, budget="slot").catalog["entries"]}
+    assert entries["Alpha"]["max_bytes"] == 0x208 - 0x200
+
+
+def test_budget_argument_validation(synthetic_rom):
+    with pytest.raises(ValueError, match="budget"):
+        extract.extract_rom(synthetic_rom.rom, budget="big")
+    with pytest.raises(ValueError, match="slot_cap"):
+        extract.extract_rom(synthetic_rom.rom, budget="slot", slot_cap=1)
+
+
+def test_inner_starts_are_skipped_by_default():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Full line")
+    _put_pointer(rom, 0x400, 0x200)
+    _put_pointer(rom, 0x404, 0x205)  # "line" starts after the space
+
+    assert extract.has_clean_start(rom, 0x200) is True
+    assert extract.has_clean_start(rom, 0x205) is False
+
+    result = extract.extract_rom(rom)
+    assert [entry["source"] for entry in result.catalog["entries"]] == ["Full line"]
+    assert result.rejected_boundary == 1
+
+    inner = extract.extract_rom(rom, allow_inner=True)
+    assert {entry["source"] for entry in inner.catalog["entries"]} == {"Full line", "line"}
+    assert inner.inner_starts == 1

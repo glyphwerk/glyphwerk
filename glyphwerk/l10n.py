@@ -68,6 +68,9 @@ def validate_catalog(data: dict) -> None:
         budget = entry.get("max_bytes")
         if budget is not None and (type(budget) is not int or budget < 1):
             raise ValueError(f"{key}: max_bytes must be a positive integer")
+        placement = entry.get("placement", "in-place")
+        if placement not in {"in-place", "relocate"}:
+            raise ValueError(f"{key}: placement must be 'in-place' or 'relocate'")
 
 
 # --- gettext PO -------------------------------------------------------------
@@ -120,6 +123,8 @@ def export_po(catalog: dict) -> str:
             notes.append(f"max bytes incl. terminator: {entry['max_bytes']}")
         if entry.get("display"):
             notes.append(f"shown in game as: {entry['display']}")
+        if entry.get("placement") == "relocate":
+            notes.append("planned for relocation: may exceed max bytes")
         notes.append(r"keep {PLAYER}-style codes; \n \l \p are line/page breaks")
         lines += [f"#. {note}".replace("\n", " ") for note in notes]
         if entry.get("review") == "ai" and entry.get("target"):
@@ -223,6 +228,8 @@ def export_xliff(catalog: dict) -> str:
         unit = ET.SubElement(file_el, q + "unit", {"id": f"u{number}", "name": entry["id"]})
         notes = [(c, str(entry[k])) for c, k in (("context", "context"), ("window", "window"), ("max-bytes", "max_bytes"))
                  if entry.get(k)]
+        if entry.get("placement") == "relocate":
+            notes.append(("placement", "relocate"))
         if notes:
             notes_el = ET.SubElement(unit, q + "notes")
             for category, text in notes:
@@ -390,7 +397,12 @@ def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: 
                                 f"Control codes differ from source (missing {sorted(missing)}, extra {sorted(extra)})"))
     budget = entry.get("max_bytes")
     if budget is not None and len(raw) + 1 > budget:
-        findings.append(Finding(key, "byte-budget", f"{len(raw) + 1} bytes incl. terminator > {budget}"))
+        if entry.get("placement") == "relocate":
+            findings.append(Finding(key, "relocation",
+                                    f"{len(raw) + 1} bytes incl. terminator; planned for relocation "
+                                    f"(in-place budget {budget})", "warning"))
+        else:
+            findings.append(Finding(key, "byte-budget", f"{len(raw) + 1} bytes incl. terminator > {budget}"))
     window_name = entry.get("window")
     if window_name:
         window = profile.windows.get(window_name)

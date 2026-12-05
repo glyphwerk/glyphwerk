@@ -52,7 +52,9 @@ glyphwerk secret-scan .
 ## Kernmodule
 - **`glyphwerk.codec`**: Verlustfreier Gen-3-PCS-Encoder/Decoder (`\p` vs. `\pk\mn`, `FC`-Argumentlängen, `FD`/`F7`/`F8`/`F9`, `[#HHHH]`) + pixelgenauer Breiten-Linter (`font_widths_bpre.json`).
 - **`glyphwerk.rom`**: 4B- & unausgerichteter XSE-Zeigerscanner, fail-closed Zeigersperrliste, `0xFF`-Pool-Relokator (`+2 B`-Terminatorschutz, LZ77-`graphic_lock_ranges`, Zeigerketten-Schutz) und Thumb-Tabellenbasis-Wächter (`table_guard`).
+- **`glyphwerk.extract`**: Konservative ROM-Textextraktion über ausgerichtete und XSE-Zeiger: strikte PCS-Prüfung, Steuercode-Argumentlängen, Wortgrenzen, Byteanteil-Filter, Deduplizierung und ein lokales Zeigerstellen-Manifest. Die Ausgabe bleibt im privaten Projekt; Glyphwerk liefert keine Spieltexte mit.
 - **`glyphwerk.porter`**: Versions-Anker-Matcher (`anchor_match`), optimal balancierter N-Zeilen-Umbruch (`dex_wrap`), EN-geguardeter Tabellen-Patcher (`tables`) und externer `flips`-BPS-Wrapper (`bps`, ohne GPLv3-Binärdatei im Repo).
+- **`glyphwerk.language`**: Prüfbare Sprachprofile für EN/DE/FR/IT/ES mit Alphabet, Grundzeichen und Probe-Texten; `glyphwerk language check` findet fehlende oder nicht kodierbare Glyphen und NFC-Abweichungen in einem Katalog. `language plan` entwirft eine russische Ein-Byte-Remap aus freien PCS-Slots, ohne lateinische Glyphen zu recyceln; Planungsprofile bleiben sichtbar unbenutzbar, bis Schrift- und Fensterproben vorliegen.
 - **`glyphwerk.gfx`**: Reiner Python-LZ77-Codec (GBA BIOS Typ `0x10`) und 4bpp-Kachel-Audit.
 - **`glyphwerk.gates`**: `gfx_pointers`, `strcpy_safety`, `rom_header`, `text_diff`, `terminology`, `secret_scan`.
 - **`glyphwerk.bot`**: Deterministischer BFS-Weltrouter mit **Live-RAM-Flag-Auswertung (`LiveFlags`)** und fail-closed Skript-Warps + konfigurierbares BPRE-`explorer.lua` für mGBA.
@@ -61,7 +63,7 @@ glyphwerk secret-scan .
 
 ### Welche Sprachen und Spiele?
 
-**Spiele:** Glyphwerk ist für die Gen-3-Engine des GBA gebaut. Es gibt ein vollständiges Profil, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), und eine Vorlage für erweiterte 32-MB-Projekte im CFRU-Stil, [`profiles/cfru_template.json`](profiles/cfru_template.json), deren Adressen man für das eigene Projekt einträgt. Andere Gen-3-Spiele brauchen ein eigenes Profil; getestet ist bisher keines. Das mGBA-Bot-Skript (`explorer.lua`) nutzt standardmäßig FireRed-RAM-Adressen; andere lassen sich übergeben (`BOT_WRAM`).
+**Spiele:** Glyphwerk ist für die Gen-3-Engine des GBA gebaut. Es gibt ein vollständiges Profil, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), und eine Vorlage für erweiterte 32-MB-Projekte im CFRU-Stil, [`profiles/cfru_template.json`](profiles/cfru_template.json), deren Adressen man für das eigene Projekt einträgt. Andere Gen-3-Spiele brauchen ein eigenes Profil; getestet ist bisher keines. Das mGBA-Bot-Skript (`explorer.lua`) nutzt standardmäßig FireRed-RAM-Adressen; andere lassen sich mit `glyphwerk bot header` aus einem Profil erzeugen (`BOT_WRAM`).
 
 **Was nicht von der Sprache abhängt:** Zeigerscan (4-Byte und unausgerichtete XSE-Zeiger), Freiraum-Vergabe, die Binär-Gates (`gfx_pointers`, `rom_header`, Tabellenbasis-Wächter) und die Portierung zwischen Basis-ROM-Ständen arbeiten mit Bytes und Adressen, nicht mit Wörtern.
 
@@ -78,7 +80,9 @@ glyphwerk secret-scan .
 - [Architektur (DE)](docs/ARCHITECTURE.de.md) · [Architecture (EN)](docs/ARCHITECTURE.md)
 - [Byteguards und native Textprüfung](docs/GUARDED_RELEASE.md)
 - [Spiel- und Sprachprofile planen](docs/LANGUAGE_PROFILES.md)
+- [ROM-Hacks onboarden: Planungsprofile aus Strukturzahlen (EN)](docs/ROM_HACK_ONBOARDING.md)
 - [Spielprofil-Schema](docs/GAME_PROFILE_SCHEMA.md)
+- [Text extrahieren: zeigerreferenzierte PCS-Strings (EN)](docs/TEXT_EXTRACTION.md): Katalog und Zeigerstellen-Manifest aus dem ROM, mit strikter Validierung und Deduplizierung; die Ausgabe gehört ins private Projekt.
 - [Übersetzungs-Pipeline: PO-Austausch und Spielprüfungen (EN)](docs/LOCALIZATION_PIPELINE.md): Kataloge als gettext-PO oder XLIFF 2.0 für Weblate, Crowdin, Phrase, memoQ, Trados oder Poedit, Rückimport mit Schutz vor geänderten Quelltexten, Prüfung jeder Zeile auf Zeichensatz, Steuercodes, Fensterbreite, Zeilen pro Seite und Bytebudget. `glyphwerk l10n fill` füllt exakte, eindeutige Begriffe aus einem PokeAPI-Glossar vor und markiert sie als KI-Entwurf. Dazu eine lokale Review-Werkstatt (`glyphwerk l10n review`) mit Live-Prüfung, Stilregeln und Freigabe durch zwei Personen sowie Fortschritt und Erfolge mit `glyphwerk l10n stats`.
 - [KI-Entwürfe mit eigenem Abo oder eigener API (EN)](docs/AI_PROVIDERS.md): Claude Code, Codex oder Gemini CLI oder eine API; Modell je Rolle selbst wählen, Kostenbremse und Kontingent-Stopp; jeder Entwurf wird geprüft und bleibt bis zur menschlichen Bestätigung markiert.
 - [Gesammelte Erkenntnisse & Fehlerklassen](docs/ERKENNTNISSE.md)

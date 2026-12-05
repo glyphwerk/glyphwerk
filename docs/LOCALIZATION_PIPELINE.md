@@ -14,7 +14,7 @@ catalog.json ──export──▶ de.po ──translators (Weblate/Crowdin/Poed
 
 ## 1. Catalog
 
-Your project extracts its strings into a JSON catalog. Glyphwerk never ships game text; the catalog lives in your own private repository.
+Your project extracts its strings into a JSON catalog. Glyphwerk never ships game text; the catalog lives in your own private repository. `glyphwerk extract` performs a conservative loop over aligned and XSE pointers; see [Text extraction](TEXT_EXTRACTION.md) for its validation rules and pointer-site manifest.
 
 ```json
 {
@@ -34,6 +34,7 @@ Your project extracts its strings into a JSON catalog. Glyphwerk never ships gam
 | `source`, `target` | Text in Glyphwerk source notation: `{PLAYER}`, `[#FC0104]`, `\n` line, `\l` scroll, `\p` new page. |
 | `window` | A window name from the game profile; sets the pixel width and line count per page. |
 | `max_bytes` | Optional in-place budget, terminator included. |
+| `placement` | `in-place` (default) or `relocate`. A `relocate` entry may exceed `max_bytes`; `check` reports the warning `relocation` instead of the error `byte-budget`. Use it when a string is too long for its original slot and a pointer-rewriting build step is planned. It never hides font, control-code, window or glossary findings. |
 | `context` | Hint for translators, exported as a PO comment. |
 | `category` | Optional group such as `move_names` or `menu`; glossary terms can be limited to categories. |
 | `display` | Optional short form that the game shows when the full `target` does not fit a fixed slot (`Schlangenblick` → `Schlangenbl.`). Width, lines, bytes, encoding and control codes are checked on `display`; the glossary is checked on `target`. A `display` that is not an abbreviation of `target` gives the warning `display-form`. |
@@ -69,7 +70,8 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 | `control-codes` | error | Buffers, colours and other control codes differ from the source. They are compared as bytes, so `{PLAYER}` and `[player]` count as the same code. Line and page breaks may differ. |
 | `line-too-wide` | error | A line is wider than the window, measured with the profile's font and worst-case buffer widths. |
 | `too-many-lines` | error | A page has more lines than the window. `\p` starts a new page. |
-| `byte-budget` | error | The encoded text plus terminator exceeds `max_bytes`. |
+| `byte-budget` | error | The encoded text plus terminator exceeds `max_bytes` on an `in-place` entry. |
+| `relocation` | warning | The text exceeds the original slot, but the entry is marked `placement: "relocate"`; a pointer-rewriting build step is planned. |
 | `unknown-window` | error | The window is not in the profile. |
 | `glossary` | error | A glossary term in the source is not translated with its required target (only with `--glossary`). |
 | `display-form` | warning | `display` does not abbreviate `target` (letters in order, same first letter). |
@@ -159,7 +161,7 @@ You can also write terms by hand:
 ]}
 ```
 
-A term applies when its source appears as a whole word in the entry's source text. If the term lists `categories`, it applies only to entries with a matching `category` field. The translation must then contain the target, otherwise `glossary` is reported as an error. Longer terms take precedence over terms they contain (`Mega Punch` before `Punch`). If one source term has several targets (`Psychic` is a type and a move), any of them is accepted.
+A term applies when its source appears as a whole word in the entry's source text. Spaces and hyphens count as the same separator, so an official `Savage Spin-Out` also matches `Savage Spin Out` in game text. If the term lists `categories`, it applies only to entries with a matching `category` field. The translation must then contain the target, otherwise `glossary` is reported as an error. Longer terms take precedence over terms they contain (`Mega Punch` before `Punch`, `Never-Ending Nightmare` before `Nightmare`). If one source term has several targets (`Psychic` is a type and a move), any of them is accepted.
 
 ## XLIFF 2.0
 
