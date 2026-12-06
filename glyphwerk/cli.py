@@ -225,6 +225,34 @@ def _cmd_onboard(args: argparse.Namespace) -> int:
 
 
 def _cmd_bot(args: argparse.Namespace) -> int:
+    if args.action == "coverage":
+        from glyphwerk.bot import trace as bot_trace
+
+        if not args.catalog or not args.trace:
+            raise ValueError("bot coverage needs --catalog and at least one --trace")
+        report = bot_trace.measure_coverage(
+            bot_trace.parse_traces(args.trace),
+            bot_trace._load_catalog(args.catalog),
+        )
+        payload = report.as_dict()
+        if args.json:
+            Path(args.json).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8",
+            )
+        print(json.dumps({
+            "ok": True,
+            "traces": report.traces,
+            "strings_seen": report.strings_seen,
+            "entries_total": report.entries_total,
+            "entries_covered": len(report.covered),
+            "percent": round(report.percent, 2),
+            "by_category": report.by_category,
+            "report": args.json,
+        }))
+        return 0
+    if not args.profile or not args.out:
+        raise ValueError("bot header needs --profile and --out")
     profile = load_profile(args.profile)
     bot_harness.write_header(
         args.out,
@@ -651,14 +679,17 @@ def build_parser() -> argparse.ArgumentParser:
     poa.add_argument("--min-run-bytes", type=int, default=64, help="minimum free 0xFF run to count (default: 64)")
     poa.add_argument("--force", action="store_true", help="overwrite existing output files")
     poa.set_defaults(func=_cmd_onboard)
-    pbot = sub.add_parser("bot", help="Generate the mGBA harness Lua header from a game profile")
-    pbot.add_argument("action", choices=["header"])
-    pbot.add_argument("--profile", required=True, help="game profile JSON")
-    pbot.add_argument("--out", required=True, help="Lua header file to write")
+    pbot = sub.add_parser("bot", help="Generate the mGBA harness header or measure text coverage")
+    pbot.add_argument("action", choices=["header", "coverage"])
+    pbot.add_argument("--profile", help="game profile JSON (bot header)")
+    pbot.add_argument("--out", help="Lua header file to write (bot header)")
     pbot.add_argument("--out-dir", default="bot-out/", help="BOT_OUT directory, with a trailing slash")
     pbot.add_argument("--frames", type=int, default=18000, help="frame limit for the harness")
     pbot.add_argument("--seconds", type=int, default=300, help="wall-clock limit for the harness")
     pbot.add_argument("--start", help="optional savestate path for BOT_START")
+    pbot.add_argument("--catalog", help="localization catalog JSON (bot coverage)")
+    pbot.add_argument("--trace", action="append", help="TSV trace to read; repeatable (bot coverage)")
+    pbot.add_argument("--json", help="write the full coverage report here (bot coverage)")
     pbot.set_defaults(func=_cmd_bot)
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
