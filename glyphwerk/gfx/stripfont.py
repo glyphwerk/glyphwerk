@@ -188,6 +188,32 @@ class Strip:
 
 
 @dataclass(frozen=True)
+class StripCandidate:
+    """A rectangle that may hold baked text, aligned to whole 8 px tiles.
+
+    A scan cannot prove that a band is text: a frame, a gradient or a logo can
+    produce the same ink pattern. It only narrows a large sheet down to boxes
+    that the caller can try with :func:`build_font`, which is where the real
+    proof happens (a known text must split into exactly one run per letter).
+    """
+
+    x: int
+    y: int
+    width: int
+    height: int
+    runs: int
+    ink_pixels: int
+
+    @property
+    def box(self) -> str:
+        return f"{self.x},{self.y},{self.width},{self.height}"
+
+    @property
+    def fill(self) -> float:
+        return self.ink_pixels / (self.width * self.height)
+
+
+@dataclass(frozen=True)
 class Glyph:
     """One harvested letter: cell art plus the advance to the next cell.
 
@@ -409,3 +435,66 @@ def render_ascii(patch: tuple[tuple[int, ...], ...], background: int,
     height = len(patch[0]) if patch else 0
     return "\n".join("".join(marks.get(patch[x][y], "?") for x in range(len(patch)))
                      for y in range(height))
+
+
+def scan_strips(image, *, background: int = 0, min_height: int = 5,
+                max_height: int | None = None, min_runs: int = 1,
+                row_gap: int = 1) -> list[StripCandidate]:
+    """Find tile-aligned bands of ink in an indexed image.
+
+    ``image`` is anything with ``width``, ``height`` and ``at(x, y)``, such as
+    :class:`glyphwerk.gfx.png.IndexedImage`. Rows with ink are grouped; a gap
+    of at most ``row_gap`` blank rows stays inside one band so an umlaut dot
+    does not become its own candidate. Every returned box is expanded to whole
+    8 px tiles, because a strip can only be cut and written back tile-wise.
+
+    The scan is a candidate finder, not a classifier. Call :func:`build_font`
+    with the known text on a candidate to prove that it is a real strip.
+    """
+    if min_height < 1:
+        raise ValueError("min_height must be at least 1 row")
+    if max_height is not None and max_height < min_height:
+        raise ValueError(f"max_height {max_height} is below min_height {min_height}")
+    if min_runs < 1:
+        raise ValueError("min_runs must be at least 1")
+    if row_gap < 0:
+        raise ValueError("row_gap must not be negative")
+    width, height = image.width, image.height
+    max_height = height if max_height is None else min(max_height, height)
+
+    inked_rows = [y for y in range(height)
+                  if any(image.at(x, y) != background for x in range(width))]
+    bands: list[tuple[int, int]] = []
+    for y in inked_rows:
+        if bands and y - bands[-1][1] <= row_gap:
+            bands[-1] = (bands[-1][0], y + 1)
+        else:
+            bands.append((y, y + 1))
+
+    candidates: list[StripCandidate] = []
+    for raw_top, raw_bottom in bands:
+        if not min_height <= raw_bottom - raw_top <= max_height:
+            continue
+        inked_columns = [x for x in range(width)
+                         if any(image.at(x, y) != background
+                                for y in range(raw_top, raw_bottom))]
+        if not inked_columns:
+            continue
+        x0 = max(0, (inked_columns[0] // TILE) * TILE)
+        x1 = min(width, ((inked_columns[-1] // TILE) + 1) * TILE)
+        y0 = max(0, (raw_top // TILE) * TILE)
+        y1 = min(height, ((raw_bottom - 1) // TILE + 1) * TILE)
+        runs = 0
+        previous = False
+        for x in range(x0, x1):
+            inked = any(image.at(x, y) != background for y in range(y0, y1))
+            if inked and not previous:
+                runs += 1
+            previous = inked
+        if runs < min_runs:
+            continue
+        ink_pixels = sum(1 for x in range(x0, x1) for y in range(y0, y1)
+                         if image.at(x, y) != background)
+        candidates.append(StripCandidate(x0, y0, x1 - x0, y1 - y0, runs, ink_pixels))
+    return candidates
+
