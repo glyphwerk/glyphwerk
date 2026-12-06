@@ -154,6 +154,13 @@ the size, block-data and tileset checks. It never trusts a pointer outside the
 ROM: a broken event table is reported under `issues` instead of becoming an
 empty map.
 
+The player position comes from the IWRAM slot `0x03005008`, the profile's
+`save_block_1_ptr` on FireRed/CFRU. The first six bytes of SaveBlock1 are
+`(x, y, map group, map num)`, so `bot live` knows the map is `3.1` and the
+player stands at `(24,38)` instead of assuming `0.0`. The values were measured
+on Radical Red 4.1 (one 1-frame `Up` moved `(24,38)` to `(24,37)`); for a game
+that moves SaveBlock1, pass `player_pointer=None` or its own slot.
+
 The dump on a Radical Red bedroom state gives:
 
 ```
@@ -166,6 +173,13 @@ warp (10,2) elev 3 id 0 -> map 4.1 metatile 29 behavior 0x06c
 `MB_UP_RIGHT_STAIR_WARP`. The direction that actually fires is the metatile
 behaviour, not the side of the room the warp sits on.
 
+On the Viridian City dump the same command adds the player line:
+
+```
+map 48x40 header 0x02036dfc layout 0x082de3e4 blocks 0x082dd4e4
+player (24,38) map 3.1
+```
+
 ### Limits
 
 - One dump contains one map. Warp destinations keep
@@ -174,8 +188,6 @@ behaviour, not the side of the room the warp sits on.
   walk onto a warp tile but cannot cross it.
 - The behaviour table offset is explicit: `--behavior-offset 0x14` for
   CFRU/Radical Red, `0x10` for vanilla BPRE. It is not guessed.
-- Object events are counted, not turned into blockers yet; flags still need a
-  numeric id from the profile.
-
-- Object events are counted, not turned into blockers yet; flags still need a
-  numeric id from the profile.
+- Object events become blockers in `to_world()`: every object tile gets an
+  `npc_flags` entry. Without live flag bits the tile blocks; with `LiveFlags`
+  it unblocks once the object's flag is set. A flag id of `0` always blocks.

@@ -9,8 +9,10 @@ it, and returns one map with
 
 * the collision grid (bit 10-11 of each block),
 * the warp events (tile, elevation, warp id, destination map),
+* the object events (tile, graphics, movement, trainer sight, script, flag),
 * the coord events (trigger, index, script pointer),
 * the background events (kind, script pointer),
+* the player position and the live map identity,
 
 plus the metatile behaviour of warp and event tiles when the tileset exposes
 it. Nothing is guessed: a pointer outside the ROM is reported as an issue and
@@ -40,6 +42,13 @@ IWRAM_BASE = 0x03000000
 # instead of being guessed from two plausible pointers.
 CFRU_BEHAVIOR_OFFSET = 0x14
 VANILLA_BEHAVIOR_OFFSET = 0x10
+
+# FireRed/CFRU keep the pointer to SaveBlock1 in this IWRAM slot (the same
+# address the profile calls ``save_block_1_ptr``). The first six bytes of
+# SaveBlock1 are ``x``, ``y``, ``map group``, ``map num``. Measured on Radical
+# Red 4.1: one 1-frame ``Up`` on map 3.1 changed ``(24, 38)`` to ``(24, 37)``.
+# A hack that moves SaveBlock1 can pass ``player_pointer=None`` or its own slot.
+SAVE_BLOCK1_POINTER = 0x03005008
 
 _MAX_MAP_SIDE = 512
 
@@ -81,6 +90,21 @@ class LiveWarp:
 
 
 @dataclass(frozen=True)
+class LiveObject:
+    x: int
+    y: int
+    local_id: int
+    graphics: int
+    kind: int
+    elevation: int
+    movement: int
+    trainer_type: int
+    trainer_sight: int
+    script: int
+    flag: int
+
+
+@dataclass(frozen=True)
 class LiveCoord:
     x: int
     y: int
@@ -111,7 +135,10 @@ class LiveMap:
     blockdata_addr: int
     primary_tileset: int
     secondary_tileset: int
+    player_x: int | None = None
+    player_y: int | None = None
     warps: list[LiveWarp] = field(default_factory=list)
+    objects: list[LiveObject] = field(default_factory=list)
     coords: list[LiveCoord] = field(default_factory=list)
     bgs: list[LiveBg] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
@@ -129,6 +156,8 @@ class LiveMap:
             "blockdata_addr": self.blockdata_addr,
             "primary_tileset": self.primary_tileset,
             "secondary_tileset": self.secondary_tileset,
+            "player_x": self.player_x,
+            "player_y": self.player_y,
             "warps": [
                 {
                     "x": w.x, "y": w.y, "elevation": w.elevation,
@@ -137,6 +166,17 @@ class LiveMap:
                     "behavior": w.behavior,
                 }
                 for w in self.warps
+            ],
+            "objects": [
+                {
+                    "x": o.x, "y": o.y, "local_id": o.local_id,
+                    "graphics": o.graphics, "kind": o.kind,
+                    "elevation": o.elevation, "movement": o.movement,
+                    "trainer_type": o.trainer_type,
+                    "trainer_sight": o.trainer_sight,
+                    "script": o.script, "flag": o.flag,
+                }
+                for o in self.objects
             ],
             "coords": [
                 {
@@ -170,7 +210,11 @@ class LiveMap:
                 f"{len(self.warps)} warp target(s) unresolved: only map "
                 f"{self.map_group}.{self.map_num} is in the dump"
             )
-        return World(maps={key: list(self.rows)}, names={key: name}, issues=issues)
+        npc_flags: dict[tuple[int, int, int, int], list[int | str]] = {}
+        for obj in self.objects:
+            npc_flags[(self.map_group, self.map_num, obj.x, obj.y)] = [obj.flag]
+        return World(maps={key: list(self.rows)}, names={key: name},
+                     npc_flags=npc_flags, issues=issues)
 
 
 def _rom_offset(ptr: int, rom_len: int) -> int | None:
@@ -254,16 +298,45 @@ def _tile_behavior(
     return metatile, attr & 0x1FF, None
 
 
+def _read_player(
+    dump: MemoryDump, pointer_addr: int
+) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    """Read ``(x, y, map_group, map_num)`` from the start of SaveBlock1.
+
+    The pointer slot is the profile's ``save_block_1_ptr``; on FireRed/CFRU
+    SaveBlock1 begins with the player position and map id. A null slot is
+    normal for dumps taken before the overworld is loaded, so it returns
+    ``(None, None)`` without an issue. A non-null but unusable pointer is
+    reported instead of being ignored.
+    """
+    off = pointer_addr - IWRAM_BASE
+    if off < 0 or off + 4 > len(dump.iwram):
+        return None, f"player pointer {pointer_addr:#010x} is outside IWRAM"
+    pointer = struct.unpack_from("<I", dump.iwram, off)[0]
+    if pointer == 0:
+        return None, None
+    if not EWRAM_BASE <= pointer < EWRAM_BASE + len(dump.ewram):
+        return None, f"player struct {pointer:#010x} is outside EWRAM"
+    pos = pointer - EWRAM_BASE
+    if pos + 6 > len(dump.ewram):
+        return None, f"player struct {pointer:#010x} has no x/y/map bytes"
+    x, y, map_group, map_num = struct.unpack_from("<HHBB", dump.ewram, pos)
+    return (x, y, map_group, map_num), None
+
+
 def read_live_map(
     dump: MemoryDump,
     *,
     behavior_offset: int = CFRU_BEHAVIOR_OFFSET,
+    player_pointer: int | None = SAVE_BLOCK1_POINTER,
     name: str = "live",
 ) -> LiveMap:
     """Parse the active map from a dump.
 
     ``behavior_offset`` is tileset-specific: use :data:`VANILLA_BEHAVIOR_OFFSET`
     for an unmodified BPRE-based game and the default for CFRU/Radical Red.
+    ``player_pointer`` is the IWRAM slot that holds the SaveBlock1 pointer;
+    pass ``None`` for a game that moves SaveBlock1.
     """
     rom = dump.rom
     if not rom:
@@ -293,6 +366,20 @@ def read_live_map(
         primary_tileset=primary,
         secondary_tileset=secondary,
     )
+
+    if player_pointer is not None:
+        player, problem = _read_player(dump, player_pointer)
+        if problem is not None:
+            live.issues.append(problem)
+        elif player is not None:
+            player_x, player_y, map_group, map_num = player
+            if 0 <= player_x < width and 0 <= player_y < height:
+                live.player_x, live.player_y = player_x, player_y
+                live.map_group, live.map_num = map_group, map_num
+            else:
+                live.issues.append(
+                    f"player ({player_x},{player_y}) is outside map {width}x{height}"
+                )
 
     def block_at(x: int, y: int) -> int:
         return struct.unpack_from("<H", rom, blocks_off + 2 * (y * width + x))[0]
@@ -331,6 +418,27 @@ def read_live_map(
                     LiveWarp(x, y, elevation, warp_id, map_num, map_group, metatile, behavior)
                 )
 
+        obj_off = table_off(obj_p, obj_n, 24, "object")
+        if obj_off is not None:
+            for i in range(obj_n):
+                base = obj_off + i * 24
+                local_id = rom[base]
+                graphics = rom[base + 1]
+                kind = rom[base + 2]
+                x, y = struct.unpack_from("<hh", rom, base + 4)
+                elevation = rom[base + 8]
+                movement = rom[base + 9]
+                trainer_type = rom[base + 12]
+                trainer_sight = rom[base + 13]
+                script = struct.unpack_from("<I", rom, base + 16)[0]
+                flag = struct.unpack_from("<H", rom, base + 20)[0]
+                live.objects.append(
+                    LiveObject(
+                        x, y, local_id, graphics, kind, elevation, movement,
+                        trainer_type, trainer_sight, script, flag,
+                    )
+                )
+
         coord_off = table_off(coord_p, coord_n, 16, "coord")
         if coord_off is not None:
             for i in range(coord_n):
@@ -347,9 +455,6 @@ def read_live_map(
                 script = struct.unpack_from("<I", rom, base + 8)[0]
                 live.bgs.append(LiveBg(x, y, elevation, kind, script))
 
-        if obj_n and not _is_rom_pointer(obj_p, len(rom)):
-            live.issues.append(f"object table {obj_p:#010x} is outside the ROM")
-
     return live
 
 
@@ -360,6 +465,10 @@ def format_map(live: LiveMap) -> str:
         f"layout {live.layout_addr:#010x} blocks {live.blockdata_addr:#010x}",
         f"tilesets primary {live.primary_tileset:#010x} secondary {live.secondary_tileset:#010x}",
     ]
+    if live.player_x is not None and live.player_y is not None:
+        lines.append(
+            f"player ({live.player_x},{live.player_y}) map {live.map_group}.{live.map_num}"
+        )
     lines.extend(live.rows)
     for warp in live.warps:
         behavior = "?" if warp.behavior is None else f"{warp.behavior:#05x}"
@@ -372,6 +481,13 @@ def format_map(live: LiveMap) -> str:
         lines.append(
             f"coord ({coord.x},{coord.y}) trigger {coord.trigger:#06x} "
             f"index {coord.index} script {coord.script:#010x}"
+        )
+    for obj in live.objects:
+        lines.append(
+            f"object ({obj.x},{obj.y}) local {obj.local_id} graphics {obj.graphics} "
+            f"kind {obj.kind} elev {obj.elevation} move {obj.movement} "
+            f"trainer {obj.trainer_type}/{obj.trainer_sight} "
+            f"script {obj.script:#010x} flag {obj.flag:#06x}"
         )
     for bg in live.bgs:
         lines.append(

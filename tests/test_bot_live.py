@@ -13,6 +13,7 @@ from glyphwerk.bot.live import (
     DumpError,
     MemoryDump,
     find_header,
+    format_map,
     read_live_map,
 )
 
@@ -26,6 +27,7 @@ ATTRS_PRIMARY = 0x08003900
 METATILES_SECONDARY = 0x08003A00
 ATTRS_SECONDARY = 0x08003B00
 EVENTS = 0x08004000
+OBJECTS = 0x080040E0
 WARPS = 0x08004100
 COORDS = 0x08004120
 BGS = 0x08004140
@@ -54,9 +56,22 @@ def _make_rom() -> bytes:
     _put32(rom, PRIMARY + CFRU_BEHAVIOR_OFFSET, ATTRS_PRIMARY)
     _put32(rom, SECONDARY + 0x0C, METATILES_SECONDARY)
     _put32(rom, SECONDARY + CFRU_BEHAVIOR_OFFSET, ATTRS_SECONDARY)
-    # MapEvents: 0 objects, 2 warps, 1 coord, 1 bg.
-    rom[_off(EVENTS):_off(EVENTS) + 4] = bytes([0, 2, 1, 1])
-    struct.pack_into("<4I", rom, _off(EVENTS) + 4, 0, WARPS, COORDS, BGS)
+    # MapEvents: 1 object, 2 warps, 1 coord, 1 bg.
+    rom[_off(EVENTS):_off(EVENTS) + 4] = bytes([1, 2, 1, 1])
+    struct.pack_into("<4I", rom, _off(EVENTS) + 4, OBJECTS, WARPS, COORDS, BGS)
+    # ObjectEvent: local 3, graphics 61, at (2,1), trainer with sight 3.
+    obj = bytearray(24)
+    obj[0] = 3
+    obj[1] = 61
+    obj[2] = 0
+    struct.pack_into("<hh", obj, 4, 2, 1)
+    obj[8] = 3
+    obj[9] = 7
+    obj[12] = 1
+    obj[13] = 3
+    struct.pack_into("<I", obj, 16, 0x08005020)
+    struct.pack_into("<H", obj, 20, 0x0123)
+    rom[_off(OBJECTS):_off(OBJECTS) + 24] = obj
     struct.pack_into("<hhBBBB", rom, _off(WARPS), 4, 0, 3, 0, 1, 0)
     struct.pack_into("<hhBBBB", rom, _off(WARPS) + 8, 2, 3, 0, 2, 0, 4)
     # CoordEvent: x, y, elevation, trigger, index, padding, script.
@@ -105,6 +120,20 @@ def test_reads_layout_collision_and_events() -> None:
     assert live.issues == []
 
 
+def test_reads_object_events() -> None:
+    live = read_live_map(_make_dump())
+    assert len(live.objects) == 1
+    obj = live.objects[0]
+    assert (obj.x, obj.y, obj.local_id, obj.graphics) == (2, 1, 3, 61)
+    assert (obj.kind, obj.elevation, obj.movement) == (0, 3, 7)
+    assert (obj.trainer_type, obj.trainer_sight) == (1, 3)
+    assert obj.script == 0x08005020
+    assert obj.flag == 0x0123
+    payload = live.to_dict()
+    assert payload["objects"][0]["graphics"] == 61
+    assert payload["objects"][0]["flag"] == 0x0123
+
+
 def test_skips_decoy_header_with_bad_events() -> None:
     live = read_live_map(_make_dump(ewram_extra_off=0x100))
     assert live.header_addr == EWRAM_BASE + HEADER_OFF
@@ -135,7 +164,19 @@ def test_bad_layout_pointer_is_not_a_header() -> None:
 def test_to_world_is_one_map_and_notes_unresolved_warps() -> None:
     world = read_live_map(_make_dump()).to_world()
     assert world.maps[(0, 0)] == [".....", ".#...", ".....", "....."]
+    assert world.npc_flags[(0, 0, 2, 1)] == [0x0123]
     assert any("unresolved" in issue for issue in world.issues)
+
+
+def test_to_world_blocks_object_tiles_until_their_flag_is_set() -> None:
+    from glyphwerk.bot.router import LiveFlags
+
+    world = read_live_map(_make_dump()).to_world()
+    static = world.to_graph()
+    assert static.is_walkable(0, 0, 2, 1) is False
+    assert static.is_walkable(0, 0, 3, 1) is True
+    with_flag = world.to_graph(LiveFlags(overrides={0x0123: True}))
+    assert with_flag.is_walkable(0, 0, 2, 1) is True
 
 
 def test_cli_writes_json(tmp_path, capsys) -> None:
@@ -150,5 +191,53 @@ def test_cli_writes_json(tmp_path, capsys) -> None:
     assert main(["bot", "live", "--dump", str(prefix), "--json", str(out)]) == 0
     text = capsys.readouterr().out
     assert "warp (4,0)" in text and "behavior 0x065" in text
+    assert "object (2,1)" in text and "graphics 61" in text
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["width"] == 5 and payload["warps"][0]["behavior"] == 0x65
+    assert payload["objects"][0]["trainer_sight"] == 3
+    assert main(["bot", "live", "--dump", str(prefix), "--player-pointer", "none"]) == 0
+
+
+def _make_dump_with_player(
+    *, x: int = 3, y: int = 2, map_group: int = 4, map_num: int = 5
+) -> MemoryDump:
+    base = _make_dump()
+    ewram = bytearray(base.ewram)
+    iwram = bytearray(base.iwram)
+    struct.pack_into("<HHBB", ewram, 0x2000, x, y, map_group, map_num)
+    struct.pack_into("<I", iwram, 0x5008, EWRAM_BASE + 0x2000)
+    return MemoryDump(rom=base.rom, ewram=bytes(ewram), iwram=bytes(iwram))
+
+
+def test_reads_player_position_and_map_identity() -> None:
+    live = read_live_map(_make_dump_with_player())
+    assert (live.player_x, live.player_y) == (3, 2)
+    assert (live.map_group, live.map_num) == (4, 5)
+    payload = live.to_dict()
+    assert (payload["player_x"], payload["player_y"]) == (3, 2)
+    world = live.to_world()
+    assert (4, 5) in world.maps
+    assert world.npc_flags[(4, 5, 2, 1)] == [0x0123]
+    assert "player (3,2) map 4.5" in format_map(live)
+
+
+def test_player_pointer_outside_ewram_is_reported() -> None:
+    dump = _make_dump_with_player()
+    iwram = bytearray(dump.iwram)
+    struct.pack_into("<I", iwram, 0x5008, ROM_BASE)
+    live = read_live_map(MemoryDump(rom=dump.rom, ewram=dump.ewram, iwram=bytes(iwram)))
+    assert live.player_x is None
+    assert any("outside EWRAM" in issue for issue in live.issues)
+
+
+def test_player_outside_the_map_is_rejected() -> None:
+    live = read_live_map(_make_dump_with_player(x=9))
+    assert live.player_x is None
+    assert (live.map_group, live.map_num) == (0, 0)
+    assert any("outside map" in issue for issue in live.issues)
+
+
+def test_player_pointer_none_skips_the_read() -> None:
+    live = read_live_map(_make_dump_with_player(), player_pointer=None)
+    assert live.player_x is None
+    assert live.issues == []
