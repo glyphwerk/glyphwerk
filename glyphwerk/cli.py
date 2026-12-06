@@ -277,6 +277,35 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         else:
             print(json.dumps({"ok": complete, **report}, ensure_ascii=False))
         return int(args.strict and not complete)
+    if args.action == "width":
+        if not args.profile:
+            raise SystemExit("l10n width needs --profile")
+        report = l10n.width_audit(
+            catalog,
+            load_profile(args.profile),
+            window=args.window,
+            limit_px=args.limit_px,
+            exclude_categories=tuple(args.exclude_category or ()),
+            fonts=FontWidths.load(args.font_widths) if args.font_widths else None,
+            worst=args.worst,
+        )
+        if args.out:
+            Path(args.out).write_text(
+                json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+            )
+        print(json.dumps({
+            "ok": report["ok"],
+            "profile_id": report["profile_id"],
+            "window": report["window"],
+            "limit_px": report["limit_px"],
+            "targets": report["targets"],
+            "overflow_entries": report["overflow_entries"],
+            "overflow_lines": report["overflow_lines"],
+            "max_px": report["max_px"],
+            "unknown_windows": len(report["unknown_windows"]),
+            "unencodable": len(report["unencodable"]),
+        }, ensure_ascii=False))
+        return int(args.strict and not report["ok"])
     if args.action == "fill":
         merged, filled = l10n.fill_from_glossary(catalog, glossary.load_glossary(args.glossary),
                                                  overwrite=args.overwrite)
@@ -565,7 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
     pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review",
-                                       "coverage"])
+                                       "coverage", "width"])
     pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
     pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms")
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
@@ -574,7 +603,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--pin", help="glossary: pin JSON; refuse CSV files whose SHA-256 differs")
     pl.add_argument("--write-pin", help="glossary: write a pin JSON for the CSV files read now")
     pl.add_argument("--pokeapi-ref", help="glossary: label stored in a new pin, e.g. the PokeAPI commit")
-    pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; stats: stats JSON")
+    pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; "
+                                   "stats: stats JSON; width: audit report JSON")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
     pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
     pl.add_argument("--overwrite", action="store_true", help="fill: also replace existing targets")
@@ -587,7 +617,13 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--categories", help="coverage: category list JSON (default: the bundled Gen-3 list)")
     pl.add_argument("--game", help="coverage: only categories of this engine family (frlg, rse, expanded)")
     pl.add_argument("--expected", help="coverage: expected counts {category: n} or a reference catalog JSON")
-    pl.add_argument("--strict", action="store_true", help="coverage: exit 1 unless every category is complete")
+    pl.add_argument("--strict", action="store_true",
+                    help="coverage: exit 1 unless every category is complete; width: exit 1 on findings")
+    pl.add_argument("--window", help="width: default window for entries without a window field")
+    pl.add_argument("--limit-px", type=int, help="width: override the usable line width for every entry")
+    pl.add_argument("--exclude-category", action="append", metavar="NAME",
+                    help="width: skip entries of this category (repeatable)")
+    pl.add_argument("--worst", type=int, default=25, help="width: how many of the widest entries to list")
     pl.add_argument("--html", help="stats: write a static HTML progress report")
     pl.add_argument("--badge", help="stats: write a shields.io endpoint JSON (translated percent)")
     pl.add_argument("--previous", help="stats: earlier stats JSON; the report shows the change since then")
@@ -656,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
                   "stats": ["catalog", "profile"], "fill": ["catalog", "glossary", "out"],
                   "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"],
-                  "coverage": ["catalog"]}[args.action]
+                  "coverage": ["catalog"], "width": ["catalog", "profile"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "extract":

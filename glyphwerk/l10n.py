@@ -450,3 +450,95 @@ def coverage(catalog: dict) -> dict[str, int | float]:
     total = len(catalog["entries"])
     done = sum(1 for entry in catalog["entries"] if entry.get("target"))
     return {"total": total, "translated": done, "percent": round(100 * done / total, 2) if total else 0.0}
+
+
+def width_audit(catalog: dict, profile: GameProfile, *, window: str | None = None,
+                limit_px: int | None = None, exclude_categories: tuple[str, ...] = (),
+                fonts: FontWidths | None = None, worst: int = 25,
+                expand_buffers: bool = True) -> dict:
+    """Measure every translated entry and report lines wider than their window.
+
+    ``check`` only measures entries that name a ``window``. A catalog can be
+    complete without any window fields, so this audit measures all of them:
+    ``window`` is the default for entries without a ``window`` field, while an
+    entry's own window still wins. ``limit_px`` overrides the width for every
+    entry, which is useful while calibrating a box against a real screenshot.
+
+    Line *counts* are not audited: scrolling texts (``\\l``) may deliberately
+    use more lines than the window shows at once. The report is deterministic:
+    categories sort by name, the worst list by width and id.
+    """
+    validate_catalog(catalog)
+    base = fonts or FontWidths.load()
+    fonts = FontWidths(base.width_by_byte, profile.buffer_max_px)
+    excluded = set(exclude_categories)
+    unknown: list[str] = []
+    unencodable: list[str] = []
+    by_category: dict[str, dict[str, int]] = {}
+    overflow_entries = overflow_lines = measured = targets = 0
+    max_px = 0
+    worst_rows: list[dict] = []
+    for entry in catalog["entries"]:
+        category = entry.get("category", "uncategorized")
+        if category in excluded:
+            continue
+        target = entry.get("display") or entry.get("target", "")
+        if not target:
+            continue
+        targets += 1
+        name = entry.get("window") or window
+        spec = profile.windows.get(name) if name else None
+        if name and spec is None:
+            unknown.append(entry["id"])
+            continue
+        limit = limit_px if limit_px is not None else (spec.limit_px if spec else None)
+        if limit is None:
+            raise ValueError("width audit needs a window or a pixel limit")
+        raw, bad = encode(target)
+        if bad:
+            unencodable.append(entry["id"])
+        measure_fonts = window_fonts(profile, spec, fonts) if spec else fonts
+        pages = measure_fonts.measure_pages(raw, expand_buffers=expand_buffers)
+        measured += 1
+        entry_max = max((max(page) for page in pages if page), default=0)
+        max_px = max(max_px, entry_max)
+        hits = [(page_no, line_no, width)
+                for page_no, page in enumerate(pages, 1)
+                for line_no, width in enumerate(page, 1) if width > limit]
+        stats = by_category.setdefault(category, {"entries": 0, "overflow_entries": 0,
+                                                   "overflow_lines": 0, "max_px": 0})
+        stats["entries"] += 1
+        stats["max_px"] = max(stats["max_px"], entry_max)
+        if not hits:
+            continue
+        overflow_entries += 1
+        overflow_lines += len(hits)
+        stats["overflow_entries"] += 1
+        stats["overflow_lines"] += len(hits)
+        if worst <= 0:
+            continue
+        if len(worst_rows) < worst or entry_max > worst_rows[-1]["max_px"]:
+            worst_rows.append({
+                "id": entry["id"], "category": category, "window": name,
+                "max_px": entry_max,
+                "lines": [{"page": page, "line": line, "px": width} for page, line, width in hits[:10]],
+            })
+            worst_rows.sort(key=lambda row: (-row["max_px"], row["id"]))
+            del worst_rows[worst:]
+    return {
+        "ok": not overflow_entries and not unknown and not unencodable,
+        "profile_id": profile.profile_id,
+        "window": window,
+        "limit_px": limit_px,
+        "expand_buffers": expand_buffers,
+        "entries": len(catalog["entries"]),
+        "targets": targets,
+        "measured": measured,
+        "overflow_entries": overflow_entries,
+        "overflow_lines": overflow_lines,
+        "max_px": max_px,
+        "unknown_windows": unknown,
+        "unencodable": unencodable,
+        "by_category": dict(sorted(by_category.items())),
+        "worst": worst_rows,
+    }

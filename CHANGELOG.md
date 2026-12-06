@@ -10,6 +10,11 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `glyphwerk l10n check` checks every string: font encodability, control-code parity, width and lines per page, byte budget. With `--format github` the findings appear as PR annotations.
 - `placement: "relocate"` marks a string the project has decided to move; an over-budget string then gives a `relocation` warning instead of a `byte-budget` error (#70, Maria).
 
+### Audit line widths (#77)
+- `glyphwerk l10n width` measures every translated entry against a window, even when the catalog has no `window` fields: a default window, per-entry overrides, a pixel-limit override, category exclusions, per-category counts and the widest entries.
+- `--strict` fails CI on overflow. Line counts are not audited, because scrolling texts may use more lines than the box shows at once.
+- Native calibration: the standard message box fits 208 px per line; a 241 px German line was clipped mid-word on hardware-accurate mGBA. Full-screen help text is audited separately at 232 px.
+
 ### Official terms (#46, #48, #68, #69, #73)
 - `glyphwerk l10n glossary` builds a term base from the PokeAPI CSV export (species, moves, items, abilities, types, natures).
 - The glossary records the SHA-256 of every CSV file it read. `--write-pin` / `--pin` pin the PokeAPI snapshot, so a later build refuses changed, missing or extra files (#73).
