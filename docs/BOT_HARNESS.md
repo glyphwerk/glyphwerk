@@ -36,6 +36,36 @@ the Lua defaults stay active; unknown keys and non-integer values fail loudly. T
 `string_var4`, `base_flags_off`) for existing local headers, but the JSON names are
 canonical.
 
+## Text coverage evidence
+
+`glyphwerk bot coverage` turns runtime traces into a catalog coverage report.
+Two instruments write the same PCS bytes in two layouts:
+
+| Instrument | Columns | What it watches |
+| --- | --- | --- |
+| `mgba_texttrace` | `frame bank map x y hex` | one fixed pointer (default `gStringVar4`) |
+| `mgba_textscan` | `frame address hex` | every terminated PCS string found in EWRAM |
+
+```bash
+glyphwerk bot coverage \
+  --catalog local/catalog.de.json \
+  --trace traces/intro.tsv \
+  --trace traces/route1.tsv \
+  --json reports/coverage.json
+```
+
+The report counts an entry as covered only when a complete visible line (one
+page, not a fragment inside a longer word) matches the catalog `target` or
+`source`. Placeholders such as `[#FD01]` are wildcards because the runtime
+substitutes the player name before drawing. Short labels (“Ja”, “Nein”) must
+match a whole line. Output includes per-category totals, covered entry IDs,
+missing entry IDs and strings that were seen but are not in the catalog — the
+latter are the candidates for extraction gaps or hard-coded menu graphics.
+
+This keeps the claim honest: a page that the buffer only partially held does
+not count, and a menu label drawn as a tile graphic never appears in a text
+trace, so it stays missing rather than being silently credited.
+
 ## Usage Pattern
 1. Generate the header as shown above (or call `glyphwerk.bot.harness.build_header`).
 2. Export map grids, warps, connections, and NPC `(x, y, flag_id)` metadata from your target ROM into your local database or JSON.
