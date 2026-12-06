@@ -33,10 +33,10 @@ taught the toolchain.
 | `l10n check` errors | 0 |
 | Entries that must be relocated (grow beyond their slot) | 8,195 |
 | Pointer sites retargeted by the builder | 12,073 |
-| Relocated bytes | 615,890 of 1,375,712 free |
+| Relocated bytes | 615,904 of 1,375,712 free |
 | Skipped pointer sites (unsafe: graphics block, table base, header) | 3 |
 
-Translation was done in 220 reviewed batches with a pinned PokeAPI glossary
+Translation was done in 222 reviewed batches with a pinned PokeAPI glossary
 for official Nintendo terms. Every entry still carries `review: "ai"` and the
 batch that produced it; nothing pretends to be reviewed.
 
@@ -55,11 +55,11 @@ relocator and on retargeting pointers correctly.
   sites retargeted (8,195 entries, 8,716 copies),
 - binary gates (`gfx_pointers`, `rom_header`) both at zero,
 - byte-for-byte read-back of every changed entry,
-- deterministic output: two runs → `bb179ae7…713a`.
+- deterministic output: two runs → `caefb7d2…5ece`.
 
 The text-only build is `pokemonradicalred_v41_de.gba`; the two graphic edits are
-applied on top of it to `pokemonradicalred_v41_de_gfx4.gba`
-(`01bf402b…ccdd`). Both edited sheets are byte-identical to the previous
+applied on top of it to `pokemonradicalred_v41_de_gfx5.gba`
+(`3c20b8c2…75a5`). Both edited sheets are byte-identical to the previous
 graphic build, so the graphic work is unchanged and only text moved.
 
 ### Graphics
@@ -213,14 +213,20 @@ gives:
 
 | Category | Window (from source) | German entries wider than that |
 | --- | --- | --- |
-| move descriptions | 136 px | 817 of 879 |
+| move descriptions | 136 px | 816 of 879 |
 | dialogue | 232 px | 423 of 5,838 |
 | ui / help | 224 px | 198 of 2,663 |
-| battle | 224 px | 26 of 687 |
+| battle | 224 px | 25 of 687 |
 | trainer dialogue | 200 px | 44 of 661 |
-| item descriptions | 216 px | 71 of 719 |
+| item descriptions | 216 px | 48 of 719 |
 | ability descriptions | 200 px | 18 of 293 |
 | location names | 120 px | 3 of 128 |
+
+A reflow pass (batch 221) then re-wrapped every entry to the line count and
+width of its own English source — provably safe, since the source rendered in
+that same window. It fixed 221 entries (114 item descriptions, 72 battle
+messages, 29 ability descriptions, 6 move descriptions). The rest cannot be
+fixed by moving words around.
 
 The move-description box is the headline: it is only ~136 px wide, not 208.
 The 673 entries the previous audit called "over 208 px" have been clipped far
@@ -254,6 +260,13 @@ literal translation shifted the mechanics:
 - Dragon Fang boosts `Drachen`-type moves;
 - the TM/VM help used `beigebracht bekommen`, which is not German.
 
+A sixth pass over dialogue found ninete more real word-level errors; five were
+applied as batch 222 (`Riech ya!` → `Bis später!`, a missing *du*, a stray
+hyphen in `Trainerschule`, two wrong prepositions). The reviewer also wanted to
+remove the extra page breaks that German needs; that would have put three lines
+into a two-line box, so it was rejected — along with a reported typo
+"perfunden" that turned out to be the `\p` control code in front of "erfunden".
+
 The other 150+ findings were noise or taste. That ratio is the honest result of
 asking models to review a machine translation: useful as a filter, useless as a
 reviewer.
@@ -266,7 +279,7 @@ Weights are a judgement call, stated openly so they can be argued with.
 | --- | --- | --- | --- |
 | Text drafted | 12,740 / 12,740 | 30 % | 30 |
 | Text human-reviewed | 0 / 12,740 | 20 % | 0 |
-| Line width / reflow | every dialogue page that fits the standard box is now ≤ 208 px; ~1,600 entries in other windows still clip, mostly move descriptions (see below) | 10 % | 6.5 |
+| Line width / reflow | every dialogue page that fits the standard box is now ≤ 208 px; 1,592 entries in other windows still clip, 816 of them move descriptions (see below) | 10 % | 7 |
 | Graphics | 2 of ≥13 known; tilesets/sprite fonts unassessed | 15 % | ~2 |
 | Native QA / playthrough | intro, menus, card, bag, help — a small slice of the game | 20 % | ~2 |
 | Packaging (patch, release notes, hardware test) | deterministic build, BPS patch verified, index written; no hardware test | 5 % | 4 |
