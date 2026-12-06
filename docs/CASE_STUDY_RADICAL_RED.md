@@ -70,7 +70,8 @@ The harness then walked the whole intro through savestates - gender, player
 name, rival name, game start - and OCR-verified the start menu, the options
 screen, the trainer card and the bag in gameplay. The trainer card also
 produced the first confirmed **text graphic** (`TRAINER CARD`), which is a
-picture, not a string: no byte sequence in the ROM matches it.
+picture, not a string: no byte sequence in the ROM matches it. That picture has
+since been translated and verified on the emulator (see below).
 
 ## What Glyphwerk gained
 
@@ -85,13 +86,52 @@ The hack exposed gaps that a single game would not have:
   orphan last lines, protects glossary terms across page boundaries, and skips
   windows whose geometry has not been measured yet instead of guessing.
 - A graphics inventory plus an OCR pass over the 5,214 referenced LZ77 streams
-  in the 256 B-32 KiB range (of 10,010 in total) found the twelve text
-  graphics a German version must touch (trainer card,
-  status labels, control hints, save warning, copyright line, logos). A tile
+  in the 256 B-32 KiB range (of 10,010 in total) produced twelve **candidates**
+  for text graphics a German version must touch (trainer card,
+  status labels, control hints, save warning, copyright line, logos). OCR
+  alone is only a hint: Apple Vision also reads noise as words, so a candidate
+  is accepted only after a tile match against a real VRAM dump and a native
+  screen. A tile
   matcher ranks which graphics are actually on a given screen, using a VRAM
-  dump of the real screen.
+  dump of the real screen. The first of those graphics has been redrawn:
+  `TRAINER CARD` → `TRAINERPASS`, in place, verified by OCR on both the
+  framebuffer and the decoded background layer.
 
-Those four pieces are not Radical-Red-specific; they are the reason the next
+### The first graphic edit
+
+The trainer card title is baked into a 6,144-byte compressed 4 bpp sheet and
+composed by the background tilemap from 24 tiles. The toolchain rebuilds the
+96x16 strip, keeps the seven `TRAINER` glyphs, draws `PASS` in the sheet's own
+7x9 chunky font (`P` and `S` synthesised, `A` copied) and writes back ten
+tiles, each of which the map references exactly once. The new stream is eight
+bytes smaller, so it stays in place and no pointer moves. A headless run opens
+the card from a start-menu savestate; OCR reads `TRAINERPASS` on the
+framebuffer and on the decoded background layer.
+
+### The title screen
+
+The blinking `PRESS START` is a bitmap too: a 96x8 pixel strip in a 64-tile
+compressed sheet, drawn by the title screen's second background layer as twelve
+tiles. Here the toolchain stops guessing entirely. The layer probe takes a
+screenshot and a VRAM dump of the *same* frame and renders every background in
+its real palette; the title layer then matches the framebuffer pixel for pixel
+inside the text box (IoU 1.000) while the other three layers score 0.000. A
+byte-pattern search over all 10,010 referenced assets finds exactly one sheet
+containing all twelve tiles at the same indices, so the edit target is proven
+before a single pixel changes.
+
+The strip is refilled as `DRÜCKE START`: six letters, a word space, five
+letters, on the strip's own 7x5 font and 8-pixel pitch. `D`, `C` and `K` do not
+occur in the English text and were drawn in the same style; the umlaut dots sit
+one pixel row above the `U`. The new stream is 17 bytes smaller, so it also
+stays in place and the pointer does not move. After the edit, screenshot OCR,
+the decoded layer and a local vision check all read `DRÜCKE START`, and a pixel
+diff against the previous build shows 188 changed pixels, all of them inside
+the text strip.
+
+The same recipe applies to the other text graphics.
+
+Those pieces are not Radical-Red-specific; they are the reason the next
 32 MB hack starts with a measured baseline instead of an empty page.
 
 ## Cost
@@ -109,9 +149,13 @@ context and approving entries that are still marked `review: "ai"`.
 
 ## Honest limits
 
-- Text is complete; **graphics are detected but not yet edited**. The trainer
-  card sheet contains only a subset of the alphabet, so `TRAINER CARD` →
-  `TRAINERPASS` needs borrowed or drawn glyphs, not just a string swap.
+- Text is complete. Two graphics are translated and natively verified
+  (`TRAINER CARD` → `TRAINERPASS`, `PRESS START` → `DRÜCKE START`). The title
+  strip was not among the OCR candidates at all; it was found by matching tile
+  patterns, which is the point of the workflow: OCR proposes candidates, the
+  tilemap decides. The remaining candidates still need a screen proof, and a
+  title sheet contains only a subset of the alphabet, so such labels need
+  drawn glyphs, not just a string swap.
 - Window geometry is measured for the standard box, full-screen help and the
   Pokédex. Battle and description windows still need a native measurement.
 - Everything is AI-drafted and needs human review. The build proves that the
