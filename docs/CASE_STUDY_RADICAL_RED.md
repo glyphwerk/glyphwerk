@@ -104,9 +104,24 @@ composed by the background tilemap from 24 tiles. The toolchain rebuilds the
 96x16 strip, keeps the seven `TRAINER` glyphs, draws `PASS` in the sheet's own
 7x9 chunky font (`P` and `S` synthesised, `A` copied) and writes back ten
 tiles, each of which the map references exactly once. The new stream is eight
-bytes smaller, so it stays in place and no pointer moves. A headless run opens
-the card from a start-menu savestate; OCR reads `TRAINERPASS` on the
-framebuffer and on the decoded background layer.
+bytes smaller, so it stays in place and no pointer moves. The card is opened by
+scripted key presses from a **start-menu** savestate, so the screen is built
+from the ROM after the load; OCR reads `TRAINERPASS` on the framebuffer and on
+the decoded background layer.
+
+That detail is not pedantry. A savestate keeps VRAM, so a state captured *while
+the card is open* shows the old English tiles even with the edited ROM loaded —
+the first "proof" did exactly that and proved nothing. Only a state from before
+the screen forces the decompressor to read the new sheet, and then the pixels on
+screen are evidence.
+
+Measuring the strip also corrected an assumption: the caption is **proportional**,
+not a uniform 8-pixel grid. Its advances are 10, 8, 8, 7, 8, 7 pixels for
+`TRAINER`, and a uniform grid only looks right because the translation rewrites
+the whole band. `glyphwerk.gfx.stripfont` now measures per-glyph advances and
+re-renders the English caption byte-identically, which is the check that the
+model fits the data instead of merely looking plausible
+(see [STRIP_FONTS.md](STRIP_FONTS.md)).
 
 ### The title screen
 

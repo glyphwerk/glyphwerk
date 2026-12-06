@@ -1,0 +1,393 @@
+"""Harvest a baked font from a strip and render new text with it.
+
+Some GBA menus draw their labels as pixels, not as strings: the words live in
+a compressed tileset, the tilemap shows a fixed run of tiles, and no text
+engine is involved. Translating them means editing pixels, and the two hard
+parts are knowing where each glyph sits and not losing the look.
+
+This module generalises the two hand-written Radical Red recipes:
+
+* :class:`Strip` reads a rectangle of 4bpp tiles as columns of palette indices
+  and writes an edited rectangle back, so a strip may span several tile rows
+  and use tiles in any map order.
+* :func:`build_font` measures an existing strip together with its known
+  English text. It finds the glyph runs, derives the pitch, the inter-glyph
+  gap, the word-space advance, the glyph box and the per-row shades, then
+  harvests the letterforms from the strip itself. Strips whose letters are not
+  evenly spaced (a decorative gap between two halves of a logo, for example)
+  take an explicit ``positions`` list instead of a guessed grid.
+* :func:`render` lays out new text with that font. ``#`` means "the shade of
+  this row"; an explicit hex digit keeps a highlight. Rows above the glyph box
+  (an umlaut dot) take the top shade, rows below take the bottom shade, so a
+  taller glyph sits on the same baseline.
+
+Everything is pure data: no ROM offsets, no compression, no I/O. The caller
+decompresses a sheet, cuts out the strip, replaces the text and writes the
+tiles back. :meth:`StripFont.missing` reports which glyphs a target text still
+needs before anything is drawn, so unsupported letters fail instead of turning
+into blanks.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+TILE = 8
+TILE_BYTES_4BPP = 32
+
+
+def _mode(values: list[int], what: str) -> int:
+    """Most common value; refuse to guess when two values tie."""
+    if not values:
+        raise ValueError(f"cannot infer {what}: no samples")
+    counts: dict[int, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    best = max(counts.values())
+    winners = [value for value, count in counts.items() if count == best]
+    if len(winners) != 1:
+        raise ValueError(f"cannot infer {what}: tie between {sorted(winners)}")
+    return winners[0]
+
+
+@dataclass(frozen=True)
+class Strip:
+    """A rectangle of 4bpp pixels: ``columns[x][y]`` holds palette indices."""
+
+    columns: tuple[tuple[int, ...], ...]
+    background: int
+
+    def __post_init__(self) -> None:
+        if not self.columns:
+            raise ValueError("Strip needs at least one column")
+        height = len(self.columns[0])
+        if height < 1 or height % TILE:
+            raise ValueError(f"Strip height {height} is not a multiple of {TILE}")
+        if any(len(column) != height for column in self.columns):
+            raise ValueError("Strip columns must all have the same height")
+        if len(self.columns) % TILE:
+            raise ValueError(f"Strip width {len(self.columns)} is not a multiple of {TILE}")
+        if max(max(column) for column in self.columns) > 0xF:
+            raise ValueError("Only 4bpp palette indices 0-15 are supported")
+
+    @property
+    def width(self) -> int:
+        return len(self.columns)
+
+    @property
+    def height(self) -> int:
+        return len(self.columns[0])
+
+    def pixel(self, x: int, y: int) -> int:
+        return self.columns[x][y]
+
+    def values(self) -> list[int]:
+        return [value for column in self.columns for value in column]
+
+    @classmethod
+    def from_tiles(cls, block: bytes | bytearray, tiles: list[int], *, cols: int,
+                   background: int) -> Strip:
+        """Cut a strip out of a tile block; ``tiles`` are read row-major."""
+        if cols < 1 or len(tiles) % cols:
+            raise ValueError(f"{len(tiles)} tiles do not fill {cols} columns")
+        rows = len(tiles) // cols
+        end = max(tiles) * TILE_BYTES_4BPP + TILE_BYTES_4BPP
+        if min(tiles) < 0 or end > len(block):
+            raise ValueError(f"tiles {min(tiles)}..{max(tiles)} outside a {len(block)}-byte block")
+        columns: list[list[int]] = []
+        for y in range(rows * TILE):
+            tile_row = y // TILE
+            row = y % TILE
+            for tx in range(cols * TILE):
+                tile = tiles[tile_row * cols + tx // TILE]
+                col = tx % TILE
+                byte = block[tile * TILE_BYTES_4BPP + row * 4 + col // 2]
+                if len(columns) <= tx:
+                    columns.append([])
+                columns[tx].append((byte & 0xF) if col % 2 == 0 else (byte >> 4))
+        return cls(tuple(tuple(column) for column in columns), background)
+
+    def to_tiles(self, tiles: list[int], *, cols: int) -> bytes:
+        """Write the strip back into ``tiles`` (same order as :meth:`from_tiles`)."""
+        if cols < 1 or len(tiles) % cols:
+            raise ValueError(f"{len(tiles)} tiles do not fill {cols} columns")
+        rows = len(tiles) // cols
+        if cols * TILE != self.width or rows * TILE != self.height:
+            raise ValueError(f"strip {self.width}x{self.height} does not match "
+                             f"{cols}x{rows} tiles")
+        out = bytearray(len(tiles) * TILE_BYTES_4BPP)
+        for index, _tile in enumerate(tiles):
+            ty = (index // cols) * TILE
+            tx = (index % cols) * TILE
+            buf = bytearray(TILE_BYTES_4BPP)
+            for row in range(TILE):
+                for col in range(TILE):
+                    value = self.columns[tx + col][ty + row] & 0xF
+                    buf[row * 4 + col // 2] |= value << (0 if col % 2 == 0 else 4)
+            out[index * TILE_BYTES_4BPP:(index + 1) * TILE_BYTES_4BPP] = buf
+        return bytes(out)
+
+    def ink_runs(self, *, rows: tuple[int, int] | None = None) -> list[tuple[int, int]]:
+        """Half-open column runs that contain a non-background pixel in ``rows``."""
+        top, bottom = rows or (0, self.height)
+        if not 0 <= top < bottom <= self.height:
+            raise ValueError(f"row band {top}:{bottom} outside a {self.height}-row strip")
+        runs: list[tuple[int, int]] = []
+        start: int | None = None
+        for x, column in enumerate(self.columns):
+            inked = any(value != self.background for value in column[top:bottom])
+            if inked and start is None:
+                start = x
+            elif not inked and start is not None:
+                runs.append((start, x))
+                start = None
+        if start is not None:
+            runs.append((start, self.width))
+        return runs
+
+    def with_pixels(self, x: int, y: int, patch: tuple[tuple[int, ...], ...],
+                    *, mask: bool = True) -> Strip:
+        """Copy ``patch`` onto the strip at ``(x, y)``.
+
+        With ``mask`` only non-background patch pixels are written, so a glyph
+        never punches a hole into a border or a frame behind it.
+        """
+        columns = [list(column) for column in self.columns]
+        for dy, row in enumerate(patch):
+            if not 0 <= y + dy < self.height:
+                continue
+            for dx, value in enumerate(row):
+                if not 0 <= x + dx < self.width:
+                    continue
+                if mask and value == self.background:
+                    continue
+                columns[x + dx][y + dy] = value
+        return Strip(tuple(tuple(column) for column in columns), self.background)
+
+    def cleared(self, x: int, y: int, width: int, height: int) -> Strip:
+        """Fill a rectangle with the background colour."""
+        patch = tuple(tuple(self.background for _ in range(width)) for _ in range(height))
+        return self.with_pixels(x, y, patch, mask=False)
+
+
+@dataclass(frozen=True)
+class Glyph:
+    """One harvested letter: cell art plus the advance to the next cell.
+
+    ``rows`` uses ``.`` for background, ``#`` for the shade of that absolute
+    row and a hex digit for a fixed palette index.
+    """
+
+    rows: tuple[str, ...]
+    advance: int
+
+    def __post_init__(self) -> None:
+        if not self.rows:
+            raise ValueError("glyph needs at least one row")
+        width = len(self.rows[0])
+        if width < 1 or any(len(row) != width for row in self.rows):
+            raise ValueError("glyph rows must share one width")
+        if self.advance < width:
+            raise ValueError(f"advance {self.advance} is narrower than the {width}px cell")
+
+
+@dataclass(frozen=True)
+class StripFont:
+    """Measured geometry plus harvested glyphs of one baked strip font.
+
+    Glyph rows are bottom-aligned to ``top + height``, so a glyph may extend
+    above the box (umlaut dots) or below it (descenders).
+    """
+
+    glyphs: dict[str, Glyph]
+    top: int
+    height: int
+    shades: tuple[int, ...]
+    background: int
+    space: int
+    start: int
+
+    def __post_init__(self) -> None:
+        if len(self.shades) != self.height:
+            raise ValueError(f"{len(self.shades)} shades for a {self.height}-row box")
+        if self.space < 1:
+            raise ValueError("word space must advance at least one pixel")
+
+    def shade_at(self, y: int) -> int:
+        index = min(max(y - self.top, 0), self.height - 1)
+        return self.shades[index]
+
+    def missing(self, text: str) -> list[str]:
+        """Characters of ``text`` that have no glyph yet, in first-use order."""
+        seen: list[str] = []
+        for char in text:
+            if char != " " and char not in self.glyphs and char not in seen:
+                seen.append(char)
+        return seen
+
+    def measure(self, text: str, *, start: int | None = None) -> int:
+        """Pixels from the left edge of the first cell to the start of the last gap."""
+        x = self.start if start is None else start
+        begin = x
+        for char in text:
+            x += self.space if char == " " else self.glyphs[char].advance
+        return x - begin
+
+    def with_glyphs(self, extra: dict[str, Glyph]) -> StripFont:
+        merged = dict(self.glyphs)
+        merged.update(extra)
+        return StripFont(merged, self.top, self.height, self.shades, self.background,
+                         self.space, self.start)
+
+
+def _harvest(strip: Strip, rows: tuple[int, int],
+             cells: list[tuple[str, int, int, int]],
+             top: int, height: int, shades: list[int]) -> dict[str, Glyph]:
+    def encode(value: int, y: int) -> str:
+        if value == strip.background:
+            return "."
+        index = min(max(y - top, 0), height - 1)
+        if value == shades[index]:
+            return "#"
+        if 0 <= value <= 0xF:
+            return f"{value:x}"
+        raise ValueError(f"palette index {value} is not 4bpp")
+
+    glyphs: dict[str, Glyph] = {}
+    for letter, start, advance, width in cells:
+        # The art is the inked cell, without trailing blanks; the advance keeps
+        # the spacing, so one letter may advance differently in two places.
+        art = tuple("".join(encode(strip.columns[start + dx][y], y) for dx in range(width))
+                    for y in range(rows[0], rows[1]))
+        glyph = Glyph(art, advance)
+        if letter in glyphs and glyphs[letter] != glyph:
+            raise ValueError(f"letter {letter!r} differs between occurrences "
+                             "(kerning or a second style)")
+        glyphs[letter] = glyph
+    return glyphs
+
+
+def _shape(strip: Strip, rows: tuple[int, int]) -> tuple[int, int, list[int]]:
+    ink_rows = sorted({y for column in strip.columns for y in range(*rows)
+                       if column[y] != strip.background})
+    if not ink_rows:
+        raise ValueError("no ink inside the row band")
+    top, bottom = ink_rows[0], ink_rows[-1]
+    height = bottom - top + 1
+    shades: list[int] = []
+    for y in range(top, bottom + 1):
+        values = [column[y] for column in strip.columns if column[y] != strip.background]
+        if values:
+            shades.append(_mode(values, f"shade in row {y}"))
+        else:  # a blank row inside the box: borrow the nearest defined shade
+            shades.append(shades[-1] if shades else strip.background)
+    return top, height, shades
+
+
+def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
+               positions: list[int] | None = None) -> StripFont:
+    """Measure ``strip`` and harvest every glyph of the known ``text``.
+
+    ``rows`` narrows the scan to the text band; pass it when the strip has a
+    frame or padding rows, because a full-width border line makes every column
+    look inked. ``positions`` lists the left edge of every non-space character
+    for strips that are not evenly spaced; otherwise the grid is inferred and a
+    proportional or merged strip is rejected rather than approximated.
+    """
+    letters = [char for char in text if char != " "]
+    band = rows or (0, strip.height)
+
+    entries: list[list[int]] = []  # [letter index, run index, spaces after]
+    for char in text:
+        if char == " ":
+            if not entries:
+                raise ValueError("text must not start with a space")
+            entries[-1][2] += 1
+        else:
+            entries.append([len(entries), len(entries), 0])
+
+    if positions is None:
+        runs = strip.ink_runs(rows=band)
+        if len(runs) != len(letters):
+            raise ValueError(f"{len(runs)} glyph runs for {len(letters)} letters in {text!r}")
+        starts = [start for start, _ in runs]
+        ends = [end for _, end in runs]
+    else:
+        if len(positions) != len(letters):
+            raise ValueError(f"{len(positions)} positions for {len(letters)} letters")
+        starts = list(positions)
+        ends = []
+        for start in starts:
+            end = start
+            while end < strip.width and any(value != strip.background
+                                            for value in strip.columns[end][band[0]:band[1]]):
+                end += 1
+            if end == start:
+                raise ValueError(f"no ink at position {start}")
+            ends.append(end)
+    ink_widths = [end - start for start, end in zip(starts, ends, strict=True)]
+
+    # Letters that sit next to each other measure their advance directly; a
+    # letter before a word space or at the end has no such neighbour and uses
+    # its ink plus the smallest gap seen between letters.
+    gaps = [starts[j + 1] - ends[j] for j in range(len(entries) - 1) if entries[j][2] == 0]
+    gap = min(gaps) if gaps else 1
+    if gap < 1:
+        raise ValueError(f"glyphs touch (gap {gap}); pass positions= for a proportional strip")
+    advances = [starts[j + 1] - starts[j]
+                if j + 1 < len(letters) and entries[j][2] == 0 else ink_widths[j] + gap
+                for j in range(len(letters))]
+    extras = [starts[j + 1] - (starts[j] + advances[j])
+              for j in range(len(entries) - 1) if entries[j][2] > 0]
+    space = _mode(extras, "word space") if extras else 4
+
+    top, height, shades = _shape(strip, band)
+    cells = [(letters[i], starts[i], advances[i], ink_widths[i]) for i in range(len(letters))]
+    glyphs = _harvest(strip, (top, top + height), cells, top, height, shades)
+    return StripFont(glyphs, top, height, tuple(shades), strip.background,
+                     space, starts[0])
+
+
+def render(font: StripFont, text: str, *, width: int | None = None,
+           height: int | None = None, start: int | None = None) -> tuple[tuple[int, ...], ...]:
+    """Lay out ``text`` as columns of palette indices, background-filled."""
+    start = font.start if start is None else start
+    missing = font.missing(text)
+    if missing:
+        raise KeyError(f"no glyph for {''.join(missing)!r}")
+    needed = start + font.measure(text)
+    width = needed if width is None else width
+    height = font.top + font.height if height is None else height
+    if needed > width:
+        raise ValueError(f"text {text!r} needs {needed}px, strip is {width}px")
+
+    columns = [[font.background] * height for _ in range(width)]
+    x = start
+    for char in text:
+        if char == " ":
+            x += font.space
+            continue
+        glyph = font.glyphs[char]
+        y0 = font.top + font.height - len(glyph.rows)
+        for gy, row in enumerate(glyph.rows):
+            y = y0 + gy
+            if not 0 <= y < height:
+                continue
+            for gx, cell in enumerate(row):
+                if cell == ".":
+                    continue
+                value = font.shade_at(y) if cell == "#" else int(cell, 16)
+                columns[x + gx][y] = value
+        x += glyph.advance
+    return tuple(tuple(column) for column in columns)
+
+
+def render_ascii(patch: tuple[tuple[int, ...], ...], background: int,
+                 shades: tuple[int, ...] | None = None) -> str:
+    """Debug view: ``#`` for the top shade, ``+`` lighter, ``-`` darker."""
+    shades = shades or ()
+    marks = {background: "."}
+    for index, shade in enumerate(shades):
+        marks.setdefault(shade, "#" if index == 0 else ("+" if index < len(shades) // 2 else "-"))
+    height = len(patch[0]) if patch else 0
+    return "\n".join("".join(marks.get(patch[x][y], "?") for x in range(len(patch)))
+                     for y in range(height))

@@ -70,6 +70,10 @@ Only indexed PNGs are read (colour type 3, 1/2/4/8 bit). An image saved as RGB i
 
 ## 3. Labels in the game font
 
+This section needs the font sheet and width table. A label baked into a strip
+with no font behind it is handled by
+[baked strip fonts](STRIP_FONTS.md) instead.
+
 ```bash
 glyphwerk gfx label --png bag_caption.png --font-sheet font_sheet.png --cell 16x16 \
   --text "BEUTEL" --box 4,2,56,12 --align center --map 1:3,2:4 --out bag_caption.png
