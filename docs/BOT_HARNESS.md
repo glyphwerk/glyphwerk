@@ -71,3 +71,55 @@ trace, so it stays missing rather than being silently credited.
 2. Export map grids, warps, connections, and NPC `(x, y, flag_id)` metadata from your target ROM into your local database or JSON.
 3. Instantiate `WorldGraph(..., flags=LiveFlags(base_hex, ext_hex))` on each `req_<n>.txt` request.
 4. Write the resulting `RouteStep` sequence to `plan_<n>.lua` and let `explorer.lua` drive mGBA via real directional + `A`/`B` button presses.
+
+## World export: from a Porymap project to a route
+
+`glyphwerk bot world` reads a Porymap project (the same export a mapper opens
+from a ROM hack) and builds the graph the router needs:
+
+```bash
+glyphwerk bot world \
+  --project ~/rr-porymap \
+  --flag-ids flags.json \
+  --out local/rr-world.json
+```
+
+The loader reads `data/maps/map_groups.json`, `data/layouts/layouts.json`,
+`maps/<Name>/map.json` and the little-endian block data. A block is walkable
+when its collision field (bits 10–11) is zero. Object events become NPC
+blockers, warp events become edges, and map connections keep Porymap's offset
+sign.
+
+Two rules keep the result honest:
+
+- **Named flags need numeric ids.** Porymap writes `FLAG_HIDE_...`, while live
+  RAM is a bitset. Supply `--flag-ids` (a JSON object) or keep an
+  `include/constants/flags.h` in the project; without an id the NPC keeps
+  blocking. No flag is ever assumed cleared.
+- **Unresolvable warps and connections are dropped and listed** under
+  `issues`. A missing destination never becomes a guessed edge.
+
+Porymap's dive/emerge connections have no walking direction; they are
+reported as an issue instead of becoming a land route.
+
+`--route-from bank,map,x,y --route-to bank,map,x,y` prints the BFS route, so
+a new export can be tested before the emulator is started. The JSON written by
+`--out` is the input for a cold-boot run; no savestate is required.
+
+### Limits
+
+- The graph uses the collision field only. Ledges, water, Strength boulders,
+  Cut trees and one-way script transitions are not modelled yet, so a route
+  can be shorter than what the game allows. Treat it as a candidate and prove
+  it in the emulator.
+- Porymap's dive/emerge connections are reported, not turned into land edges.
+- Dynamic destinations (moving truck, Trick House rooms chosen at runtime) stay
+  unresolved; a script warp needs explicit proof before it is accepted.
+
+### Real-project check
+
+The loader was run against `pret/pokeemerald` (public decompilation, 518 maps):
+1,268 warps and 134 connections resolved, 774 flag names parsed. A BFS route
+from Littleroot Town to Route 101 crossed the map connection in 45 steps. The
+remaining 59 issues were dive/emerge connections and dynamic interiors. No
+game data is stored in this repository; the project was a temporary checkout.
