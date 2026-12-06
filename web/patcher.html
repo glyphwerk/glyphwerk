@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glyphwerk Web-Patcher</title>
+<style>
+  :root { color-scheme: dark; --bg:#101216; --panel:#181c22; --ink:#e8edf4; --muted:#93a0b4; --accent:#7ee0b8; --warn:#ffcc66; --bad:#ff7b72; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 1.7rem; margin: 0 0 6px; letter-spacing: -.02em; }
+  h1 span { color: var(--accent); }
+  p.lead { color: var(--muted); margin: 0 0 28px; }
+  section { background: var(--panel); border:1px solid #262c35; border-radius: 14px; padding: 18px; margin: 0 0 16px; }
+  h2 { font-size:.86rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 12px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  select, input[type=file] { width:100%; padding:10px; border-radius:9px; border:1px solid #303846; background:#0e1116; color:var(--ink); }
+  .drop { border:1.5px dashed #3a4453; border-radius:11px; padding:18px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop.hot { border-color: var(--accent); color: var(--ink); background:#14201c; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1 1 240px; }
+  button { font:inherit; font-weight:700; padding:11px 18px; border-radius:10px; border:0; background:var(--accent); color:#06251a; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.ghost { background:transparent; color:var(--ink); border:1px solid #3a4453; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.84rem; word-break:break-all; }
+  .meta { color:var(--muted); font-size:.86rem; margin-top:8px; }
+  .ok { color:var(--accent); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  #log { white-space:pre-wrap; font-family:ui-monospace, Menlo, monospace; font-size:.82rem; background:#0e1116; border-radius:9px; padding:12px; min-height:44px; margin-top:14px; }
+  footer { color:var(--muted); font-size:.8rem; margin-top:28px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1><span>Glyphwerk</span> Web-Patcher</h1>
+  <p class="lead">Übersetzungen als BPS-Patch, direkt im Browser angewendet. Deine ROM wird nicht hochgeladen – alles passiert im Speicher dieses Geräts.</p>
+
+  <section>
+    <h2>1 · Übersetzung</h2>
+    <label for="release">Release</label>
+    <select id="release"><option value="">– Patch-Datei selbst wählen –</option></select>
+    <div class="meta" id="releaseMeta"></div>
+    <div style="margin-top:14px">
+      <div class="drop" id="patchDrop">BPS-Patch hierher ziehen oder klicken</div>
+      <input type="file" id="patchFile" accept=".bps,application/octet-stream" hidden>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 · Deine Basis-ROM</h2>
+    <div class="drop" id="romDrop">GBA-ROM hierher ziehen oder klicken</div>
+    <input type="file" id="romFile" accept=".gba,.rom,application/octet-stream" hidden>
+    <div class="meta" id="romMeta">Erwartet wird die Originaldatei, für die der Patch gebaut wurde.</div>
+  </section>
+
+  <section>
+    <h2>3 · Patchen</h2>
+    <div class="row">
+      <button id="apply" disabled>Patch anwenden</button>
+      <button id="download" class="ghost" disabled>Ergebnis speichern</button>
+    </div>
+    <div id="log">Bereit.</div>
+  </section>
+
+  <footer>
+    Kein Upload, kein Konto, keine Server. Der Patcher prüft Größe, CRC32 und SHA-1, bevor er schreibt.
+    Patches enthalten keine ROMs; die Basis-ROM muss jede Person selbst besitzen.
+  </footer>
+</main>
+<script type="module">
+import { applyBps, crc32, parseBpsHeader, sha1Hex } from "./patcher.js";
+
+const $ = (id) => document.getElementById(id);
+const state = { rom: null, romName: "", patch: null, patchName: "", release: null, output: null };
+const log = (text, cls = "") => {
+  $("log").innerHTML = "";
+  const span = document.createElement("span");
+  span.className = cls;
+  span.textContent = text;
+  $("log").appendChild(span);
+};
+const hex = (n) => n.toString(16).padStart(8, "0");
+
+async function loadIndex() {
+  try {
+    const res = await fetch("releases/index.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(String(res.status));
+    const index = await res.json();
+    for (const row of index.releases || []) {
+      const option = document.createElement("option");
+      option.value = row.id + "@" + row.version;
+      option.textContent = `${row.name} – ${row.language.toUpperCase()} ${row.version}`;
+      $("release").appendChild(option);
+    }
+    window.__glyphwerkIndex = index;
+  } catch {
+    $("releaseMeta").textContent = "Kein Release-Index gefunden. Du kannst einen .bps-Patch direkt öffnen.";
+  }
+}
+
+function showRelease() {
+  const index = window.__glyphwerkIndex;
+  state.release = null;
+  if (!index || !$("release").value) { $("releaseMeta").textContent = ""; return; }
+  const [id, version] = $("release").value.split("@");
+  const row = index.releases.find((r) => r.id === id && r.version === version);
+  if (!row) return;
+  state.release = row;
+  $("releaseMeta").innerHTML =
+    `Basis: <span class="mono">${row.base.label || "unbekannt"}</span><br>` +
+    `Basis-SHA-1: <span class="mono">${row.base.sha1}</span><br>` +
+    `Patch: <span class="mono">${row.patch.file}</span> (${row.patch.size.toLocaleString("de-DE")} Byte)`;
+}
+
+async function loadPatchFromRelease() {
+  if (!state.release) return;
+  try {
+    const res = await fetch(`releases/${state.release.patch.file}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const sum = await sha1Hex(bytes);
+    if (state.release.patch.sha256 && (await sha256Hex(bytes)) !== state.release.patch.sha256) {
+      throw new Error("Patch-Prüfsumme stimmt nicht mit dem Index überein.");
+    }
+    state.patch = bytes;
+    state.patchName = state.release.patch.file;
+    const header = parseBpsHeader(bytes);
+    log(`Patch geladen: ${state.patchName}\nGröße ${header.sourceSize.toLocaleString("de-DE")} → ${header.targetSize.toLocaleString("de-DE")} Byte\nMeta: ${header.metadata || "—"}`);
+    updateApply();
+  } catch (err) {
+    log(`Patch konnte nicht geladen werden: ${err.message}`, "bad");
+  }
+}
+
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function wireDrop(dropId, inputId, onFile) {
+  const drop = $(dropId);
+  const input = $(inputId);
+  drop.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => input.files[0] && onFile(input.files[0]));
+  for (const event of ["dragenter", "dragover"]) {
+    drop.addEventListener(event, (e) => { e.preventDefault(); drop.classList.add("hot"); });
+  }
+  for (const event of ["dragleave", "drop"]) {
+    drop.addEventListener(event, (e) => { e.preventDefault(); drop.classList.remove("hot"); });
+  }
+  drop.addEventListener("drop", (e) => {
+    const file = e.dataTransfer.files[0];
+    if (file) onFile(file);
+  });
+}
+
+wireDrop("romDrop", "romFile", async (file) => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  state.rom = bytes;
+  state.romName = file.name;
+  const sum = await sha1Hex(bytes);
+  state.romSha1 = sum;
+  const match = state.release && state.release.base.sha1 === sum;
+  $("romMeta").innerHTML =
+    `<span class="mono">${file.name}</span> · ${bytes.length.toLocaleString("de-DE")} Byte<br>` +
+    `SHA-1 <span class="mono">${sum}</span> ` +
+    (state.release ? (match ? '<span class="ok">✓ passt zum Release</span>' : '<span class="warn">weicht ab – Patch wird es ablehnen</span>') : "");
+  updateApply();
+});
+
+wireDrop("patchDrop", "patchFile", async (file) => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  try {
+    const header = parseBpsHeader(bytes);
+    state.patch = bytes;
+    state.patchName = file.name;
+    log(`Patch geöffnet: ${file.name}\nMeta: ${header.metadata || "—"}`);
+  } catch (err) {
+    log(`Kein gültiger BPS-Patch: ${err.message}`, "bad");
+  }
+  updateApply();
+});
+
+$("release").addEventListener("change", async () => {
+  showRelease();
+  if ($("release").value) await loadPatchFromRelease();
+  else { state.patch = null; updateApply(); }
+});
+
+function updateApply() {
+  $("apply").disabled = !(state.rom && state.patch);
+}
+
+$("apply").addEventListener("click", async () => {
+  $("apply").disabled = true;
+  $("download").disabled = true;
+  try {
+    log("Prüfe Basis-ROM …");
+    const started = performance.now();
+    const output = applyBps(state.rom, state.patch);
+    state.output = output;
+    const digest = await sha256Hex(output);
+    const ms = Math.round(performance.now() - started);
+    const expected = state.release?.patched?.sha256;
+    const match = !expected || expected === digest;
+    $("download").disabled = false;
+    log(
+      `Fertig in ${ms} ms.\n${output.length.toLocaleString("de-DE")} Byte · SHA-256 ${digest}\n` +
+      (match ? "✓ Prüfsumme stimmt." : "⚠ Prüfsumme weicht vom Index ab."),
+      match ? "ok" : "bad",
+    );
+  } catch (err) {
+    log(`Fehler: ${err.message}`, "bad");
+  } finally {
+    updateApply();
+  }
+});
+
+$("download").addEventListener("click", () => {
+  if (!state.output) return;
+  const blob = new Blob([state.output], { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const stem = (state.release?.id || state.romName.replace(/\.(gba|rom)$/i, "") || "game");
+  a.href = url;
+  a.download = `${stem}_de.gba`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+
+loadIndex();
+</script>
+</body>
+</html>

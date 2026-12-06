@@ -22,9 +22,9 @@ def test_find_flips_accepts_existing_explicit_path(tmp_path):
     assert bps.find_flips(fake) == fake
 
 
-def test_find_flips_without_path_mentions_flips_bin_option(monkeypatch):
+def test_find_flips_without_path_mentions_builtin_encoder(monkeypatch):
     monkeypatch.setattr(bps.shutil, "which", lambda _name: None)
-    with pytest.raises(FileNotFoundError, match="--flips-bin"):
+    with pytest.raises(FileNotFoundError, match="built-in pure-Python"):
         bps.find_flips()
 
 
