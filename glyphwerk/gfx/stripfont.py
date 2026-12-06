@@ -106,6 +106,24 @@ class Strip:
                 columns[tx].append((byte & 0xF) if col % 2 == 0 else (byte >> 4))
         return cls(tuple(tuple(column) for column in columns), background)
 
+    @classmethod
+    def from_image(cls, image, x: int, y: int, width: int, height: int, *,
+                   background: int) -> Strip:
+        """Cut a strip out of any object with ``width``, ``height`` and ``at(x, y)``.
+
+        This is the bridge from an indexed PNG (``glyphwerk.gfx.png``) to the
+        pure-data harvester: no tiles, no ROM offsets. ``width`` and ``height``
+        must be multiples of 8 so the rectangle can be written back as tiles.
+        """
+        if width < TILE or height < TILE or width % TILE or height % TILE:
+            raise ValueError(f"strip {width}x{height} must be at least 8x8 and a multiple of 8")
+        if x < 0 or y < 0 or x + width > image.width or y + height > image.height:
+            raise ValueError(f"strip {width}x{height} at {x},{y} leaves the "
+                             f"{image.width}x{image.height} image")
+        columns = tuple(tuple(image.at(x + dx, y + dy) for dy in range(height))
+                        for dx in range(width))
+        return cls(columns, background)
+
     def to_tiles(self, tiles: list[int], *, cols: int) -> bytes:
         """Write the strip back into ``tiles`` (same order as :meth:`from_tiles`)."""
         if cols < 1 or len(tiles) % cols:

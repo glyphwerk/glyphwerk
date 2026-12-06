@@ -546,7 +546,50 @@ def _cmd_ai(args: argparse.Namespace) -> int:
 
 def _cmd_gfx(args: argparse.Namespace) -> int:
     from glyphwerk.gfx import asset as gfx_asset
-    from glyphwerk.gfx.png import read_png, write_png
+    from glyphwerk.gfx.png import IndexedImage, read_png, write_png
+
+    if args.action == "stripfont":
+        from glyphwerk.gfx.stripfont import Strip, build_font, render
+
+        image = read_png(Path(args.png).read_bytes())
+        x, y, width, height = (int(v) for v in args.box.split(","))
+        strip = Strip.from_image(image, x, y, width, height, background=args.background)
+        rows = tuple(int(v) for v in args.rows.split(":")) if args.rows else None
+        positions = ([int(v) for v in args.positions.split(",")]
+                     if args.positions else None)
+        font = build_font(strip, args.text, rows=rows, positions=positions)
+        new_text = args.new_text or args.text
+        missing = font.missing(new_text)
+        if missing:
+            raise ValueError(f"no glyph for {''.join(missing)!r} in {args.text!r}")
+        patch = render(font, new_text, width=strip.width, height=strip.height)
+        pixels = bytearray(image.pixels)
+        for dx, column in enumerate(patch):
+            for dy, value in enumerate(column):
+                pixels[(y + dy) * image.width + x + dx] = value
+        out = IndexedImage(image.width, image.height, bytes(pixels), image.palette)
+        Path(args.out).write_bytes(write_png(out))
+        print(json.dumps({
+            "ok": True, "out": args.out, "text": new_text,
+            "glyphs": len(font.glyphs), "top": font.top, "height": font.height,
+            "shades": list(font.shades), "space": font.space, "start": font.start,
+            "advance_px": font.measure(new_text), "strip_px": strip.width,
+            "fits": font.start + font.measure(new_text) <= strip.width,
+        }))
+        return 0
+
+    if args.action == "stripfont-batch":
+        from glyphwerk.gfx import labelbatch
+
+        jobs = labelbatch.load_manifest(args.manifest)
+        results = labelbatch.run(jobs, dry_run=args.dry_run)
+        data = labelbatch.report(results)
+        data["dry_run"] = bool(args.dry_run)
+        if args.report:
+            Path(args.report).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+                                         encoding="utf-8")
+        print(json.dumps(data))
+        return 0
 
     if args.action == "label":
         sheet_w, sheet_h = (int(v) for v in args.cell.lower().split("x"))
@@ -768,7 +811,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.set_defaults(func=_cmd_l10n)
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
-    pg.add_argument("action", choices=["describe", "export", "import", "label"])
+    pg.add_argument("action", choices=["describe", "export", "import", "label", "stripfont",
+                                       "stripfont-batch"])
     pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
@@ -785,6 +829,12 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--map", help="label: sheet index to image index, e.g. 1:3,2:4 (text, shadow)")
     pg.add_argument("--background", type=int, default=0, help="label: index to clear the box with")
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
+    pg.add_argument("--new-text", help="stripfont: replacement text (default: the known text)")
+    pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
+    pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
+    pg.add_argument("--report", help="stripfont-batch: JSON report to write")
+    pg.add_argument("--dry-run", action="store_true",
+                    help="stripfont-batch: validate and report without writing PNGs")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -841,7 +891,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "gfx":
         needed = {"describe": ["rom", "manifest"], "export": ["rom", "manifest", "name", "out"],
                   "import": ["rom", "manifest", "name", "png", "out"],
-                  "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
+                  "label": ["png", "font_sheet", "text", "box", "out"],
+                  "stripfont": ["png", "text", "box", "out"],
+                  "stripfont-batch": ["manifest"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
