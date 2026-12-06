@@ -62,10 +62,14 @@ def load_categories(path: str | Path | None = None) -> dict:
 
 
 def expected_counts(data: dict) -> dict[str, int]:
-    """Expected entries per category from ``{"category": count}`` or from a reference catalog."""
-    if "entries" in data:
+    """Expected entries per category from ``{"category": count}``, ``{"counts": {...}}`` or a reference catalog.
+
+    A reference catalog is recognized by its ``entries`` list, so a category that happens to be
+    called ``entries`` or ``counts`` still works in a plain counts object.
+    """
+    if isinstance(data.get("entries"), list):
         return dict(Counter(entry["category"] for entry in data["entries"] if entry.get("category")))
-    counts = data.get("counts", data)
+    counts = data["counts"] if isinstance(data.get("counts"), dict) else data
     for key, value in counts.items():
         if type(value) is not int or value < 0:
             raise ValueError(f"Expected count for {key!r} must be a non-negative integer")
@@ -82,7 +86,10 @@ def coverage_by_category(catalog: dict, categories: dict, *, game: str | None = 
     for item in categories["categories"]:
         for name in [item["id"]] + list(item.get("aliases", [])):
             canonical[name] = item["id"]
-    expected = {canonical.get(key, key): value for key, value in (expected or {}).items()}
+    merged: Counter = Counter()
+    for key, value in (expected or {}).items():
+        merged[canonical.get(key, key)] += value  # an alias and its category add up
+    expected = dict(merged)
 
     counts: dict[str, Counter] = {}
     unlisted: Counter = Counter()
@@ -133,17 +140,21 @@ def coverage_by_category(catalog: dict, categories: dict, *, game: str | None = 
     }
 
 
+def _cell(value: object) -> str:
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+
 def render_markdown(report: dict) -> str:
-    """A table for job summaries and pull requests."""
+    """A table for job summaries and pull requests; ids from custom lists are escaped."""
     s = report["summary"]
     lines = [f"Categories: {s['categories']} | complete {s['complete']} | incomplete {s['incomplete']} | "
              f"missing {s['missing']} | uncategorized entries {s['uncategorized_entries']}", "",
              "| Category | Group | Status | Entries | Expected | Translated | AI drafts | % |",
              "|---|---|---|---|---|---|---|---|"]
     for row in report["categories"]:
-        lines.append(f"| {row['id']} | {row['group']} | {row['status']} | {row['entries']} | "
+        lines.append(f"| {_cell(row['id'])} | {_cell(row['group'])} | {row['status']} | {row['entries']} | "
                      f"{'' if row['expected'] is None else row['expected']} | {row['translated']} | "
                      f"{row['ai_drafts']} | {row['percent']} |")
     for row in report["unlisted"]:
-        lines.append(f"| {row['category']} | (not in list) | unlisted | {row['entries']} |  |  |  |  |")
+        lines.append(f"| {_cell(row['category'])} | (not in list) | unlisted | {row['entries']} |  |  |  |  |")
     return "\n".join(lines) + "\n"

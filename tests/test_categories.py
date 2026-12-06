@@ -70,6 +70,28 @@ def test_expected_from_a_reference_catalog_and_from_counts():
         categories.expected_counts({"move_names": -1})
 
 
+def test_counts_object_may_use_the_words_entries_and_counts():
+    assert categories.expected_counts({"entries": 2, "move_names": 1}) == {"entries": 2, "move_names": 1}
+    assert categories.expected_counts({"counts": 3}) == {"counts": 3}
+
+
+def test_alias_and_category_counts_add_up():
+    reference = catalog(entry("a", "pokemon_names"), entry("b", "species_names"))
+    cat = catalog(entry("s1", "species_names"))
+    report = categories.coverage_by_category(cat, SMALL, expected=categories.expected_counts(reference))
+    species = next(row for row in report["categories"] if row["id"] == "species_names")
+    assert species["expected"] == 2 and species["status"] == "incomplete"
+
+
+def test_markdown_escapes_custom_ids():
+    custom = json.loads(json.dumps(SMALL))
+    custom["categories"][2]["id"] = "menu|help"
+    report = categories.coverage_by_category(catalog(entry("x", "a|b")), custom)
+    text = categories.render_markdown(report)
+    assert "| menu\\|help | dialogue | missing |" in text
+    assert "| a\\|b | (not in list) | unlisted | 1 |" in text
+
+
 def test_game_filter_unlisted_and_uncategorized():
     cat = catalog(entry("s1", "species_names"), entry("r1", "rom_text"), {"id": "n1", "source": "x"})
     report = categories.coverage_by_category(cat, SMALL, game="b", expected={"unknown_kind": 2})
