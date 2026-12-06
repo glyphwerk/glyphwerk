@@ -103,8 +103,8 @@ a ROM.
 
 The bot instruments record every terminated PCS string that passes through
 RAM. On 99 early-game savestates (intro, naming, menus, options, bag, help,
-trainer card) the scanner saw **692 distinct strings**; the strict matcher
-credited **27 catalog entries (0.21 %)** because those states only contain the
+trainer card) with an A-button autoplay the scanner saw **930 distinct strings**;
+the strict matcher credited **29 catalog entries (0.23 %)** because those states only contain the
 first minutes of the game. The number is deliberately strict:
 
 - a page counts only as a whole line, never as a fragment inside a longer word;
@@ -114,7 +114,7 @@ first minutes of the game. The number is deliberately strict:
 - menu labels drawn as tile graphics never appear in a text trace and are not
   credited.
 
-That makes 0.21 % an honest **infrastructure** result, not a translation
+That makes 0.23 % an honest **infrastructure** result, not a translation
 metric: the pipeline can observe what the game actually displayed and can name
 the strings it did not find in the catalog. Reaching a meaningful coverage
 percentage needs a scripted playthrough, not a bigger scanner.
