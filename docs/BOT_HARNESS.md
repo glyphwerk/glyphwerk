@@ -105,3 +105,21 @@ reported as an issue instead of becoming a land route.
 `--route-from bank,map,x,y --route-to bank,map,x,y` prints the BFS route, so
 a new export can be tested before the emulator is started. The JSON written by
 `--out` is the input for a cold-boot run; no savestate is required.
+
+### Limits
+
+- The graph uses the collision field only. Ledges, water, Strength boulders,
+  Cut trees and one-way script transitions are not modelled yet, so a route
+  can be shorter than what the game allows. Treat it as a candidate and prove
+  it in the emulator.
+- Porymap's dive/emerge connections are reported, not turned into land edges.
+- Dynamic destinations (moving truck, Trick House rooms chosen at runtime) stay
+  unresolved; a script warp needs explicit proof before it is accepted.
+
+### Real-project check
+
+The loader was run against `pret/pokeemerald` (public decompilation, 518 maps):
+1,268 warps and 134 connections resolved, 774 flag names parsed. A BFS route
+from Littleroot Town to Route 101 crossed the map connection in 45 steps. The
+remaining 59 issues were dive/emerge connections and dynamic interiors. No
+game data is stored in this repository; the project was a temporary checkout.
