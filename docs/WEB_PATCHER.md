@@ -34,8 +34,14 @@ glyphwerk release create \
   --name "Game – Deutsch" \
   --version 1.0.0 \
   --base-label "Game (US)" \
+  --project game-de \
   --released 2026-12-07
 ```
+
+`--project` is a stable slug such as `unbound-de` or `radicalred-de`. It lets
+one patcher page or one shared manifest host several projects without guessing
+from the release id. Several bases of the same project are several entries with
+different ids; each patch names exactly one base.
 
 `dist/index.json` then contains:
 
@@ -45,6 +51,7 @@ glyphwerk release create \
   "releases": [
     {
       "id": "game_de",
+      "project": "game-de",
       "name": "Game – Deutsch",
       "version": "1.0.0",
       "language": "de",
@@ -55,8 +62,21 @@ glyphwerk release create \
         "sha256": "…",
         "crc32": "…"
       },
-      "base": { "label": "Game (US)", "sha1": "…", "size": 33554432 },
-      "patched": { "sha1": "…", "sha256": "…", "size": 33554432 },
+      "base": {
+        "label": "Game (US)",
+        "size": 33554432,
+        "crc32": "…",
+        "md5": "…",
+        "sha1": "…",
+        "sha256": "…"
+      },
+      "patched": {
+        "size": 33554432,
+        "crc32": "…",
+        "md5": "…",
+        "sha1": "…",
+        "sha256": "…"
+      },
       "released": "2026-12-07"
     }
   ]
@@ -74,6 +94,22 @@ glyphwerk release verify \
   --id game_de \
   --version 1.0.0
 ```
+
+### Flat `release.json` for existing patchers
+
+A page that already speaks the flat Unbound `release.json` shape does not need
+to parse the index. Ask for a fragment next to the index:
+
+```bash
+glyphwerk release create ... --release-json dist/release.json \
+  --release-url https://example.invalid/releases/tag/v1.0.0
+```
+
+The fragment carries `schema_version`, `project`, `version`, `base*`,
+`output*`, `patch`, `patchSha256` and `releaseUrl`; the fields the current
+Unbound page reads keep their names. `glyphwerk release verify` checks SHA-256,
+MD5 and CRC32 of the produced ROM when the caller passes them, so a shared
+manifest can be validated with whichever digest a host prefers.
 
 ## Browser patcher contract
 

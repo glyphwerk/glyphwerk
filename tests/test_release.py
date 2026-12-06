@@ -138,3 +138,67 @@ def test_cli_release_create_and_verify(tmp_path: Path) -> None:
                             capture_output=True, text=True, cwd=ROOT, check=False)
     assert verify.returncode == 0, verify.stderr
     assert json.loads(verify.stdout)["ok"] is True
+
+
+def test_release_records_project_and_identity_checksums(tmp_path: Path) -> None:
+    base = bytes(range(256)) * 120
+    target = bytearray(base)
+    target[300:340] = b"ein anderer Satz, gleiche Laenge!!"
+    base_path = tmp_path / "base.gba"
+    target_path = tmp_path / "de.gba"
+    base_path.write_bytes(base)
+    target_path.write_bytes(bytes(target))
+
+    entry = create_release(base_path, target_path, tmp_path / "rel", release_id="radicalred_v41_de",
+                           name="Radical Red DE", version="1.0.1", project="radicalred-de")
+
+    assert entry["project"] == "radicalred-de"
+    assert entry["base"]["size"] == len(base)
+    assert len(entry["base"]["md5"]) == 32
+    assert len(entry["base"]["crc32"]) == 8
+    assert len(entry["base"]["sha256"]) == 64
+    assert entry["patched"]["crc32"] != entry["base"]["crc32"]
+    assert len(entry["patched"]["md5"]) == 32
+
+
+def test_verify_release_checks_md5_and_crc32(tmp_path: Path) -> None:
+    base = bytes(range(256)) * 40
+    target = base + b"deutsch"
+    base_path = tmp_path / "base.bin"
+    patch_path = tmp_path / "x.bps"
+    from glyphwerk.porter.bps import encode_bps
+
+    base_path.write_bytes(base)
+    patch_path.write_bytes(encode_bps(base, target))
+    good = verify_release(base_path, patch_path)
+    assert good["ok"] and good["output_md5"] and good["output_crc32"]
+
+    assert verify_release(base_path, patch_path, expected_md5=good["output_md5"],
+                          expected_crc32=good["output_crc32"])["ok"]
+    assert not verify_release(base_path, patch_path, expected_md5="0" * 32)["ok"]
+    assert not verify_release(base_path, patch_path, expected_crc32="00000000")["ok"]
+
+
+def test_release_json_fragment_matches_flat_patcher_shape(tmp_path: Path) -> None:
+    from glyphwerk.release import release_json_fragment
+
+    base = bytes(range(256)) * 30
+    target = base + b"x"
+    base_path = tmp_path / "base.gba"
+    target_path = tmp_path / "de.gba"
+    base_path.write_bytes(base)
+    target_path.write_bytes(target)
+    entry = create_release(base_path, target_path, tmp_path / "rel", release_id="demo",
+                           name="Demo", version="2.0.0", base_label="Demo (US)",
+                           project="demo-de", released="2026-12-09")
+
+    fragment = release_json_fragment(entry, release_url="https://example.invalid/r")
+    assert fragment["schema_version"] == 1
+    assert fragment["project"] == "demo-de"
+    assert fragment["baseMd5"] == entry["base"]["md5"]
+    assert fragment["baseCrc32"] == entry["base"]["crc32"]
+    assert fragment["outputMd5"] == entry["patched"]["md5"]
+    assert fragment["patch"] == entry["patch"]["file"]
+    assert fragment["patchSha256"] == entry["patch"]["sha256"]
+    assert fragment["releaseUrl"].startswith("https://")
+    assert fragment["released"] == "2026-12-09"

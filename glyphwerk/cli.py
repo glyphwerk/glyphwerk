@@ -115,9 +115,16 @@ def _cmd_release(args: argparse.Namespace) -> int:
         entry = release.create_release(
             args.base, args.patched, args.out_dir,
             release_id=args.id, name=args.name, version=args.version,
-            language=args.language, base_label=args.base_label or "", notes=args.notes or "",
+            language=args.language, base_label=args.base_label or "",
+            project=args.project or "", notes=args.notes or "",
             released=args.released,
         )
+        if args.release_json:
+            fragment = release.release_json_fragment(entry, release_url=args.release_url or "")
+            Path(args.release_json).write_text(
+                json.dumps(fragment, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8", newline="\n",
+            )
         print(json.dumps({"ok": True, "out_dir": args.out_dir, "patch": entry["patch"]["file"],
                           "patch_size": entry["patch"]["size"], "patched_sha256": entry["patched"]["sha256"]},
                          ensure_ascii=False))
@@ -634,6 +641,9 @@ def build_parser() -> argparse.ArgumentParser:
     prel.add_argument("--version", default="1.0.0", help="release version (default: 1.0.0)")
     prel.add_argument("--language", default="de", help="target language code (default: de)")
     prel.add_argument("--base-label", help="create: what base file the player must own")
+    prel.add_argument("--project", help="create: project slug, e.g. radicalred-de or unbound-de")
+    prel.add_argument("--release-json", help="create: also write a flat release.json fragment")
+    prel.add_argument("--release-url", help="create: optional release page URL for the fragment")
     prel.add_argument("--notes", help="create: short release notes")
     prel.add_argument("--released", help="create: optional release date, YYYY-MM-DD")
     prel.add_argument("--patch", help="verify/info: .bps file")
