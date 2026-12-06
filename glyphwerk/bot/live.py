@@ -9,6 +9,7 @@ it, and returns one map with
 
 * the collision grid (bit 10-11 of each block),
 * the warp events (tile, elevation, warp id, destination map),
+* the object events (tile, graphics, movement, trainer sight, script, flag),
 * the coord events (trigger, index, script pointer),
 * the background events (kind, script pointer),
 
@@ -81,6 +82,21 @@ class LiveWarp:
 
 
 @dataclass(frozen=True)
+class LiveObject:
+    x: int
+    y: int
+    local_id: int
+    graphics: int
+    kind: int
+    elevation: int
+    movement: int
+    trainer_type: int
+    trainer_sight: int
+    script: int
+    flag: int
+
+
+@dataclass(frozen=True)
 class LiveCoord:
     x: int
     y: int
@@ -112,6 +128,7 @@ class LiveMap:
     primary_tileset: int
     secondary_tileset: int
     warps: list[LiveWarp] = field(default_factory=list)
+    objects: list[LiveObject] = field(default_factory=list)
     coords: list[LiveCoord] = field(default_factory=list)
     bgs: list[LiveBg] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
@@ -137,6 +154,17 @@ class LiveMap:
                     "behavior": w.behavior,
                 }
                 for w in self.warps
+            ],
+            "objects": [
+                {
+                    "x": o.x, "y": o.y, "local_id": o.local_id,
+                    "graphics": o.graphics, "kind": o.kind,
+                    "elevation": o.elevation, "movement": o.movement,
+                    "trainer_type": o.trainer_type,
+                    "trainer_sight": o.trainer_sight,
+                    "script": o.script, "flag": o.flag,
+                }
+                for o in self.objects
             ],
             "coords": [
                 {
@@ -331,6 +359,27 @@ def read_live_map(
                     LiveWarp(x, y, elevation, warp_id, map_num, map_group, metatile, behavior)
                 )
 
+        obj_off = table_off(obj_p, obj_n, 24, "object")
+        if obj_off is not None:
+            for i in range(obj_n):
+                base = obj_off + i * 24
+                local_id = rom[base]
+                graphics = rom[base + 1]
+                kind = rom[base + 2]
+                x, y = struct.unpack_from("<hh", rom, base + 4)
+                elevation = rom[base + 8]
+                movement = rom[base + 9]
+                trainer_type = rom[base + 12]
+                trainer_sight = rom[base + 13]
+                script = struct.unpack_from("<I", rom, base + 16)[0]
+                flag = struct.unpack_from("<H", rom, base + 20)[0]
+                live.objects.append(
+                    LiveObject(
+                        x, y, local_id, graphics, kind, elevation, movement,
+                        trainer_type, trainer_sight, script, flag,
+                    )
+                )
+
         coord_off = table_off(coord_p, coord_n, 16, "coord")
         if coord_off is not None:
             for i in range(coord_n):
@@ -346,9 +395,6 @@ def read_live_map(
                 x, y, elevation, kind = struct.unpack_from("<hhBB", rom, base)
                 script = struct.unpack_from("<I", rom, base + 8)[0]
                 live.bgs.append(LiveBg(x, y, elevation, kind, script))
-
-        if obj_n and not _is_rom_pointer(obj_p, len(rom)):
-            live.issues.append(f"object table {obj_p:#010x} is outside the ROM")
 
     return live
 
@@ -372,6 +418,13 @@ def format_map(live: LiveMap) -> str:
         lines.append(
             f"coord ({coord.x},{coord.y}) trigger {coord.trigger:#06x} "
             f"index {coord.index} script {coord.script:#010x}"
+        )
+    for obj in live.objects:
+        lines.append(
+            f"object ({obj.x},{obj.y}) local {obj.local_id} graphics {obj.graphics} "
+            f"kind {obj.kind} elev {obj.elevation} move {obj.movement} "
+            f"trainer {obj.trainer_type}/{obj.trainer_sight} "
+            f"script {obj.script:#010x} flag {obj.flag:#06x}"
         )
     for bg in live.bgs:
         lines.append(
