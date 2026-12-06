@@ -1,6 +1,6 @@
 ---
 name: glyphwerk-translate
-description: Draft translations for a Glyphwerk translation catalog (GBA ROM hacks and games) with the team's own AI subscriptions, checked against the game's font, windows, byte budget, glossary and house style. Use when asked to translate a batch of catalog entries, fill untranslated strings, or run glyphwerk ai suggest.
+description: Draft translations for a Glyphwerk translation catalog (GBA ROM hacks and games) with the team's own API keys or local models, checked against the game's font, windows, byte budget, glossary and house style. Use when asked to translate a batch of catalog entries, fill untranslated strings, or run glyphwerk ai suggest.
 ---
 
 # Draft a batch of translations with Glyphwerk
@@ -34,4 +34,4 @@ Glyphwerk checks every draft against the game. Your job is to plan the run, keep
 - Keep control codes (`{PLAYER}`, `[#..]`, `\n`, `\l`, `\p`) exactly. Glyphwerk rejects drafts that change them.
 - Accepted drafts carry `"review": "ai"`. Only a person removes it, by approving in the review workshop or confirming in Weblate, Crowdin or Poedit.
 - The catalog may hold game text. Do not paste it into issues, chats or public places.
-- Respect `--limit` and the budget. Prefer `routing.strategy: "quota"` when the team has several subscriptions.
+- Respect `--limit` and the budget. Prefer `routing.strategy: "quota"` when the team has several accounts with quota data.

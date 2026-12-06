@@ -1,27 +1,25 @@
-"""AI drafts for translation catalogs, with the user's own subscription or API.
+"""AI drafts for translation catalogs, with the user's own API key or a local model.
 
 Every team picks its own providers and models in a small JSON config::
 
     {
       "providers": {
-        "claude-sub": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet"},
-        "codex-sub":  {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5"},
         "anthropic":  {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
+        "openai":     {"kind": "openai", "model": "gpt-5.5", "api_key_env": "OPENAI_API_KEY"},
         "ollama":     {"kind": "ollama", "model": "qwen3:8b"},
         "llama-srv":  {"kind": "llamacpp", "base_url": "http://127.0.0.1:8080", "model": "local",
                        "gguf": "models/qwen3-8b-q4_k_m.gguf", "sha256": "<published checksum>"}
       },
-      "roles": {"translate": "claude-sub"},
+      "roles": {"translate": "anthropic"},
       "budget": {"max_calls": 50, "max_prompt_chars": 300000,
                  "quota_file": "quota.json", "quota_account": "team-main", "stop_at_week_percent": 90}
     }
 
-``cli`` providers run a command the user already has installed and logged in
-(a subscription such as Claude Code, Codex CLI or Gemini CLI); the prompt goes to
-stdin and the answer is read from stdout. Glyphwerk never stores credentials:
-API providers read their key from the named environment variable.
+``cli`` providers run a local command; the prompt goes to stdin and the answer is
+read from stdout. Glyphwerk never stores credentials: API providers read their key
+from the named environment variable.
 
-Local models keep the text on the machine and cost no subscription quota:
+Local models keep the text on the machine and need no API key:
 ``ollama`` talks to an Ollama server (``/api/chat``), ``llamacpp`` to llama.cpp's
 ``llama-server`` (OpenAI-compatible ``/v1/chat/completions``) and ``llamacpp-python``
 loads a GGUF file in-process with the optional ``llama-cpp-python`` package. Local
@@ -30,8 +28,8 @@ typo can never send a catalog to another host. A ``gguf`` path with a ``sha256``
 pins the model file: :func:`provider_status` reports a mismatch and the in-process
 provider refuses to load it. The same budget, routing and checks apply to every kind.
 
-A role may name a chain of providers (``"translate": ["claude-sub", "codex-sub", "local"]``).
-The :class:`Router` then spreads batches over several subscriptions, accounts and instances:
+A role may name a chain of providers (``"translate": ["anthropic", "openai", "ollama"]``).
+The :class:`Router` then spreads batches over several providers, accounts and instances:
 providers whose quota account is past its stop threshold or whose own ``max_calls`` is used up
 are skipped, a provider that fails ``failure_limit`` times in a row is taken out of the run,
 failed or unparsable answers move on to the next provider, and ``instances`` sets how many
@@ -280,7 +278,7 @@ class Router:
         return None
 
     def _quota_key(self, name: str) -> tuple[int, float]:
-        """Subscriptions with the most headroom first; providers without quota data after them, in chain order."""
+        """Accounts with the most headroom first; providers without quota data after them, in chain order."""
         spec = self.specs[name]
         load = None
         if spec.get("quota_account"):
