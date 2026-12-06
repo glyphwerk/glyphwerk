@@ -64,20 +64,35 @@ are bitmaps, not strings. Both are now German and proven on a native screen:
 
 | Graphic | Before | After | Proof |
 | --- | --- | --- | --- |
-| Trainer card title | `TRAINER CARD` | `TRAINERPASS` | framebuffer + decoded layer OCR |
+| Trainer card title | `TRAINER CARD` | `TRAINERPASS` | framebuffer + decoded layer OCR, from a state taken before the screen |
 | Title screen | `PRESS START` | `DRÜCKE START` | framebuffer + layer OCR + local vision check |
 
 Both edits stay **in place** (the regenerated streams are smaller than the
 originals) and a pixel diff shows the change is confined to the text strip.
 The method that made this safe is documented below.
 
+Two findings from the second pass are worth stating because they change how
+this should be reproduced:
+
+- **A savestate keeps VRAM.** A state captured *while the card is open* shows
+  the old English tiles even with the edited ROM loaded, so it cannot prove a
+  graphic edit. The proof above opens the card by scripted key presses from a
+  start-menu state; only then is the sheet decompressed from the ROM again.
+- **The card caption is proportional, not an 8-pixel grid.** Its advances are
+  10, 8, 8, 7, 8, 7 pixels. The hand-built edit looks right because it rewrites
+  the whole band, but a faithful reproducer has to keep per-glyph advances.
+  That is now a reusable module (`glyphwerk.gfx.stripfont`, PR #83) which
+  re-renders the original English band byte-identically.
+
 ### Native checks
 
 Headless mGBA with savestates; every screenshot is read by local Apple Vision
 OCR, never by a remote vision model:
 
-- full intro, start menu, options, bag, help page, trainer card (front and
-  badge page) — all in German;
+- full intro, start menu, options, bag, help page, trainer card front — all in
+  German. The second card variant (the `BADGES` page) is selected
+  conditionally from the same routine; its unlock state was not reproduced, so
+  it is **not** claimed here.
 - German diacritics (`ä ö ü ß é`) render correctly in the game font — proven by
   the intro text, not assumed;
 - the standard message box fits **208 px** per line; a 241 px line was cut
@@ -175,8 +190,8 @@ What improves is the **corpus of measured behaviour**: 208 px boxes, three-line
 pages that do not scroll, umlaut coverage, relocation budgets, palette-correct
 layer probes. Each one is now a number or a test that the next hack inherits.
 The honest formulation: Radical Red did not train Glyphwerk; it *audited* it,
-and the audit was turned into code and tests (324 tests on the bot branch, 331
-with the release tests; `ruff` clean).
+and the audit was turned into code and tests (325 tests with the graphics
+reuse, more with the bot and release branches; `ruff` clean).
 
 ## How far is it?
 
