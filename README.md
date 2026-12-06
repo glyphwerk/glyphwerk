@@ -125,6 +125,7 @@ glyphwerk secret-scan .
 - [Bot Harness Guide](docs/BOT_HARNESS.md)
 - [Multi-Agent Review Workflow](docs/MULTI_AGENT_WORKFLOW.md)
 - [Legal Notice](LEGAL_NOTICE.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 MIT — see [LICENSE](LICENSE) and [LEGAL_NOTICE.md](LEGAL_NOTICE.md).

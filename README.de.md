@@ -89,6 +89,7 @@ glyphwerk secret-scan .
 - [Bot-Harness-Anleitung](docs/BOT_HARNESS.md)
 - [Multi-Agent-Review-Workflow](docs/MULTI_AGENT_WORKFLOW.md)
 - [Rechtlicher Hinweis (Clean-Room)](LEGAL_NOTICE.md)
+- [Änderungen je Version (EN)](CHANGELOG.md)
 
 ## Lizenz
 MIT — siehe [LICENSE](LICENSE) und [LEGAL_NOTICE.md](LEGAL_NOTICE.md).

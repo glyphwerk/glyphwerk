@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glyphwerk-gba"
-version = "0.1.2"
+version = "1.0.0"
 description = "Safety-first localization, version-porting, quality-gate, and deterministic QA-bot toolkit for GBA Gen-3 ROM projects."
 readme = "README.md"
 license = {text = "MIT"}
@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["gba", "rom-hacking", "localization", "translation", "quality-gates", "emulation", "mgba"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
