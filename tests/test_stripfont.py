@@ -1,0 +1,197 @@
+"""Tests for the baked strip-font harvester (``glyphwerk.gfx.stripfont``)."""
+from __future__ import annotations
+
+import pytest
+
+from glyphwerk.gfx.stripfont import (
+    Glyph,
+    Strip,
+    StripFont,
+    build_font,
+    render,
+    render_ascii,
+)
+
+BACKGROUND = 0
+GLYPHS = {
+    "A": ["..###..", ".#...#.", "#######", "##...##", "##...##"],
+    "E": ["#######", "##.....", "######.", "##.....", "#######"],
+    "P": ["######.", "##...##", "######.", "##.....", "##....."],
+    "R": ["######.", "##...##", "##.###.", "##..##.", "##...##"],
+    "S": ["#######", "##.....", "#######", ".....##", "#######"],
+    "T": ["#######", "..###..", "..###..", "..###..", "..###.."],
+}
+SHADES = (5, 4, 3, 2, 1)
+TOP = 2
+PITCH = 8
+SPACE = 4
+START = 4
+WIDTH = 96
+HEIGHT = 8
+
+
+def make_strip(text: str, *, glyphs: dict[str, list[str]] | None = None,
+               start: int = START) -> Strip:
+    glyphs = glyphs or GLYPHS
+    columns = [[BACKGROUND] * HEIGHT for _ in range(WIDTH)]
+    x = start
+    for char in text:
+        if char == " ":
+            x += SPACE
+            continue
+        for row, line in enumerate(glyphs[char]):
+            for col, cell in enumerate(line):
+                if cell == "#":
+                    columns[x + col][TOP + row] = SHADES[row]
+        x += PITCH
+    return Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+
+def make_block(value: int = 0x3) -> bytes:
+    """Twelve 4bpp tiles with distinct, background-free pixels."""
+    block = bytearray(12 * 32)
+    for tile in range(12):
+        for i in range(32):
+            block[tile * 32 + i] = ((tile + i) & 0x0F) or 0x1
+    return bytes(block)
+
+
+def test_infers_geometry_and_harvests_identical_glyphs() -> None:
+    strip = make_strip("PRESS START")
+    font = build_font(strip, "PRESS START")
+
+    assert (font.top, font.height) == (TOP, 5)
+    assert font.shades == SHADES
+    assert font.space == SPACE
+    assert font.start == START
+    assert sorted(font.glyphs) == ["A", "E", "P", "R", "S", "T"]
+    for char, rows in GLYPHS.items():
+        assert font.glyphs[char].rows == tuple(rows), char
+        assert font.glyphs[char].advance == PITCH, char
+
+
+def test_repaint_is_byte_identical() -> None:
+    strip = make_strip("PRESS START")
+    font = build_font(strip, "PRESS START")
+    patch = render(font, "PRESS START", width=WIDTH, height=HEIGHT)
+    assert tuple(tuple(column) for column in patch) == strip.columns
+
+
+def test_render_word_space_and_new_text() -> None:
+    strip = make_strip("PRESS START")
+    font = build_font(strip, "PRESS START").with_glyphs({
+        "D": Glyph(("######.", "##...##", "##...##", "##...##", "######."), PITCH),
+        "C": Glyph((".#####.", "##.....", "##.....", "##.....", ".#####."), PITCH),
+        "K": Glyph(("##...##", "##..##.", "#####..", "##..##.", "##...##"), PITCH),
+        "U": Glyph(("##...##", "##...##", "##...##", "##...##", ".#####."), PITCH),
+        "Ü": Glyph((".#...#.", ".......", "##...##", "##...##", "##...##",
+                    "##...##", ".#####."), PITCH),
+    })
+    patch = render(font, "DRÜCKE START", width=WIDTH, height=HEIGHT)
+    # 6 + 5 letters with one 4 px word space on an 8 px pitch from x=4.
+    assert font.measure("DRÜCKE START") == 11 * PITCH + SPACE
+    assert max(x for x, column in enumerate(patch)
+               if any(value != BACKGROUND for value in column)) == 94
+    # The umlaut dots sit above the five-row box (absolute row 0) and take the
+    # top shade. Ü is the third cell, so the dots land at x = 4 + 2*8 + 1/5.
+    assert patch[START + 2 * PITCH + 1][0] == SHADES[0]
+    assert patch[START + 2 * PITCH + 5][0] == SHADES[0]
+    assert patch[START + 2 * PITCH + 1][1] == BACKGROUND
+
+
+def test_missing_glyphs_are_reported_not_drawn() -> None:
+    font = build_font(make_strip("PRESS START"), "PRESS START")
+    assert font.missing("DRÜCKE") == ["D", "Ü", "C", "K"]
+    with pytest.raises(KeyError, match="DÜCK"):
+        render(font, "DRÜCKE")
+
+
+def test_text_wider_than_the_strip_is_rejected() -> None:
+    font = build_font(make_strip("PRESS START"), "PRESS START")
+    with pytest.raises(ValueError, match="needs 176px"):
+        render(font, "PRESS START PRESS START", width=WIDTH)
+
+
+def test_proportional_and_mismatched_strips_are_rejected() -> None:
+    touching = make_strip("PRESS", glyphs={k: ["########"] * 5 for k in GLYPHS}, start=0)
+    # 8 px cells at an 8 px pitch merge into one run; the strip cannot be split
+    # into glyphs, so measurement refuses instead of guessing a cell edge.
+    with pytest.raises(ValueError, match="1 glyph runs"):
+        build_font(touching, "PRESS")
+    with pytest.raises(ValueError, match="glyph runs"):
+        build_font(make_strip("PRESS START"), "PRESS")
+    # Explicit positions bypass run detection; the count still has to match.
+    with pytest.raises(ValueError, match="3 positions for 5 letters"):
+        build_font(make_strip("PRESS START"), "PRESS", positions=[4, 12, 20])
+
+
+def test_tile_round_trip() -> None:
+    block = make_block()
+    strip = Strip.from_tiles(block, list(range(12)), cols=12, background=BACKGROUND)
+    assert strip.width == WIDTH and strip.height == HEIGHT
+    assert strip.to_tiles(list(range(12)), cols=12) == block
+
+
+def test_two_tile_rows_are_supported() -> None:
+    block = make_block()
+    # A 96x16 strip: tiles 0..11 on top, 12..23 on the bottom.
+    two_rows = (block + bytes(12 * 32))
+    strip = Strip.from_tiles(two_rows, list(range(24)), cols=12, background=BACKGROUND)
+    assert strip.height == 16
+    assert strip.to_tiles(list(range(24)), cols=12) == two_rows
+
+
+def test_render_ascii_marks_background_and_ink() -> None:
+    strip = make_strip("PRESS START")
+    font = build_font(strip, "PRESS START")
+    patch = render(font, "PRESS START", width=WIDTH, height=HEIGHT)
+    view = render_ascii(patch, BACKGROUND, font.shades)
+    assert view.splitlines()[TOP][START] == "#"
+    assert view.splitlines()[TOP][START - 1] == "."
+
+
+def test_font_geometry_guards() -> None:
+    font = StripFont({"A": Glyph(("#",), 8)}, top=2, height=1, shades=(5,),
+                     background=0, space=4, start=0)
+    assert font.shade_at(0) == 5  # above the box clamps to the top shade
+    assert font.shade_at(99) == 5
+    with pytest.raises(ValueError, match="shades"):
+        StripFont({"A": Glyph(("#",), 8)}, top=0, height=2, shades=(5,),
+                  background=0, space=4, start=0)
+    with pytest.raises(ValueError, match="narrower"):
+        Glyph(("#######",), 6)
+
+
+def test_proportional_strip_keeps_per_glyph_advances() -> None:
+    """A wide T advances 10 px, a narrow A 8: inference must keep both."""
+    columns = [[BACKGROUND] * HEIGHT for _ in range(WIDTH)]
+    for char, start in (("T", 0), ("A", 10), ("E", 18)):
+        for row, line in enumerate(GLYPHS[char]):
+            for col, cell in enumerate(line):
+                if cell == "#":
+                    columns[start + col][TOP + row] = SHADES[row]
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+    font = build_font(strip, "TAE")
+    assert font.glyphs["T"].advance == 10
+    assert font.glyphs["A"].advance == 8
+    assert font.glyphs["T"].rows[0] == GLYPHS["T"][0]
+    patch = render(font, "TAE", width=WIDTH, height=HEIGHT)
+    assert tuple(tuple(column) for column in patch) == strip.columns
+
+
+def test_explicit_positions_handle_a_gap_in_the_middle() -> None:
+    """A decorative gap makes the runs unusable; positions still harvest."""
+    columns = [[BACKGROUND] * HEIGHT for _ in range(WIDTH)]
+    for char, start in (("P", 4), ("R", 12), ("S", 44)):
+        for row, line in enumerate(GLYPHS[char]):
+            for col, cell in enumerate(line):
+                if cell == "#":
+                    columns[start + col][TOP + row] = SHADES[row]
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+    font = build_font(strip, "PRS", positions=[4, 12, 44])
+    assert font.start == 4
+    # The decorative gap becomes part of R's advance, so a plain re-render
+    # reproduces it without inventing a word space.
+    assert [font.glyphs[c].advance for c in "PRS"][:2] == [8, 32]
+    patch = render(font, "PRS", width=WIDTH, height=HEIGHT)
+    assert tuple(tuple(column) for column in patch) == strip.columns
