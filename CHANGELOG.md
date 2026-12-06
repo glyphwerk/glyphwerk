@@ -28,6 +28,17 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - Manifest budgets such as `max_bytes` are never trusted for writes; the encoded source length decides the footprint. Header, table-base and LZ77-graphic sites are skipped, and a grown entry with no safe site fails the build.
 - `--dry-run` verifies, reports and hashes without writing a ROM. The JSON report is deterministic.
 
+### Release patches without an external tool (#81)
+- `glyphwerk release create | verify | info` builds `<id>-<version>.bps` with a pure-Python BPS writer, decodes the patch again before writing it, and merges a deterministic `index.json`.
+- The reader checks source size and the source, patch and target CRC32.
+- `web/patcher.html` applies a patch in the browser, locally, with no upload. A Node self-test checks it against the Python writer.
+- `glyphwerk bps create | apply` uses the same pure-Python code; with `--flips-bin` it calls an installed Floating IPS instead. No GPLv3 binary is bundled.
+
+### Runtime text coverage from traces (#82)
+- `glyphwerk bot coverage --catalog … --trace …` reads both trace layouts of the mGBA instruments and matches visible lines against a catalog.
+- Matching is strict: whole lines only, short labels must fill a line, and placeholders such as `[#FD01]` are wildcards.
+- The report gives totals per category, covered and missing ids, and strings that were seen but are not in the catalog, as leads for extraction gaps or tile graphics.
+
 ### Coverage per kind of text (#71)
 - `glyphwerk l10n coverage --by-category` checks a catalog against a list of 58 Gen-3 text categories (name tables, descriptions, dialogue, menus) and reports each one as missing, incomplete or complete.
 - Expected counts come from `{"category": n}` or from a reference catalog, so a half-extracted table shows up as incomplete. Output as JSON or a Markdown table; `--strict` for CI.
@@ -71,8 +82,18 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - Issue forms for language requests, game and ROM-hack profiles and starter tasks (#39).
 - CI checks relative Markdown links (#54, thanks @NginxL).
 - Tests: CLI smoke tests, Western romance letters, LZ77 and 4bpp edge cases (#32, #33, #34, thanks @zzheng0823-lgtm); a one-line error for invalid hex in `glyphwerk decode` (#36, thanks @Iamgs05); LZ77, byte scanning, repository scan, BPS wrapper and table errors (#61, Maria).
+- A planning profile for a 32 MB FireRed hack. Its header still says BPRE, but no address is carried over until it is measured against a pinned build, so `require_verified_rom()` rejects the profile (#78, Maria).
+- A case study of that hack: what the toolchain gained, the first natively verified text-graphic edits, and an honest progress report with the weights behind the estimate. Counts only, no ROM, save, patch or game text (#78, #79, #80, Maria).
+
+### Known issues
+Found while checking this release; each is tracked as an issue and is due before or right after the tag.
+- **BPS (#81):** the number encoding and the SourceCopy/TargetCopy offsets do not follow the BPS format yet. Patches from `glyphwerk release` round-trip in Glyphwerk and in the web patcher, but Floating IPS and other BPS patchers reject them, and Glyphwerk cannot read their patches. Until this is fixed, build public patches with `glyphwerk bps create --flips-bin …`.
+- **`l10n build` (#76):**
+  - An in-place write does not yet check pointers that reach into the middle of a string.
+  - A full free-space pool raises an error instead of reporting the entry.
+  - Pointer sites that are skipped on relocation appear only as a count in the report.
 
 ### Thanks
-Maria (@mariaacore) wrote the tests of #61, the language profiles, text extraction, ROM-hack onboarding, the harness fix, planned relocation and the glossary improvements in this release. Thanks also to DMkiller, Leitplanke and Fabian (see the README).
+Maria (@mariaacore) wrote the tests of #61, the language profiles, text extraction, ROM-hack onboarding, the harness fix, planned relocation, the glossary improvements, the catalog build (#76), the release patches and web patcher (#81), runtime trace coverage (#82) and the case study (#78–#80) in this release. Thanks also to DMkiller, Leitplanke and Fabian (see the README).
 
 **Full changelog:** v0.1.2...v1.0.0
