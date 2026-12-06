@@ -483,7 +483,9 @@ def build_prompt(batch: list[dict], catalog: dict, profile: GameProfile, termbas
         item = {"id": entry["id"], "source": entry["source"]}
         window = profile.windows.get(entry.get("window", ""))
         if window:
-            item["limit"] = f"{window.max_lines} lines per page, {window.max_line_px} px per line"
+            item["limit"] = f"{window.max_lines} lines per page, {window.limit_px} px per line"
+            if window.placeholders:
+                item["limit"] += " with the longest possible names in placeholders"
         if entry.get("max_bytes"):
             item["max_bytes"] = entry["max_bytes"]
         if entry.get("context"):
