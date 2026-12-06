@@ -29,7 +29,7 @@ Copy [`examples/ai/glyphwerk-ai.example.json`](../examples/ai/glyphwerk-ai.examp
 | `providers.*.api_key_env` | The environment variable that holds your API key. |
 | `roles` | Which provider each task uses. Every team member can keep a personal config with their own models. |
 | `budget.max_calls`, `budget.max_prompt_chars` | Hard stop for one run. |
-| `budget.quota_file` + `quota_account` | A JSON file with your usage per account, for example exported by your team's usage dashboard: `{"accounts": [{"key": "team-main", "week": {"used": 42.0}, "five": {"used": 10.0}}]}`. The run stops before a call when `week.used` or `five.used` reaches `stop_at_week_percent` or `stop_at_five_percent`. |
+| `budget.quota_file` + `quota_account` | A JSON file with your usage per account, for example exported by your team's usage dashboard: `{"accounts": [{"key": "team-main", "week": {"used": 42.0}, "five": {"used": 10.0}}]}`. The run stops before a call when `week.used` or `five.used` reaches `stop_at_week_percent` or `stop_at_five_percent`. Both windows are optional usage windows in percent (`week` over a week, `five` over five hours); leave out a window you do not track, for example `five` for most API keys. |
 
 Check what is usable on this machine:
 
@@ -92,7 +92,7 @@ The global `budget` still caps the whole run. When no provider is usable, the ru
 
 `glyphwerk ai providers` shows for every provider whether it is installed, its instances, its own cap and, with a quota file, whether the router would skip it right now. `ai suggest` reports `usage` per provider (calls, prompt characters, failures, why it was skipped) and `accepted_by_provider`, which a team can feed into its dashboard.
 
-The quota file lists the usage per account in percent:
+The quota file lists the usage per account in percent. `week` and `five` are both optional; an account without any window counts as having no quota data:
 
 ```json
 {"accounts": [{"key": "anthropic", "week": {"used": 42.0}, "five": {"used": 12.5}},
@@ -101,7 +101,7 @@ The quota file lists the usage per account in percent:
 
 ## Local models
 
-Local models need no API key, cost nothing per call and the text never leaves your machine. The same budget, routing, checks and review marks apply.
+Local models need no API key, have no per-call fee and the text never leaves your machine. The same budget, routing, checks and review marks apply.
 
 | Kind | Talks to | Minimal config |
 | --- | --- | --- |

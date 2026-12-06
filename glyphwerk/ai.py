@@ -15,9 +15,9 @@ Every team picks its own providers and models in a small JSON config::
                  "quota_file": "quota.json", "quota_account": "team-main", "stop_at_week_percent": 90}
     }
 
-``cli`` providers run a local command; the prompt goes to stdin and the answer is
-read from stdout. Glyphwerk never stores credentials: API providers read their key
-from the named environment variable.
+Glyphwerk never stores credentials: API providers read their key from the named
+environment variable. ``cli`` is advanced: it runs a local command (prompt on stdin,
+answer on stdout) and is not part of the documented setup.
 
 Local models keep the text on the machine and need no API key:
 ``ollama`` talks to an Ollama server (``/api/chat``), ``llamacpp`` to llama.cpp's
