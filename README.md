@@ -126,5 +126,12 @@ glyphwerk secret-scan .
 - [Multi-Agent Review Workflow](docs/MULTI_AGENT_WORKFLOW.md)
 - [Legal Notice](LEGAL_NOTICE.md)
 
+## Thanks
+
+- **Maria**: tests, language profiles, text extraction, ROM-hack onboarding and the glossary
+- **DMkiller**: research on RAM layout and save data in CFRU-based games
+- **Leitplanke**: advice on graphics and on working with decompilation symbols
+- **Fabian**: the first review workshop, the project website and the wiki
+
 ## License
 MIT — see [LICENSE](LICENSE) and [LEGAL_NOTICE.md](LEGAL_NOTICE.md).
