@@ -10,6 +10,7 @@ from glyphwerk.gfx.stripfont import (
     Strip,
     StripFont,
     build_font,
+    guess_background,
     render,
     render_ascii,
     scan_strips,
@@ -339,6 +340,13 @@ def test_scan_strips_keeps_an_umlaut_dot_with_its_band() -> None:
     assert len(without_dot) == 1
     assert without_dot[0].box == "0,8,8,8"
     assert without_dot[0].ink_pixels == 25
+
+
+def test_guess_background_uses_the_most_common_index() -> None:
+    image = _FakeImage(4, 2, bytes([5, 5, 1, 5, 5, 5, 1, 5]))
+    assert guess_background(image) == 5
+    with pytest.raises(ValueError, match="empty image"):
+        guess_background(_FakeImage(0, 0, b""))
 
 
 def test_scan_strips_filters_solid_bands_and_validates_options() -> None:

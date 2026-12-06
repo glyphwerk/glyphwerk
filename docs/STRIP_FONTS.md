@@ -86,7 +86,7 @@ above the box (umlaut dots) or below it (descenders) on the same baseline.
   **byte-identically**, including its per-glyph advances and its two-colour
   highlights. That is the check that the model matches the data instead of
   merely looking plausible.
-- Twenty-two unit tests build synthetic strips and sheets from made-up
+- Twenty-three unit tests build synthetic strips and sheets from made-up
   glyphs: they assert the inferred space, box, shades and per-glyph advances,
   that repainting the same text is byte-identical, that a wide `T` keeps its
   ten-pixel advance next to an eight-pixel `A`, that a decorative gap can be

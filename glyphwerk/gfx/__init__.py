@@ -7,6 +7,7 @@ from glyphwerk.gfx.stripfont import (
     StripCandidate,
     StripFont,
     build_font,
+    guess_background,
     render,
     scan_strips,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "compress_lz77",
     "decompress_lz77",
     "diff_4bpp_tiles",
+    "guess_background",
     "remap_4bpp_tile",
     "render",
     "scan_strips",

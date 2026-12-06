@@ -647,13 +647,10 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "stripfont-scan":
-        from collections import Counter
-
-        from glyphwerk.gfx.stripfont import scan_strips
+        from glyphwerk.gfx.stripfont import guess_background, scan_strips
 
         image = read_png(Path(args.png).read_bytes())
-        background = (Counter(image.pixels).most_common(1)[0][0]
-                      if args.auto_background else args.background)
+        background = guess_background(image) if args.auto_background else args.background
         candidates = scan_strips(
             image,
             background=background,

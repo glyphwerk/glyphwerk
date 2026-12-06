@@ -437,6 +437,25 @@ def render_ascii(patch: tuple[tuple[int, ...], ...], background: int,
                      for y in range(height))
 
 
+def guess_background(image) -> int:
+    """Return the most common palette index of an indexed image.
+
+    Scans and screenshots do not always use index 0 as their empty colour.
+    Taking the mode is a heuristic, not a proof: a sheet that is mostly ink
+    will guess wrongly, which is why the caller can still pass an explicit
+    index to :func:`scan_strips`.
+    """
+    values = getattr(image, "pixels", None)
+    if values is None:
+        values = (image.at(x, y) for y in range(image.height) for x in range(image.width))
+    counts: dict[int, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    if not counts:
+        raise ValueError("cannot guess a background for an empty image")
+    return max(counts, key=lambda value: counts[value])
+
+
 def scan_strips(image, *, background: int = 0, min_height: int = 5,
                 max_height: int | None = None, min_runs: int = 1,
                 row_gap: int = 1) -> list[StripCandidate]:
