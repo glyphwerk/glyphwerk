@@ -232,6 +232,47 @@ def _cmd_onboard(args: argparse.Namespace) -> int:
 
 
 def _cmd_bot(args: argparse.Namespace) -> int:
+    if args.action == "world":
+        from glyphwerk.bot import world as bot_world
+
+        if not args.project:
+            raise ValueError("bot world needs --project")
+        flag_ids = {}
+        if args.flag_ids:
+            flag_ids = {str(k): int(v) for k, v in json.loads(
+                Path(args.flag_ids).read_text(encoding="utf-8")).items()}
+        loaded = bot_world.load_project(args.project, flag_ids=flag_ids)
+        payload: dict = {
+            "ok": True,
+            "maps": len(loaded.maps),
+            "npcs": len(loaded.npc_flags),
+            "warps": len(loaded.warps),
+            "connections": sum(len(rows) for rows in loaded.connections.values()),
+            "flag_ids": len(loaded.flag_ids),
+            "issues": loaded.issues,
+        }
+        if args.out:
+            Path(args.out).write_text(
+                json.dumps(loaded.to_dict(), ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8",
+            )
+            payload["out"] = args.out
+        if args.route_from and args.route_to:
+            def point(text: str) -> tuple[int, int, int, int]:
+                values = [int(v) for v in text.split(",")]
+                if len(values) != 4:
+                    raise ValueError("route points need bank,map,x,y")
+                return values[0], values[1], values[2], values[3]
+
+            graph = loaded.to_graph()
+            path = graph.find_path(point(args.route_from), point(args.route_to))
+            payload["route"] = None if path is None else [
+                {"kind": step.kind, "direction": step.direction, "dest": list(step.dest)}
+                for step in path
+            ]
+        print(json.dumps(payload))
+        return 0
+
     if args.action == "coverage":
         from glyphwerk.bot import trace as bot_trace
 
@@ -690,7 +731,7 @@ def build_parser() -> argparse.ArgumentParser:
     poa.add_argument("--force", action="store_true", help="overwrite existing output files")
     poa.set_defaults(func=_cmd_onboard)
     pbot = sub.add_parser("bot", help="Generate the mGBA harness header or measure text coverage")
-    pbot.add_argument("action", choices=["header", "coverage"])
+    pbot.add_argument("action", choices=["header", "coverage", "world"])
     pbot.add_argument("--profile", help="game profile JSON (bot header)")
     pbot.add_argument("--out", help="Lua header file to write (bot header)")
     pbot.add_argument("--out-dir", default="bot-out/", help="BOT_OUT directory, with a trailing slash")
@@ -700,6 +741,10 @@ def build_parser() -> argparse.ArgumentParser:
     pbot.add_argument("--catalog", help="localization catalog JSON (bot coverage)")
     pbot.add_argument("--trace", action="append", help="TSV trace to read; repeatable (bot coverage)")
     pbot.add_argument("--json", help="write the full coverage report here (bot coverage)")
+    pbot.add_argument("--project", help="Porymap project directory (bot world)")
+    pbot.add_argument("--flag-ids", help="JSON mapping FLAG_NAME to numeric id (bot world)")
+    pbot.add_argument("--route-from", help="bot world: bank,map,x,y")
+    pbot.add_argument("--route-to", help="bot world: bank,map,x,y")
     pbot.set_defaults(func=_cmd_bot)
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
