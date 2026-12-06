@@ -68,6 +68,7 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 | --- | --- | --- |
 | `unencodable` | error | Character is not in the game's character table. |
 | `control-codes` | error | Buffers, colours and other control codes differ from the source. They are compared as bytes, so `{PLAYER}` and `[player]` count as the same code. Line and page breaks may differ. |
+| `quotes` | error | Quotation marks do not pair up: a closing mark without an opening one, or a quote left open. An opening mark may also close (`\qo…\qo`, German style). Only reported when the source itself pairs up, so a quote that spans several entries is left alone. |
 | `line-too-wide` | error | A line is wider than the window, measured with the profile's font and worst-case buffer widths. |
 | `too-many-lines` | error | A page has more lines than the window. `\p` starts a new page. |
 | `byte-budget` | error | The encoded text plus terminator exceeds `max_bytes` on an `in-place` entry. |
@@ -213,6 +214,23 @@ You can also write terms by hand:
 ```
 
 A term applies when its source appears as a whole word in the entry's source text. Spaces and hyphens count as the same separator, so an official `Savage Spin-Out` also matches `Savage Spin Out` in game text. If the term lists `categories`, it applies only to entries with a matching `category` field. The translation must then contain the target, otherwise `glossary` is reported as an error. Longer terms take precedence over terms they contain (`Mega Punch` before `Punch`, `Never-Ending Nightmare` before `Nightmare`). If one source term has several targets (`Psychic` is a type and a move), any of them is accepted.
+
+### Names that should not be there
+
+`check` makes sure a translation uses the official name. `names` looks for what a translation should not contain, across the whole catalog:
+
+```bash
+glyphwerk l10n names --catalog catalog.json --glossary terms_de.json --name-rules examples/l10n/name_rules_de.json
+```
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `source-name` | error | An official source-language name stands in the translation (`Setze Glare ein`) although the glossary gives another target name. Names that are the same in both languages, names that are also a target name of another term (`Spotlight`), and names listed in `keep_source_names` (`Rest` is also a German word) are skipped. Official target names are blanked first, so a target name that contains a source name does not count. |
+| `name-typo` | warning | A rare capitalised word one edit away from an official target name: one letter added, missing, replaced, or two neighbouring letters swapped (`Schlangenbilck`). Inflected forms (`inflections`, only longer than the name, so `Mega-Armreif` for `Mega-Armreife` stays a finding), a line-end hyphen, hyphen/space variants, kept words and real words listed in `word_guard` are skipped. `word_guard` applies to title case only: an all-caps `EHER` in a name field is still reported. "Rare" means at most `max_typo_frequency` capitalised occurrences in the catalog. |
+| `source-words` | warning | Words that also stand in the entry's source text: a run of two or more with at least one word listed in `suggest`, or one capitalised word listed there. The finding shows the suggested translation. `keep_words` (loanwords, brands) never count. A single lower-case word is not reported; telling it apart from the target language needs a dictionary. |
+| `same-as-source` | warning | The translation equals the source without control codes, classed as `sentence` (4+ words), `short` (2–3) or `word` (1, often a name on purpose). |
+
+Put your own names (places, characters) into the glossary as terms, so they are checked like official names. The rules file holds the language-specific lists. `examples/l10n/name_rules_de.json` is the English-to-German set the Pokémon Unbound DE team calibrated on a 17,188-line catalog. On that catalog `names` finds all 16 findings of the team's earlier tools and runs in about two seconds. `--format github` writes PR annotations, `--strict` fails on warnings too.
 
 ## XLIFF 2.0
 

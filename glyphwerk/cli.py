@@ -5,6 +5,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
@@ -262,6 +263,21 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
                           "pinned": built["pokeapi_snapshot"]["pinned"], "out": args.out}))
         return 0
     catalog = l10n.load_catalog(args.catalog)
+    if args.action == "names":
+        from glyphwerk import names
+
+        findings = names.check_names(catalog, glossary.load_glossary(args.glossary),
+                                     names.NameRules.load(args.name_rules))
+        failing = findings if args.strict else [f for f in findings if f.severity == "error"]
+        if args.format == "github":
+            for f in findings:
+                level = "error" if f.severity == "error" else "warning"
+                print(f"::{level} file={args.catalog},title=glyphwerk {f.code}::{f.id}: {f.message}")
+        else:
+            counts = Counter(f.code for f in findings)
+            print(json.dumps({"ok": not failing, "counts": dict(sorted(counts.items())),
+                              "findings": [f.as_dict() for f in findings]}, ensure_ascii=False))
+        return int(bool(failing))
     if args.action == "coverage":
         if not args.by_category:
             print(json.dumps({"ok": True, "coverage": l10n.coverage(catalog)}))
@@ -594,9 +610,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
     pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review",
-                                       "coverage", "width"])
+                                       "coverage", "width", "names"])
     pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
-    pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms")
+    pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms; "
+                                       "names: official names to look for")
+    pl.add_argument("--name-rules", help="names: rules JSON for the target language (inflections, word guard, "
+                                         "curated word suggestions, kept loanwords)")
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
     pl.add_argument("--source-lang", default="en", help="glossary: PokeAPI language identifier of the source")
     pl.add_argument("--target-lang", default="de", help="glossary: PokeAPI language identifier of the target")
@@ -618,7 +637,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--game", help="coverage: only categories of this engine family (frlg, rse, expanded)")
     pl.add_argument("--expected", help="coverage: expected counts {category: n} or a reference catalog JSON")
     pl.add_argument("--strict", action="store_true",
-                    help="coverage: exit 1 unless every category is complete; width: exit 1 on findings")
+                    help="coverage: exit 1 unless every category is complete; width: exit 1 on findings; "
+                         "names: exit 1 on warnings too")
     pl.add_argument("--window", help="width: default window for entries without a window field")
     pl.add_argument("--limit-px", type=int, help="width: override the usable line width for every entry")
     pl.add_argument("--exclude-category", action="append", metavar="NAME",
@@ -692,7 +712,8 @@ def main(argv: list[str] | None = None) -> int:
         needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
                   "stats": ["catalog", "profile"], "fill": ["catalog", "glossary", "out"],
                   "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"],
-                  "coverage": ["catalog"], "width": ["catalog", "profile"]}[args.action]
+                  "coverage": ["catalog"], "width": ["catalog", "profile"],
+                  "names": ["catalog", "glossary"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "extract":

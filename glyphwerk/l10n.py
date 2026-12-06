@@ -386,6 +386,22 @@ def window_fonts(profile: GameProfile, window: WindowSpec, fonts: FontWidths) ->
     return FontWidths(fonts.width_by_byte, {**fonts.buffer_max_px, **sizes})
 
 
+QUOTE_OPEN, QUOTE_CLOSE = 0xB1, 0xB2
+
+
+def quote_problem(raw: bytes) -> str | None:
+    """Unbalanced quotes in encoded text. An opening mark may also close (German „…“ style)."""
+    is_open = False
+    for byte in raw:
+        if byte == QUOTE_OPEN:
+            is_open = not is_open
+        elif byte == QUOTE_CLOSE:
+            if not is_open:
+                return "closing quote without an opening one"
+            is_open = False
+    return "quote is not closed" if is_open else None
+
+
 def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: TermBase | None = None) -> list[Finding]:
     key, target = entry["id"], entry.get("target", "")
     if not target:
@@ -409,6 +425,9 @@ def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: 
     if missing or extra:
         findings.append(Finding(key, "control-codes",
                                 f"Control codes differ from source (missing {sorted(missing)}, extra {sorted(extra)})"))
+    problem = quote_problem(raw)
+    if problem and not quote_problem(source_raw):  # a quote spanning several entries is left alone
+        findings.append(Finding(key, "quotes", f"Unbalanced quotes: {problem}"))
     budget = entry.get("max_bytes")
     if budget is not None and len(raw) + 1 > budget:
         if entry.get("placement") == "relocate":

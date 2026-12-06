@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+### Names that should not be there
+- `glyphwerk l10n names` finds official source-language names left in translations, near-miss spellings of official names (one edit, swapped letters included), runs of source-language words and entries identical to the source. The language-specific lists live in a rules file; `examples/l10n/name_rules_de.json` is a calibrated English-to-German set.
+- `glyphwerk l10n check` reports unbalanced quotation marks (`quotes`).
+
 ## 1.0.0 (unreleased)
 
 The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own subscription or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.
