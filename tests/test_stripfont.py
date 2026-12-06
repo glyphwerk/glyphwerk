@@ -10,8 +10,10 @@ from glyphwerk.gfx.stripfont import (
     Strip,
     StripFont,
     build_font,
+    guess_background,
     render,
     render_ascii,
+    scan_strips,
 )
 
 BACKGROUND = 0
@@ -298,6 +300,118 @@ def test_labelbatch_rejects_the_whole_batch_before_writing(tmp_path) -> None:
         labelbatch.run(jobs)
     assert not (tmp_path / "a_de.png").exists()
     assert not (tmp_path / "b_de.png").exists()
+
+
+def test_scan_strips_finds_tile_aligned_text_bands() -> None:
+    width, height = 64, 40
+    pixels = bytearray(width * height)
+    for y in range(3, 8):
+        for x in range(2, 7):
+            pixels[y * width + x] = 1
+        for x in range(10, 15):
+            pixels[y * width + x] = 1
+    pixels[30 * width + 20] = 1  # one-pixel speck, below min_height
+    image = _FakeImage(width, height, bytes(pixels))
+
+    candidates = scan_strips(image, min_height=5)
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert (candidate.x, candidate.y, candidate.width, candidate.height) == (0, 0, 16, 8)
+    assert candidate.runs == 2
+    assert candidate.box == "0,0,16,8"
+    assert candidate.ink_pixels == 50
+    assert candidate.fill == 50 / 128
+
+
+def test_scan_strips_keeps_an_umlaut_dot_with_its_band() -> None:
+    width, height = 32, 16
+    pixels = bytearray(width * height)
+    pixels[7 * width + 4] = 1  # dot in the tile row above the base
+    for y in range(9, 14):
+        for x in range(2, 7):
+            pixels[y * width + x] = 1
+    image = _FakeImage(width, height, bytes(pixels))
+
+    candidates = scan_strips(image, min_height=5, row_gap=1)
+    assert len(candidates) == 1
+    assert candidates[0].box == "0,0,8,16"
+    assert candidates[0].ink_pixels == 26
+    without_dot = scan_strips(image, min_height=5, row_gap=0)
+    assert len(without_dot) == 1
+    assert without_dot[0].box == "0,8,8,8"
+    assert without_dot[0].ink_pixels == 25
+
+
+def test_guess_background_uses_the_most_common_index() -> None:
+    image = _FakeImage(4, 2, bytes([5, 5, 1, 5, 5, 5, 1, 5]))
+    assert guess_background(image) == 5
+    with pytest.raises(ValueError, match="empty image"):
+        guess_background(_FakeImage(0, 0, b""))
+
+
+def test_scan_strips_filters_solid_bands_and_validates_options() -> None:
+    width, height = 32, 8
+    image = _FakeImage(width, height, bytes([1]) * (width * height))
+    assert scan_strips(image)[0].runs == 1
+    assert scan_strips(image, min_runs=2) == []
+    with pytest.raises(ValueError, match="min_height"):
+        scan_strips(image, min_height=0)
+    with pytest.raises(ValueError, match="below min_height"):
+        scan_strips(image, min_height=5, max_height=4)
+    with pytest.raises(ValueError, match="min_runs"):
+        scan_strips(image, min_runs=0)
+    with pytest.raises(ValueError, match="row_gap"):
+        scan_strips(image, row_gap=-1)
+
+
+def test_stripfont_scan_cli_writes_candidates(tmp_path) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import IndexedImage, write_png
+
+    width, height = 64, 40
+    pixels = bytearray(width * height)
+    for y in range(3, 8):
+        for x in range(2, 7):
+            pixels[y * width + x] = 1
+        for x in range(10, 15):
+            pixels[y * width + x] = 1
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    source = tmp_path / "sheet.png"
+    source.write_bytes(write_png(IndexedImage(width, height, bytes(pixels), palette)))
+    report = tmp_path / "scan.json"
+
+    assert main(["gfx", "stripfont-scan", "--png", str(source), "--min-height", "5",
+                 "--report", str(report)]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["ok"] is True
+    assert data["size"] == [width, height]
+    assert len(data["candidates"]) == 1
+    assert data["candidates"][0]["box"] == "0,0,16,8"
+    assert data["candidates"][0]["runs"] == 2
+
+
+def test_stripfont_scan_cli_auto_background(tmp_path) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import IndexedImage, write_png
+
+    width, height = 64, 24
+    pixels = bytearray([5] * (width * height))
+    for y in range(3, 8):
+        for x in range(2, 7):
+            pixels[y * width + x] = 1
+        for x in range(10, 15):
+            pixels[y * width + x] = 1
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    source = tmp_path / "sheet.png"
+    source.write_bytes(write_png(IndexedImage(width, height, bytes(pixels), palette)))
+    report = tmp_path / "scan.json"
+
+    assert main(["gfx", "stripfont-scan", "--png", str(source), "--auto-background",
+                 "--report", str(report)]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["background"] == 5
+    assert data["candidates"][0]["box"] == "0,0,16,8"
+    assert data["candidates"][0]["runs"] == 2
 
 
 def test_stripfont_batch_cli_writes_pngs_and_report(tmp_path) -> None:

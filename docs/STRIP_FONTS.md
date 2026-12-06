@@ -86,12 +86,14 @@ above the box (umlaut dots) or below it (descenders) on the same baseline.
   **byte-identically**, including its per-glyph advances and its two-colour
   highlights. That is the check that the model matches the data instead of
   merely looking plausible.
-- Twelve unit tests build synthetic strips from made-up glyphs: they assert the
-  inferred space, box, shades and per-glyph advances, that repainting the same
-  text is byte-identical, that a wide `T` keeps its ten-pixel advance next to
-  an eight-pixel `A`, that a decorative gap can be passed as explicit
-  positions, that new text and word spaces land on the right pixels, that an
-  umlaut above the box takes the top shade, and that every refusal above fires.
+- Twenty-three unit tests build synthetic strips and sheets from made-up
+  glyphs: they assert the inferred space, box, shades and per-glyph advances,
+  that repainting the same text is byte-identical, that a wide `T` keeps its
+  ten-pixel advance next to an eight-pixel `A`, that a decorative gap can be
+  passed as explicit positions, that new text and word spaces land on the right
+  pixels, that an umlaut above the box takes the top shade, that the scan
+  returns tile-aligned bands and keeps a detached dot with its base, and that
+  every refusal above fires.
 
 Nothing in the repository contains game graphics; the tests generate their
 tiles and glyphs.
@@ -125,6 +127,28 @@ proportional strip. The command prints the inferred box, shades, space and
 advance and refuses to draw when a glyph is missing or the new text does not
 fit. When `--new-text` is omitted it repaints the known text, which is the
 cheap proof that the harvested font is byte-exact.
+
+### Finding a strip first
+
+When the box is not known yet, `stripfont-scan` lists tile-aligned ink bands:
+
+```sh
+glyphwerk gfx stripfont-scan --png atlas.png --auto-background \
+  --min-runs 2 --report scan.json
+```
+
+It groups rows that contain ink; one blank row stays inside a band, so an
+umlaut dot is not split off. Every box is expanded to whole 8x8 tiles because
+a strip can only be cut and written back tile-wise, and each candidate reports
+its width, height, separated ink runs, ink pixels and fill. \`--background\`
+names the empty index explicitly; \`--auto-background\` uses the most common
+index instead. \`--min-height\`, \`--max-height\`, \`--min-runs\` and
+\`--row-gap\` tune the filter.
+
+The scan is a candidate finder, not a classifier: a frame, a gradient or a logo
+can produce the same ink pattern. The proof is still the next step — run
+`stripfont` with the known English text and check that the band is reproduced
+byte-exactly. Only then is the box a real strip font.
 
 ### Many strips at once
 

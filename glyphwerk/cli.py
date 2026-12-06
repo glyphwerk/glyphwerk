@@ -647,6 +647,37 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "stripfont-scan":
+        from glyphwerk.gfx.stripfont import guess_background, scan_strips
+
+        image = read_png(Path(args.png).read_bytes())
+        background = guess_background(image) if args.auto_background else args.background
+        candidates = scan_strips(
+            image,
+            background=background,
+            min_height=args.min_height,
+            max_height=args.max_height,
+            min_runs=args.min_runs,
+            row_gap=args.row_gap,
+        )
+        data = {
+            "ok": True,
+            "png": args.png,
+            "size": [image.width, image.height],
+            "background": background,
+            "candidates": [
+                {"box": c.box, "width": c.width, "height": c.height,
+                 "runs": c.runs, "ink_pixels": c.ink_pixels,
+                 "fill": round(c.fill, 4)}
+                for c in candidates
+            ],
+        }
+        if args.report:
+            Path(args.report).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+                                         encoding="utf-8")
+        print(json.dumps(data))
+        return 0
+
     if args.action == "label":
         sheet_w, sheet_h = (int(v) for v in args.cell.lower().split("x"))
         sheet = gfx_asset.FontSheet(read_png(Path(args.font_sheet).read_bytes()), sheet_w, sheet_h,
@@ -878,7 +909,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "stripfont",
-                                       "stripfont-batch"])
+                                       "stripfont-batch", "stripfont-scan"])
     pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
@@ -893,14 +924,25 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--box", help="label: x,y,w,h in pixels")
     pg.add_argument("--align", choices=["left", "center", "right"], default="left")
     pg.add_argument("--map", help="label: sheet index to image index, e.g. 1:3,2:4 (text, shadow)")
-    pg.add_argument("--background", type=int, default=0, help="label: index to clear the box with")
+    pg.add_argument("--background", type=int, default=0,
+                    help="label/scan: palette index treated as empty (default 0)")
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
     pg.add_argument("--new-text", help="stripfont: replacement text (default: the known text)")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
-    pg.add_argument("--report", help="stripfont-batch: JSON report to write")
+    pg.add_argument("--report", help="stripfont-batch/-scan: JSON report to write")
     pg.add_argument("--dry-run", action="store_true",
                     help="stripfont-batch: validate and report without writing PNGs")
+    pg.add_argument("--min-height", type=int, default=5,
+                    help="stripfont-scan: shortest ink band to report (default 5 rows)")
+    pg.add_argument("--max-height", type=int,
+                    help="stripfont-scan: longest ink band to report (default: image height)")
+    pg.add_argument("--min-runs", type=int, default=1,
+                    help="stripfont-scan: minimum separated ink runs per band (default 1)")
+    pg.add_argument("--row-gap", type=int, default=1,
+                    help="stripfont-scan: blank rows still counted inside one band (default 1)")
+    pg.add_argument("--auto-background", action="store_true",
+                    help="stripfont-scan: use the most common palette index as background")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -959,7 +1001,8 @@ def main(argv: list[str] | None = None) -> int:
                   "import": ["rom", "manifest", "name", "png", "out"],
                   "label": ["png", "font_sheet", "text", "box", "out"],
                   "stripfont": ["png", "text", "box", "out"],
-                  "stripfont-batch": ["manifest"]}[args.action]
+                  "stripfont-batch": ["manifest"],
+                  "stripfont-scan": ["png"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
