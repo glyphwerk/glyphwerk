@@ -97,7 +97,7 @@ glyphwerk secret-scan .
 
 ### Which languages and games?
 
-**Games:** Glyphwerk is built for the Gen-3 GBA engine. It ships one complete profile, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), and a template for expanded 32 MB CFRU-style builds, [`profiles/cfru_template.json`](profiles/cfru_template.json), whose addresses you fill in for your own project. Other Gen-3 games need their own profile; none has been tested yet. The mGBA bot script (`explorer.lua`) defaults to FireRed RAM addresses; other addresses can be generated from a profile with `glyphwerk bot header` (`BOT_WRAM`).
+**Games:** Glyphwerk is built for the Gen-3 GBA engine. It ships one complete profile, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), and a template for expanded 32 MB CFRU-style builds, [`profiles/cfru_template.json`](profiles/cfru_template.json), whose addresses you fill in for your own project, plus a [Radical Red 4.1 template](profiles/radicalred_v41_template.json) that shows how a 32 MB FireRed hack is onboarded without guessing a single address. Other Gen-3 games need their own profile; none has been tested yet. The mGBA bot script (`explorer.lua`) defaults to FireRed RAM addresses; other addresses can be generated from a profile with `glyphwerk bot header` (`BOT_WRAM`).
 
 **What does not depend on the language:** pointer scanning (4-byte and unaligned XSE), free-space allocation, the binary gates (`gfx_pointers`, `rom_header`, the table guard) and version porting between base-ROM builds work on bytes and addresses, not on words.
 
@@ -119,6 +119,7 @@ glyphwerk secret-scan .
 - [Agent skills for Claude Code, Codex and others](docs/AGENT_SKILLS.md)
 - [Graphics: manifest, PNG round trip and labels in the game font](docs/GRAPHICS.md)
 - [AI drafts with your own subscription or API](docs/AI_PROVIDERS.md): Claude Code, Codex or Gemini CLI, or an API; models per role, budget and quota stop, every draft checked
+- [Case study: a 32 MB FireRed hack translated with Glyphwerk](docs/CASE_STUDY_RADICAL_RED.md)
 - [Guarded release and native print checks](docs/GUARDED_RELEASE.md)
 - [Planning game and language profiles](docs/LANGUAGE_PROFILES.md)
 - [Engineering Lessons Learned (DE/EN)](docs/ERKENNTNISSE.md)

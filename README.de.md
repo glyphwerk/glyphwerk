@@ -63,7 +63,7 @@ glyphwerk secret-scan .
 
 ### Welche Sprachen und Spiele?
 
-**Spiele:** Glyphwerk ist für die Gen-3-Engine des GBA gebaut. Es gibt ein vollständiges Profil, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), und eine Vorlage für erweiterte 32-MB-Projekte im CFRU-Stil, [`profiles/cfru_template.json`](profiles/cfru_template.json), deren Adressen man für das eigene Projekt einträgt. Andere Gen-3-Spiele brauchen ein eigenes Profil; getestet ist bisher keines. Das mGBA-Bot-Skript (`explorer.lua`) nutzt standardmäßig FireRed-RAM-Adressen; andere lassen sich mit `glyphwerk bot header` aus einem Profil erzeugen (`BOT_WRAM`).
+**Spiele:** Glyphwerk ist für die Gen-3-Engine des GBA gebaut. Es gibt ein vollständiges Profil, [`profiles/firered_bpre.json`](profiles/firered_bpre.json) (FireRed BPRE Rev 0), und eine Vorlage für erweiterte 32-MB-Projekte im CFRU-Stil, [`profiles/cfru_template.json`](profiles/cfru_template.json), deren Adressen man für das eigene Projekt einträgt, sowie eine [Radical-Red-4.1-Vorlage](profiles/radicalred_v41_template.json), die zeigt, wie ein 32-MB-FireRed-Hack ohne geratene Adresse aufgenommen wird. Andere Gen-3-Spiele brauchen ein eigenes Profil; getestet ist bisher keines. Das mGBA-Bot-Skript (`explorer.lua`) nutzt standardmäßig FireRed-RAM-Adressen; andere lassen sich mit `glyphwerk bot header` aus einem Profil erzeugen (`BOT_WRAM`).
 
 **Was nicht von der Sprache abhängt:** Zeigerscan (4-Byte und unausgerichtete XSE-Zeiger), Freiraum-Vergabe, die Binär-Gates (`gfx_pointers`, `rom_header`, Tabellenbasis-Wächter) und die Portierung zwischen Basis-ROM-Ständen arbeiten mit Bytes und Adressen, nicht mit Wörtern.
 

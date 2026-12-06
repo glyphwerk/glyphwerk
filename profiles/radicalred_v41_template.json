@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "profile_id": "radicalred_v41_template",
+  "status": "planning",
+  "character_table": "gen3_pcs_western",
+  "pointer_kinds": ["aligned_4b", "xse_script", "thumb_literal"],
+  "title": "Pokémon Radical Red 4.1 (FireRed BPRE hack) Planning Profile",
+  "_note": "Planning only. Radical Red is a 32 MB FireRed hack; the ROM header still carries the BPRE game code, so FireRed knowledge transfers structurally but no address may be assumed. strcpy, the font widths table, the script banks and the window geometry have not been measured against a pinned base build. Windows stay empty on purpose: without a native measurement every budget would be a guess. Fill in measured values, then run `glyphwerk l10n check` before translating.",
+  "rom_base_addr": "0x08000000",
+  "rom_max_size": 33554432,
+  "header_guard_end": "0x00000200",
+  "rom_game_code": "BPRE",
+  "strcpy_addr": null,
+  "font_widths_table": null,
+  "free_space": {
+    "fill_byte": "0xFF",
+    "min_run_bytes": 64,
+    "terminator_guard_bytes": 2,
+    "reserved_ranges": []
+  },
+  "script_banks": [],
+  "windows": {},
+  "buffer_max_px": {
+    "FD01": 42,
+    "FD06": 42,
+    "default": 60
+  },
+  "wram_bpre": {}
+}
