@@ -195,3 +195,51 @@ def test_explicit_positions_handle_a_gap_in_the_middle() -> None:
     assert [font.glyphs[c].advance for c in "PRS"][:2] == [8, 32]
     patch = render(font, "PRS", width=WIDTH, height=HEIGHT)
     assert tuple(tuple(column) for column in patch) == strip.columns
+
+
+class _FakeImage:
+    """Minimal stand-in for ``glyphwerk.gfx.png.IndexedImage``."""
+
+    def __init__(self, width, height, pixels):
+        self.width, self.height = width, height
+        self.pixels = pixels
+
+    def at(self, x, y):
+        return self.pixels[y * self.width + x]
+
+
+def test_strip_from_image_round_trips() -> None:
+    strip = make_strip("PRESS")
+    pixels = bytes(strip.pixel(x, y) for y in range(HEIGHT) for x in range(WIDTH))
+    image = _FakeImage(WIDTH, HEIGHT, pixels)
+    cut = Strip.from_image(image, 0, 0, WIDTH, HEIGHT, background=BACKGROUND)
+    assert cut.columns == strip.columns
+    with pytest.raises(ValueError, match="multiple of 8"):
+        Strip.from_image(image, 0, 0, WIDTH - 1, HEIGHT, background=BACKGROUND)
+    with pytest.raises(ValueError, match="leaves"):
+        Strip.from_image(image, 8, 0, WIDTH, HEIGHT, background=BACKGROUND)
+
+
+def test_stripfont_cli_repaints_a_sheet(tmp_path) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import IndexedImage, read_png, write_png
+
+    strip = make_strip("PRESS START")
+    pixels = bytes(strip.pixel(x, y) for y in range(HEIGHT) for x in range(WIDTH))
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    sheet = IndexedImage(WIDTH, HEIGHT, pixels, palette)
+    source = tmp_path / "sheet.png"
+    source.write_bytes(write_png(sheet))
+    out = tmp_path / "out.png"
+    box = f"0,0,{WIDTH},{HEIGHT}"
+
+    assert main(["gfx", "stripfont", "--png", str(source), "--text", "PRESS START",
+                 "--box", box, "--out", str(out)]) == 0
+    assert read_png(out.read_bytes()).pixels == pixels
+
+    assert main(["gfx", "stripfont", "--png", str(source), "--text", "PRESS START",
+                 "--new-text", "START", "--box", box, "--out", str(out)]) == 0
+    assert read_png(out.read_bytes()).pixels != pixels
+
+    assert main(["gfx", "stripfont", "--png", str(source), "--text", "PRESS START",
+                 "--new-text", "PRESS STARTÖ", "--box", box, "--out", str(out)]) == 2

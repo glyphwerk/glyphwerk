@@ -106,3 +106,22 @@ tiles and glyphs.
   wider pixel accessor, not a new model.
 - The caller still owns the ROM-level guards: pointer check, stream capacity,
   free-space scan and the native screenshot proof.
+
+## Command line
+
+The harvester is reachable without writing a script:
+
+```sh
+glyphwerk gfx stripfont \
+  --png sheet.png --box 64,8,152,16 \
+  --text "DRUCKE START" --new-text "DRUECKE START" \
+  --rows 2:12 --out sheet_de.png
+```
+
+`sheet.png` is an indexed PNG that already contains the strip. `--box` is the
+strip rectangle, `--rows` narrows the scan to the ink band when the strip has a
+frame or shadow line, and `--positions` accepts explicit glyph edges for a
+proportional strip. The command prints the inferred box, shades, space and
+advance and refuses to draw when a glyph is missing or the new text does not
+fit. When `--new-text` is omitted it repaints the known text, which is the
+cheap proof that the harvested font is byte-exact.
