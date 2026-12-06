@@ -125,3 +125,26 @@ proportional strip. The command prints the inferred box, shades, space and
 advance and refuses to draw when a glyph is missing or the new text does not
 fit. When `--new-text` is omitted it repaints the known text, which is the
 cheap proof that the harvested font is byte-exact.
+
+### Many strips at once
+
+A graphics pass is usually dozens of labels, not one. Write a manifest and let
+the batch driver validate everything before it writes a single file:
+
+```json
+{"jobs": [
+  {"png": "title.png", "box": "64,8,152,16", "text": "DRUCKE START",
+   "new_text": "DRUECKE START", "rows": "2:12", "out": "title_de.png"},
+  {"png": "card.png", "box": "0,0,96,8", "text": "PRESS START"}
+]}
+```
+
+```sh
+glyphwerk gfx stripfont-batch --manifest labels.json --report report.json
+```
+
+Relative paths resolve against the manifest, `out` defaults to `<name>_de.png`
+next to the source, and `--dry-run` reports without writing. A missing glyph or
+an over-wide replacement aborts the whole batch, so an interrupted run never
+leaves half-updated sheets. The report lists the inferred box, shades, word
+space and advance for every strip.

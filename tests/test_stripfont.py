@@ -1,6 +1,8 @@
 """Tests for the baked strip-font harvester (``glyphwerk.gfx.stripfont``)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from glyphwerk.gfx.stripfont import (
@@ -243,3 +245,82 @@ def test_stripfont_cli_repaints_a_sheet(tmp_path) -> None:
 
     assert main(["gfx", "stripfont", "--png", str(source), "--text", "PRESS START",
                  "--new-text", "PRESS STARTÖ", "--box", box, "--out", str(out)]) == 2
+
+
+def _write_sheet(path, text: str):
+    from glyphwerk.gfx.png import IndexedImage, write_png
+
+    strip = make_strip(text)
+    pixels = bytes(strip.pixel(x, y) for y in range(HEIGHT) for x in range(WIDTH))
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    path.write_bytes(write_png(IndexedImage(WIDTH, HEIGHT, pixels, palette)))
+    return strip
+
+
+def test_labelbatch_repaints_every_job_and_writes_a_report(tmp_path) -> None:
+    from glyphwerk.gfx import labelbatch
+    from glyphwerk.gfx.png import read_png
+
+    _write_sheet(tmp_path / "a.png", "PRESS START")
+    _write_sheet(tmp_path / "b.png", "PRESS START")
+    _write_sheet(tmp_path / "plain.png", "PRESS")
+    manifest = tmp_path / "labels.json"
+    manifest.write_text(json.dumps({"jobs": [
+        {"png": "a.png", "text": "PRESS START", "new_text": "START", "box": f"0,0,{WIDTH},{HEIGHT}"},
+        {"png": "b.png", "text": "PRESS START", "new_text": "PRESS", "box": f"0,0,{WIDTH},{HEIGHT}",
+         "out": "sub/b_de.png"},
+    ]}), encoding="utf-8")
+
+    jobs = labelbatch.load_manifest(manifest)
+    assert [job.out.name for job in jobs] == ["a_de.png", "b_de.png"]
+    results = labelbatch.run(jobs)
+    data = labelbatch.report(results)
+    assert data["ok"] and data["jobs"] == 2
+    assert all(row["fits"] for row in data["labels"])
+    assert read_png((tmp_path / "a_de.png").read_bytes()).pixels != read_png(
+        (tmp_path / "a.png").read_bytes()).pixels
+    assert read_png((tmp_path / "sub/b_de.png").read_bytes()).pixels == read_png(
+        (tmp_path / "plain.png").read_bytes()).pixels
+
+
+def test_labelbatch_rejects_the_whole_batch_before_writing(tmp_path) -> None:
+    from glyphwerk.gfx import labelbatch
+
+    _write_sheet(tmp_path / "a.png", "PRESS START")
+    _write_sheet(tmp_path / "b.png", "PRESS START")
+    jobs = [
+        labelbatch.LabelJob(tmp_path / "a.png", (0, 0, WIDTH, HEIGHT), "PRESS START", "START",
+                            tmp_path / "a_de.png"),
+        labelbatch.LabelJob(tmp_path / "b.png", (0, 0, WIDTH, HEIGHT), "PRESS START", "PRESSÖ",
+                            tmp_path / "b_de.png"),
+    ]
+    with pytest.raises(ValueError, match="no glyph for 'Ö'"):
+        labelbatch.run(jobs)
+    assert not (tmp_path / "a_de.png").exists()
+    assert not (tmp_path / "b_de.png").exists()
+
+
+def test_stripfont_batch_cli_writes_pngs_and_report(tmp_path) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import read_png
+
+    _write_sheet(tmp_path / "a.png", "PRESS START")
+    manifest = tmp_path / "labels.json"
+    manifest.write_text(json.dumps({"jobs": [
+        {"png": "a.png", "text": "PRESS START", "new_text": "START",
+         "box": f"0,0,{WIDTH},{HEIGHT}", "out": "out.png"},
+    ]}), encoding="utf-8")
+    report = tmp_path / "report.json"
+
+    assert main(["gfx", "stripfont-batch", "--manifest", str(manifest),
+                 "--report", str(report)]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["ok"] and data["jobs"] == 1 and data["dry_run"] is False
+    assert data["labels"][0]["advance_px"] > 0
+    assert (tmp_path / "out.png").exists()
+
+    before = read_png((tmp_path / "out.png").read_bytes()).pixels
+    assert main(["gfx", "stripfont-batch", "--manifest", str(manifest),
+                 "--report", str(report), "--dry-run"]) == 0
+    assert json.loads(report.read_text(encoding="utf-8"))["dry_run"] is True
+    assert read_png((tmp_path / "out.png").read_bytes()).pixels == before
