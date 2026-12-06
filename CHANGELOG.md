@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+### Chains of guarded patches
+- `glyphwerk operations --operations a.json b.json …` applies several operation files in order. Each file must start from the previous file's output hash. Every step is guarded, pointer-reviewed and reported. The ROM is written only after the last step passed.
+
 ## 1.0.0 (unreleased)
 
 The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own subscription or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.

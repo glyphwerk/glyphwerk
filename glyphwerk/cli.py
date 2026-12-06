@@ -205,31 +205,60 @@ def _read_json(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def _cmd_operations(args: argparse.Namespace) -> int:
-    base = Path(args.base).read_bytes()
-    spec = _read_json(args.operations)
+def _operations_step(rom: bytes, spec_path: str, review_path: str | None, line: str | None,
+                     profile) -> tuple[bytes, dict]:
+    spec = _read_json(spec_path)
     if "lines" in spec:
-        if args.line is None:
+        if line is None:
             raise ValueError("--line is required for a multi-line operations file")
-        spec = spec["lines"][args.line]
-    elif args.line is not None:
+        spec = spec["lines"][line]
+    elif line is not None:
         raise ValueError("--line requires a multi-line operations file")
-    profile = load_profile(args.profile) if args.profile else None
-    if profile:
-        profile.require_verified_rom(base)
-    patched, operations = apply_operations(base, spec, header_end=profile.header_guard_end if profile else 0x200)
-    decisions = _read_json(args.review)["references"] if args.review else []
+    patched, operations = apply_operations(rom, spec, header_end=profile.header_guard_end if profile else 0x200)
+    decisions = _read_json(review_path)["references"] if review_path else []
     reviewed = {(offset(row["source"]), offset(row["target"])): row["classification"] for row in decisions}
     if len(reviewed) != len(decisions):
         raise ValueError("Duplicate pointer review decisions")
     hits = interior_references(patched, operations, reviewed,
                                rom_base=profile.rom_base_addr if profile else 0x08000000)
     ok = all(hit.classification in {"data", "entry"} for hit in hits)
-    print(json.dumps({"ok": ok, "operations": len(operations), "output_sha256": sha256(patched),
-                      "interior_references": [asdict(hit) for hit in hits]}))
+    changed = sum(len(op.expected) for op in operations)
+    return patched, {"ok": ok, "operations": len(operations), "bytes_changed": changed,
+                     "input_sha256": sha256(rom), "output_sha256": sha256(patched),
+                     "interior_references": [asdict(hit) for hit in hits]}
+
+
+def _cmd_operations(args: argparse.Namespace) -> int:
+    base = Path(args.base).read_bytes()
+    files = args.operations
+    reviews = args.review or []
+    if reviews and len(reviews) != len(files):
+        raise ValueError(f"--review needs one file per operations file ({len(files)}), got {len(reviews)}")
+    profile = load_profile(args.profile) if args.profile else None
+    if profile:
+        profile.require_verified_rom(base)
+    rom, steps = base, []
+    for number, path in enumerate(files, 1):
+        try:
+            rom, report = _operations_step(rom, path, reviews[number - 1] if reviews else None, args.line, profile)
+        except (ValueError, KeyError) as exc:
+            if len(files) == 1:
+                raise
+            raise ValueError(f"step {number} ({Path(path).name}): {exc}") from exc
+        steps.append({"step": number, "file": Path(path).name, **report})
+        if not report["ok"]:
+            break  # later steps would run on a ROM that is not accepted
+    ok = len(steps) == len(files) and all(step["ok"] for step in steps)
+    if len(files) == 1:
+        step = steps[0]
+        print(json.dumps({"ok": ok, "operations": step["operations"], "output_sha256": step["output_sha256"],
+                          "interior_references": step["interior_references"]}))
+    else:
+        print(json.dumps({"ok": ok, "steps": steps, "steps_done": len(steps), "steps_total": len(files),
+                          "output_sha256": sha256(rom) if ok else None}))
     if ok and args.out:
         with Path(args.out).open("xb") as output:
-            output.write(patched)
+            output.write(rom)
     return 0 if ok else 1
 
 
@@ -576,11 +605,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
     po.add_argument("--base", required=True)
-    po.add_argument("--operations", required=True)
+    po.add_argument("--operations", required=True, nargs="+",
+                    help="One or more operation files, applied in order; each input_sha256 must match "
+                         "the previous output_sha256")
     po.add_argument("--line")
     po.add_argument("--profile")
-    po.add_argument("--review", help="JSON decisions binding exact pointer source, target and classification")
-    po.add_argument("--out", help="Create a new ROM only after passing the guard and reference checks")
+    po.add_argument("--review", nargs="+",
+                    help="JSON decisions binding exact pointer source, target and classification "
+                         "(one file per operations file, in the same order)")
+    po.add_argument("--out", help="Create a new ROM only after every step passed the guard and reference checks")
     po.set_defaults(func=_cmd_operations)
 
     pn = sub.add_parser("native-print", help="Check a native printer trace, pixel limits and screenshot receipts")

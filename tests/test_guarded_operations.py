@@ -61,6 +61,70 @@ def test_interior_pointer_review_is_bound_to_source_and_target(tmp_path):
     assert main(cmd) == 2
 
 
+def _second_step(rom):
+    after = bytearray(rom)
+    after[0x320:0x322] = b"xy"
+    return bytes(after), {"input_sha256": sha256(rom), "output_sha256": sha256(after),
+                          "ops": [{"offset": "0x320", "expected_hex": "00 00", "replace_hex": "78 79"}]}
+
+
+def _write_chain(tmp_path, base, specs):
+    base_file = tmp_path / "base"
+    base_file.write_bytes(base)
+    paths = []
+    for number, spec in enumerate(specs, 1):
+        path = tmp_path / f"step{number}.json"
+        path.write_text(json.dumps(spec))
+        paths.append(str(path))
+    return str(base_file), paths
+
+
+def test_operation_chain_applies_in_order_and_writes_only_at_the_end(tmp_path, capsys):
+    base, first_out, first = operation_fixture()
+    final, second = _second_step(first_out)
+    base_file, paths = _write_chain(tmp_path, base, [first, second])
+    out = tmp_path / "out"
+    assert main(["operations", "--base", base_file, "--operations", *paths, "--out", str(out)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] and report["steps_done"] == report["steps_total"] == 2
+    assert [step["output_sha256"] for step in report["steps"]] == [sha256(first_out), sha256(final)]
+    assert report["steps"][1]["input_sha256"] == report["steps"][0]["output_sha256"]
+    assert report["steps"][0]["bytes_changed"] == 3 and report["steps"][1]["bytes_changed"] == 2
+    assert out.read_bytes() == final
+
+
+def test_operation_chain_rejects_wrong_order_and_names_the_step(tmp_path, capsys):
+    base, first_out, first = operation_fixture()
+    _, second = _second_step(first_out)
+    base_file, paths = _write_chain(tmp_path, base, [second, first])
+    out = tmp_path / "out"
+    assert main(["operations", "--base", base_file, "--operations", *paths, "--out", str(out)]) == 2
+    assert "step 1 (step1.json)" in capsys.readouterr().err and not out.exists()
+
+
+def test_operation_chain_stops_at_an_unreviewed_step_and_writes_nothing(tmp_path, capsys):
+    base, first_out, first = operation_fixture()
+    with_pointer = bytearray(first_out)
+    struct.pack_into("<I", with_pointer, 0x261, 0x08000321)
+    # step 2 starts from a ROM that carries a pointer into its own operation
+    first["output_sha256"] = sha256(with_pointer)
+    first["ops"].append({"offset": "0x261", "expected_hex": "00 00 00 00", "replace_hex": "21 03 00 08"})
+    final, second = _second_step(bytes(with_pointer))
+    base_file, paths = _write_chain(tmp_path, base, [first, second])
+    out = tmp_path / "out"
+    cmd = ["operations", "--base", base_file, "--operations", *paths, "--out", str(out)]
+    assert main(cmd) == 1 and not out.exists()
+    report = json.loads(capsys.readouterr().out)
+    assert report["steps_done"] == report["steps_total"] == 2 and report["output_sha256"] is None
+    assert [step["ok"] for step in report["steps"]] == [True, False]
+    empty, review = tmp_path / "empty.json", tmp_path / "review.json"
+    empty.write_text(json.dumps({"references": []}))
+    review.write_text(json.dumps({"references": [{"source": "0x261", "target": "0x321", "classification": "data"}]}))
+    assert main(cmd + ["--review", str(review)]) == 2  # one review for two steps is ambiguous
+    capsys.readouterr()
+    assert main(cmd + ["--review", str(empty), str(review)]) == 0 and out.read_bytes() == final
+
+
 def test_operation_start_requires_explicit_entry_review():
     base, _, spec = operation_fixture(pointer=True)
     patched, operations = apply_operations(base, spec)
