@@ -13,6 +13,7 @@ from glyphwerk.bot.live import (
     DumpError,
     MemoryDump,
     find_header,
+    format_map,
     read_live_map,
 )
 
@@ -194,3 +195,49 @@ def test_cli_writes_json(tmp_path, capsys) -> None:
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["width"] == 5 and payload["warps"][0]["behavior"] == 0x65
     assert payload["objects"][0]["trainer_sight"] == 3
+    assert main(["bot", "live", "--dump", str(prefix), "--player-pointer", "none"]) == 0
+
+
+def _make_dump_with_player(
+    *, x: int = 3, y: int = 2, map_group: int = 4, map_num: int = 5
+) -> MemoryDump:
+    base = _make_dump()
+    ewram = bytearray(base.ewram)
+    iwram = bytearray(base.iwram)
+    struct.pack_into("<HHBB", ewram, 0x2000, x, y, map_group, map_num)
+    struct.pack_into("<I", iwram, 0x5008, EWRAM_BASE + 0x2000)
+    return MemoryDump(rom=base.rom, ewram=bytes(ewram), iwram=bytes(iwram))
+
+
+def test_reads_player_position_and_map_identity() -> None:
+    live = read_live_map(_make_dump_with_player())
+    assert (live.player_x, live.player_y) == (3, 2)
+    assert (live.map_group, live.map_num) == (4, 5)
+    payload = live.to_dict()
+    assert (payload["player_x"], payload["player_y"]) == (3, 2)
+    world = live.to_world()
+    assert (4, 5) in world.maps
+    assert world.npc_flags[(4, 5, 2, 1)] == [0x0123]
+    assert "player (3,2) map 4.5" in format_map(live)
+
+
+def test_player_pointer_outside_ewram_is_reported() -> None:
+    dump = _make_dump_with_player()
+    iwram = bytearray(dump.iwram)
+    struct.pack_into("<I", iwram, 0x5008, ROM_BASE)
+    live = read_live_map(MemoryDump(rom=dump.rom, ewram=dump.ewram, iwram=bytes(iwram)))
+    assert live.player_x is None
+    assert any("outside EWRAM" in issue for issue in live.issues)
+
+
+def test_player_outside_the_map_is_rejected() -> None:
+    live = read_live_map(_make_dump_with_player(x=9))
+    assert live.player_x is None
+    assert (live.map_group, live.map_num) == (0, 0)
+    assert any("outside map" in issue for issue in live.issues)
+
+
+def test_player_pointer_none_skips_the_read() -> None:
+    live = read_live_map(_make_dump_with_player(), player_pointer=None)
+    assert live.player_x is None
+    assert live.issues == []

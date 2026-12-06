@@ -12,6 +12,7 @@ it, and returns one map with
 * the object events (tile, graphics, movement, trainer sight, script, flag),
 * the coord events (trigger, index, script pointer),
 * the background events (kind, script pointer),
+* the player position and the live map identity,
 
 plus the metatile behaviour of warp and event tiles when the tileset exposes
 it. Nothing is guessed: a pointer outside the ROM is reported as an issue and
@@ -41,6 +42,13 @@ IWRAM_BASE = 0x03000000
 # instead of being guessed from two plausible pointers.
 CFRU_BEHAVIOR_OFFSET = 0x14
 VANILLA_BEHAVIOR_OFFSET = 0x10
+
+# CFRU (and Radical Red) keeps a pointer to the player's ``(x, y, map group,
+# map num)`` cache in IWRAM at this address. The slot was measured on Radical
+# Red 4.1: after one 1-frame ``Up`` press it changed from ``(24, 38)`` to
+# ``(24, 37)`` on map 3.1. Vanilla BPRE may use a different slot, so callers
+# can pass ``player_pointer=None`` instead of trusting a stale address.
+PLAYER_POINTER_CFRU = 0x03005008
 
 _MAX_MAP_SIDE = 512
 
@@ -127,6 +135,8 @@ class LiveMap:
     blockdata_addr: int
     primary_tileset: int
     secondary_tileset: int
+    player_x: int | None = None
+    player_y: int | None = None
     warps: list[LiveWarp] = field(default_factory=list)
     objects: list[LiveObject] = field(default_factory=list)
     coords: list[LiveCoord] = field(default_factory=list)
@@ -146,6 +156,8 @@ class LiveMap:
             "blockdata_addr": self.blockdata_addr,
             "primary_tileset": self.primary_tileset,
             "secondary_tileset": self.secondary_tileset,
+            "player_x": self.player_x,
+            "player_y": self.player_y,
             "warps": [
                 {
                     "x": w.x, "y": w.y, "elevation": w.elevation,
@@ -286,16 +298,43 @@ def _tile_behavior(
     return metatile, attr & 0x1FF, None
 
 
+def _read_player(
+    dump: MemoryDump, pointer_addr: int
+) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    """Read ``(x, y, map_group, map_num)`` through the IWRAM player pointer.
+
+    A null slot is normal for dumps taken before the overworld is loaded, so it
+    returns ``(None, None)`` without an issue. A non-null but unusable pointer
+    is reported instead of being ignored.
+    """
+    off = pointer_addr - IWRAM_BASE
+    if off < 0 or off + 4 > len(dump.iwram):
+        return None, f"player pointer {pointer_addr:#010x} is outside IWRAM"
+    pointer = struct.unpack_from("<I", dump.iwram, off)[0]
+    if pointer == 0:
+        return None, None
+    if not EWRAM_BASE <= pointer < EWRAM_BASE + len(dump.ewram):
+        return None, f"player struct {pointer:#010x} is outside EWRAM"
+    pos = pointer - EWRAM_BASE
+    if pos + 6 > len(dump.ewram):
+        return None, f"player struct {pointer:#010x} has no x/y/map bytes"
+    x, y, map_group, map_num = struct.unpack_from("<HHBB", dump.ewram, pos)
+    return (x, y, map_group, map_num), None
+
+
 def read_live_map(
     dump: MemoryDump,
     *,
     behavior_offset: int = CFRU_BEHAVIOR_OFFSET,
+    player_pointer: int | None = PLAYER_POINTER_CFRU,
     name: str = "live",
 ) -> LiveMap:
     """Parse the active map from a dump.
 
     ``behavior_offset`` is tileset-specific: use :data:`VANILLA_BEHAVIOR_OFFSET`
     for an unmodified BPRE-based game and the default for CFRU/Radical Red.
+    ``player_pointer`` is the IWRAM slot that holds the player position cache;
+    pass ``None`` for a game where the slot is unknown.
     """
     rom = dump.rom
     if not rom:
@@ -325,6 +364,20 @@ def read_live_map(
         primary_tileset=primary,
         secondary_tileset=secondary,
     )
+
+    if player_pointer is not None:
+        player, problem = _read_player(dump, player_pointer)
+        if problem is not None:
+            live.issues.append(problem)
+        elif player is not None:
+            player_x, player_y, map_group, map_num = player
+            if 0 <= player_x < width and 0 <= player_y < height:
+                live.player_x, live.player_y = player_x, player_y
+                live.map_group, live.map_num = map_group, map_num
+            else:
+                live.issues.append(
+                    f"player ({player_x},{player_y}) is outside map {width}x{height}"
+                )
 
     def block_at(x: int, y: int) -> int:
         return struct.unpack_from("<H", rom, blocks_off + 2 * (y * width + x))[0]
@@ -410,6 +463,10 @@ def format_map(live: LiveMap) -> str:
         f"layout {live.layout_addr:#010x} blocks {live.blockdata_addr:#010x}",
         f"tilesets primary {live.primary_tileset:#010x} secondary {live.secondary_tileset:#010x}",
     ]
+    if live.player_x is not None and live.player_y is not None:
+        lines.append(
+            f"player ({live.player_x},{live.player_y}) map {live.map_group}.{live.map_num}"
+        )
     lines.extend(live.rows)
     for warp in live.warps:
         behavior = "?" if warp.behavior is None else f"{warp.behavior:#05x}"

@@ -238,7 +238,8 @@ def _cmd_bot(args: argparse.Namespace) -> int:
         if not args.dump:
             raise ValueError("bot live needs --dump")
         dump = bot_live.MemoryDump.load(args.dump)
-        loaded = bot_live.read_live_map(dump, behavior_offset=args.behavior_offset)
+        loaded = bot_live.read_live_map(dump, behavior_offset=args.behavior_offset,
+                                        player_pointer=args.player_pointer)
         print(bot_live.format_map(loaded))
         if args.json:
             Path(args.json).write_text(
@@ -805,6 +806,9 @@ def build_parser() -> argparse.ArgumentParser:
     pbot.add_argument("--dump", help="memory dump prefix (bot live): <prefix>_ROM/_EWRAM/_IWRAM.bin")
     pbot.add_argument("--behavior-offset", type=lambda s: int(s, 0),
                       default=0x14, help="tileset offset of the behaviour table (default: 0x14 CFRU)")
+    pbot.add_argument("--player-pointer", type=lambda s: None if s.lower() == "none" else int(s, 0),
+                      default=0x03005008,
+                      help="IWRAM slot with the player position cache (default: 0x03005008 CFRU; 'none' to skip)")
     pbot.set_defaults(func=_cmd_bot)
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
