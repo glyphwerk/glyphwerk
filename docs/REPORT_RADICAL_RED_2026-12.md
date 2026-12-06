@@ -84,6 +84,41 @@ OCR, never by a remote vision model:
   mid-word on the native build, which is how that number was found;
 - a page with three lines does **not** scroll: the third line is invisible.
 
+### Distribution: translation as a patch, not a ROM
+
+The German build is distributed as a **BPS patch** plus a small
+`index.json`. A real 32 MB pair produced an **895,839-byte patch (2.67 % of
+the ROM)**; encoding takes under a second and the decoder reproduces the
+patched ROM byte for byte.
+
+`glyphwerk release create` writes the patch, decodes it again before writing,
+and merges a deterministic release entry (source size, source CRC32, patch
+CRC32, target CRC32, SHA-1/SHA-256, base label). `web/patcher.html` applies it
+locally in the browser: the base ROM is read with the File API and never
+uploaded; wrong base files and damaged patches are rejected before anything is
+written. This is the channel a community release page can use without hosting
+a ROM.
+
+### Automated text coverage: what the bot can and cannot prove
+
+The bot instruments record every terminated PCS string that passes through
+RAM. On 99 early-game savestates (intro, naming, menus, options, bag, help,
+trainer card) the scanner saw **692 distinct strings**; the strict matcher
+credited **27 catalog entries (0.21 %)** because those states only contain the
+first minutes of the game. The number is deliberately strict:
+
+- a page counts only as a whole line, never as a fragment inside a longer word;
+- short labels (“Ja”, “Nein”) must be the whole line;
+- placeholders such as `[#FD01]` are wildcards because the runtime substitutes
+  them before drawing;
+- menu labels drawn as tile graphics never appear in a text trace and are not
+  credited.
+
+That makes 0.21 % an honest **infrastructure** result, not a translation
+metric: the pipeline can observe what the game actually displayed and can name
+the strings it did not find in the catalog. Reaching a meaningful coverage
+percentage needs a scripted playthrough, not a bigger scanner.
+
 ## What Glyphwerk did — and what it did not
 
 **Did:** extract pointer-referenced text, build and pin a glossary, run
@@ -117,6 +152,9 @@ upstream PRs that exist **because** of this project:
 | #77 | `l10n width`: audit every entry, even without window fields |
 | #78 | Onboarding a 32 MB hack as a public planning profile |
 | #79 | Case study with the first natively verified graphic edit |
+| #80 | This honest progress report |
+| #81 | Verified BPS releases and a dependency-free browser patcher |
+| #82 | Runtime trace parser + `glyphwerk bot coverage` |
 | #76 | `l10n build`: catalog + manifest → ROM, in-place first (open and green at the time of writing; it reproduces this project's build byte for byte) |
 
 Three failure classes were discovered here and are now guarded:
@@ -137,7 +175,8 @@ What improves is the **corpus of measured behaviour**: 208 px boxes, three-line
 pages that do not scroll, umlaut coverage, relocation budgets, palette-correct
 layer probes. Each one is now a number or a test that the next hack inherits.
 The honest formulation: Radical Red did not train Glyphwerk; it *audited* it,
-and the audit was turned into code and tests (321 tests, `ruff` clean).
+and the audit was turned into code and tests (324 tests on the bot branch, 331
+with the release tests; `ruff` clean).
 
 ## How far is it?
 
