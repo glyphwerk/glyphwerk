@@ -82,6 +82,32 @@ glyphwerk gfx label --png bag_caption.png --font-sheet font_sheet.png --cell 16x
 
 Then `gfx import` as above. A caption change becomes three commands, with no drawing.
 
+## 4. Graphics gate before a release
+
+A text change needs a source, a check and a screenshot; a graphics change needs the same. Keep a ledger next to the manifest, one entry per changed asset:
+
+```json
+{"schema_version": 1, "candidate_sha256": "<sha256 of the candidate ROM>", "changes": [
+  {"asset": "bag_caption", "png": "art/bag_caption.png", "png_sha256": "<sha256>",
+   "author": "Artist name", "license": "CC-BY-4.0",
+   "receipt": {"image": "shots/bag_caption.png", "image_sha256": "<sha256>"}}]}
+```
+
+```
+glyphwerk gfx check --base base.gba --rom candidate.gba --manifest gfx.json --ledger gfx_ledger.json --evidence-dir evidence/
+```
+
+The gate fails (exit 1) when:
+- the ledger belongs to another build (`candidate_sha256`);
+- an entry has no author or license;
+- the edited PNG or the screenshot is missing, outside the evidence directory or has another hash;
+- the candidate does not hold exactly the PNG's pixels, or the palette changed;
+- a relocated block (`relocated_to`) is not reached through every pointer in the manifest;
+- an asset that is not in the ledger changed its bytes, pointers or palette in the candidate;
+- an entry declares a change the candidate does not contain.
+
+The screenshot comes from the running candidate and shows the asset where players see it. Keep PNGs and screenshots private if they contain game graphics; the ledger with hashes can be public.
+
 ## Tests
 
-All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`). No game graphics are in the repository.
+All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_provenance.py`). No game graphics are in the repository.

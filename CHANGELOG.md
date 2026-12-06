@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+### Graphics gate
+- `glyphwerk gfx check` binds every changed graphic to an author, a license, the edited PNG and a screenshot from the candidate, all by SHA-256. It checks that the candidate holds exactly those pixels with the unchanged palette, that relocated blocks are reached through every listed pointer, and that no other asset changed.
+
 ## 1.0.0 (unreleased)
 
 The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own subscription or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.

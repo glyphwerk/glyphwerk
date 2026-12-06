@@ -458,6 +458,17 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         Path(args.out).write_bytes(write_png(image))
         print(json.dumps({"ok": True, "out": args.out}))
         return 0
+    if args.action == "check":
+        from glyphwerk.gates.gfx_provenance import check_provenance
+
+        base = Path(args.base).read_bytes()
+        manifest, assets = gfx_asset.load_manifest(args.manifest)
+        if manifest.get("rom_sha256") and manifest["rom_sha256"] != gfx_asset._sha(base):
+            raise ValueError("Base ROM does not match the manifest's rom_sha256")
+        findings = check_provenance(base, Path(args.rom).read_bytes(), assets, _read_json(args.ledger),
+                                    args.evidence_dir)
+        print(json.dumps({"ok": not findings, "findings": [asdict(f) for f in findings]}, ensure_ascii=False))
+        return int(bool(findings))
     rom = Path(args.rom).read_bytes()
     manifest, assets = gfx_asset.load_manifest(args.manifest)
     if manifest.get("rom_sha256") and manifest["rom_sha256"] != gfx_asset._sha(rom):
@@ -636,8 +647,11 @@ def build_parser() -> argparse.ArgumentParser:
     pl.set_defaults(func=_cmd_l10n)
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
-    pg.add_argument("action", choices=["describe", "export", "import", "label"])
-    pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for")
+    pg.add_argument("action", choices=["describe", "export", "import", "label", "check"])
+    pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for; check: the candidate")
+    pg.add_argument("--base", help="check: the base ROM the manifest was made for")
+    pg.add_argument("--ledger", help="check: graphics ledger JSON (author, license, PNG and screenshot per change)")
+    pg.add_argument("--evidence-dir", help="check: directory the ledger's PNG paths are relative to")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -708,7 +722,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "gfx":
         needed = {"describe": ["rom", "manifest"], "export": ["rom", "manifest", "name", "out"],
                   "import": ["rom", "manifest", "name", "png", "out"],
-                  "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
+                  "label": ["png", "font_sheet", "text", "box", "out"],
+                  "check": ["base", "rom", "manifest", "ledger", "evidence_dir"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot", "language"}:
