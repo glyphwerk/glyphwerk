@@ -137,3 +137,45 @@ emulator still has to confirm it, exactly like ledges and one-way scripts. In
 a cold-boot state where the game had not yet advanced its story, standing on a
 warp tile did not transition, which is why the graph is described as a
 candidate route rather than a promise.
+
+## Live map: read the running game instead of a project
+
+A Porymap project does not exist while the hack is being played. `bot live`
+reads the active map out of a memory dump and returns collision, warps, coord
+events and background events:
+
+```bash
+# three buffers from the native tools: <prefix>_ROM.bin, _EWRAM.bin, _IWRAM.bin
+glyphwerk bot live --dump local/state --json local/live-map.json
+```
+
+The reader scans EWRAM (then IWRAM) for a pointer to a `MapLayout` that passes
+the size, block-data and tileset checks. It never trusts a pointer outside the
+ROM: a broken event table is reported under `issues` instead of becoming an
+empty map.
+
+The dump on a Radical Red bedroom state gives:
+
+```
+map 13x10 header 0x02036dfc layout 0x082d5200 blocks 0x082d50fc
+warp (4,8) elev 3 id 0 -> map 3.0 metatile 19 behavior 0x065
+warp (10,2) elev 3 id 0 -> map 4.1 metatile 29 behavior 0x06c
+```
+
+`behavior 0x065` is `MB_SOUTH_ARROW_WARP`, `0x06c` is
+`MB_UP_RIGHT_STAIR_WARP`. The direction that actually fires is the metatile
+behaviour, not the side of the room the warp sits on.
+
+### Limits
+
+- One dump contains one map. Warp destinations keep
+  `(map_group, map_num, warp_id)`; their tile coordinates live in the target
+  map's warp table. `to_world()` therefore returns a one-map graph that can
+  walk onto a warp tile but cannot cross it.
+- The behaviour table offset is explicit: `--behavior-offset 0x14` for
+  CFRU/Radical Red, `0x10` for vanilla BPRE. It is not guessed.
+- Object events are counted, not turned into blockers yet; flags still need a
+  numeric id from the profile.
+
+- Object events are counted, not turned into blockers yet; flags still need a
+  numeric id from the profile.

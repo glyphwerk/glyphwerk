@@ -232,6 +232,20 @@ def _cmd_onboard(args: argparse.Namespace) -> int:
 
 
 def _cmd_bot(args: argparse.Namespace) -> int:
+    if args.action == "live":
+        from glyphwerk.bot import live as bot_live
+
+        if not args.dump:
+            raise ValueError("bot live needs --dump")
+        dump = bot_live.MemoryDump.load(args.dump)
+        loaded = bot_live.read_live_map(dump, behavior_offset=args.behavior_offset)
+        print(bot_live.format_map(loaded))
+        if args.json:
+            Path(args.json).write_text(
+                json.dumps(loaded.to_dict(), ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        return 0
     if args.action == "world":
         from glyphwerk.bot import world as bot_world
 
@@ -774,7 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
     poa.add_argument("--force", action="store_true", help="overwrite existing output files")
     poa.set_defaults(func=_cmd_onboard)
     pbot = sub.add_parser("bot", help="Generate the mGBA harness header or measure text coverage")
-    pbot.add_argument("action", choices=["header", "coverage", "world"])
+    pbot.add_argument("action", choices=["header", "coverage", "world", "live"])
     pbot.add_argument("--profile", help="game profile JSON (bot header)")
     pbot.add_argument("--out", help="Lua header file to write (bot header)")
     pbot.add_argument("--out-dir", default="bot-out/", help="BOT_OUT directory, with a trailing slash")
@@ -788,6 +802,9 @@ def build_parser() -> argparse.ArgumentParser:
     pbot.add_argument("--flag-ids", help="JSON mapping FLAG_NAME to numeric id (bot world)")
     pbot.add_argument("--route-from", help="bot world: bank,map,x,y")
     pbot.add_argument("--route-to", help="bot world: bank,map,x,y")
+    pbot.add_argument("--dump", help="memory dump prefix (bot live): <prefix>_ROM/_EWRAM/_IWRAM.bin")
+    pbot.add_argument("--behavior-offset", type=lambda s: int(s, 0),
+                      default=0x14, help="tileset offset of the behaviour table (default: 0x14 CFRU)")
     pbot.set_defaults(func=_cmd_bot)
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
