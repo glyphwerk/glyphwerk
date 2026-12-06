@@ -86,9 +86,12 @@ The hack exposed gaps that a single game would not have:
   orphan last lines, protects glossary terms across page boundaries, and skips
   windows whose geometry has not been measured yet instead of guessing.
 - A graphics inventory plus an OCR pass over the 5,214 referenced LZ77 streams
-  in the 256 B-32 KiB range (of 10,010 in total) found the twelve text
-  graphics a German version must touch (trainer card,
-  status labels, control hints, save warning, copyright line, logos). A tile
+  in the 256 B-32 KiB range (of 10,010 in total) produced twelve **candidates**
+  for text graphics a German version must touch (trainer card,
+  status labels, control hints, save warning, copyright line, logos). OCR
+  alone is only a hint: Apple Vision also reads noise as words, so a candidate
+  is accepted only after a tile match against a real VRAM dump and a native
+  screen. A tile
   matcher ranks which graphics are actually on a given screen, using a VRAM
   dump of the real screen. The first of those graphics has been redrawn:
   `TRAINER CARD` → `TRAINERPASS`, in place, verified by OCR on both the
@@ -124,9 +127,10 @@ context and approving entries that are still marked `review: "ai"`.
 
 ## Honest limits
 
-- Text is complete. One of the twelve confirmed text graphics is translated
-  (`TRAINER CARD` → `TRAINERPASS`, natively verified); the other eleven still
-  need the same treatment. A title sheet contains only a subset of the
+- Text is complete. One of the twelve OCR **candidates** is translated and
+  natively verified (`TRAINER CARD` → `TRAINERPASS`); the other eleven still
+  need confirmation against a real screen before they can be edited. A title
+  sheet contains only a subset of the
   alphabet, so such labels need drawn glyphs, not just a string swap.
 - Window geometry is measured for the standard box, full-screen help and the
   Pokédex. Battle and description windows still need a native measurement.
