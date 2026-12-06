@@ -13,6 +13,7 @@ PROFILES = Path(__file__).resolve().parents[1] / "profiles"
     ("firered_bpre.json", "verified", "BPRE"),
     ("emerald_bpee_template.json", "planning", "BPEE"),
     ("cfru_template.json", "planning", None),
+    ("radicalred_v41_template.json", "planning", "BPRE"),
 ])
 def test_game_profile_examples(filename, status, code):
     profile = load_profile(PROFILES / filename)
