@@ -21,12 +21,20 @@ from glyphwerk.porter.bps import BpsError, decode_bps, encode_bps
 SCHEMA_VERSION = 1
 
 
+def _md5(data: bytes) -> str:
+    return hashlib.md5(data).hexdigest()  # noqa: S324 - identity check, not security
+
+
 def _sha1(data: bytes) -> str:
-    return hashlib.sha1(data).hexdigest()
+    return hashlib.sha1(data).hexdigest()  # noqa: S324 - identity check, not security
 
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _crc32(data: bytes) -> str:
+    return f"{zlib.crc32(data) & 0xFFFFFFFF:08x}"
 
 
 def _slug(value: str) -> str:
@@ -64,6 +72,7 @@ def create_release(
     version: str,
     language: str = "de",
     base_label: str = "",
+    project: str = "",
     notes: str = "",
     released: str | None = None,
     patch_format: str = "bps",
@@ -100,15 +109,23 @@ def create_release(
         },
         "base": {
             "label": base_label,
-            "sha1": _sha1(base),
             "size": len(base),
+            "crc32": _crc32(base),
+            "md5": _md5(base),
+            "sha1": _sha1(base),
+            "sha256": _sha256(base),
         },
         "patched": {
+            "size": len(patched),
+            "crc32": _crc32(patched),
+            "md5": _md5(patched),
             "sha1": _sha1(patched),
             "sha256": _sha256(patched),
-            "size": len(patched),
         },
     }
+    if project:
+        entry["project"] = _slug(project)
+        entry = {"project": entry.pop("project"), **entry}
     if notes:
         entry["notes"] = notes
     if released:
@@ -126,7 +143,9 @@ def create_release(
 
 
 def verify_release(base_rom: str | Path, patch_file: str | Path, *,
-                   expected_sha256: str | None = None) -> dict:
+                   expected_sha256: str | None = None,
+                   expected_md5: str | None = None,
+                   expected_crc32: str | None = None) -> dict:
     """Apply a patch and report whether the result matches the expected hash."""
     base = Path(base_rom).read_bytes()
     patch = Path(patch_file).read_bytes()
@@ -137,15 +156,61 @@ def verify_release(base_rom: str | Path, patch_file: str | Path, *,
         produced = b""
         error = str(exc)
     sha256 = _sha256(produced) if produced else None
+    md5 = _md5(produced) if produced else None
+    crc32 = _crc32(produced) if produced else None
     ok = bool(produced) and (expected_sha256 is None or sha256 == expected_sha256)
+    ok = ok and (expected_md5 is None or md5 == expected_md5)
+    ok = ok and (expected_crc32 is None or crc32 == expected_crc32)
     return {
         "ok": ok and error is None,
         "error": error,
         "patch_size": len(patch),
         "source_sha1": _sha1(base),
         "output_sha256": sha256,
+        "output_md5": md5,
+        "output_crc32": crc32,
         "expected_sha256": expected_sha256,
+        "expected_md5": expected_md5,
+        "expected_crc32": expected_crc32,
     }
+
+
+def release_json_fragment(entry: dict, *, release_url: str = "") -> dict:
+    """Map one index entry onto the flat ``release.json`` shape used by patchers.
+
+    The Unbound patch page already reads this shape. ``project`` and
+    ``schema_version`` make it usable by more than one project without a second
+    schema; a patcher that only knows the old fields keeps working.
+    """
+    base = entry.get("base", {})
+    patched = entry.get("patched", {})
+    patch = entry.get("patch", {})
+    fragment = {
+        "schema_version": SCHEMA_VERSION,
+        "project": entry.get("project", ""),
+        "version": entry.get("version", ""),
+        "name": entry.get("name", ""),
+        "base": base.get("label", ""),
+        "baseSize": base.get("size"),
+        "baseMd5": base.get("md5", ""),
+        "baseCrc32": base.get("crc32", ""),
+        "baseSha1": base.get("sha1", ""),
+        "baseSha256": base.get("sha256", ""),
+        "outputSize": patched.get("size"),
+        "outputMd5": patched.get("md5", ""),
+        "outputCrc32": patched.get("crc32", ""),
+        "outputSha1": patched.get("sha1", ""),
+        "outputSha256": patched.get("sha256", ""),
+        "patch": patch.get("file", ""),
+        "patchSize": patch.get("size"),
+        "patchSha256": patch.get("sha256", ""),
+    }
+    if release_url:
+        fragment["releaseUrl"] = release_url
+    for key in ("notes", "released"):
+        if entry.get(key):
+            fragment[key] = entry[key]
+    return fragment
 
 
 def patch_header(patch_file: str | Path) -> dict:
