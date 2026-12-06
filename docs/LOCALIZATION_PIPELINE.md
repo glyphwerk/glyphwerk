@@ -103,6 +103,21 @@ glyphwerk l10n stats --catalog catalog.json --profile profiles/firered_bpre.json
 
 `progress.html` is one static page without scripts or external files, so it can be published with GitHub Pages or attached to a CI run. `badge.json` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) for a README badge.
 
+## Coverage per text category
+
+A percentage alone hides whole kinds of text that were never extracted, such as Easy Chat words, berry tags or battle facility lines. `l10n coverage --by-category` checks the catalog against a list of text categories and says which ones are missing or incomplete.
+
+```bash
+glyphwerk l10n coverage --catalog catalog.json --by-category --game frlg --expected source_catalog.json --format markdown
+```
+
+- **Category list:** Glyphwerk ships a Gen-3 list (`glyphwerk/categories_gen3.json`) with 58 categories in four groups: name tables, descriptions, dialogue and menus. Each category says where the text lives and which engine family has it (`frlg`, `rse`, or `expanded` for data that engine expansions add). Use `--categories` for your own list in the same format.
+- **Catalog field:** each entry names its kind in `category`, for example `pokedex_entries` or `battle_messages`. `l10n fill` already sets `species_names`, `move_names` and the other name tables. A few common alternative names are accepted as aliases (`pokemon_names`, `trainer_classes`, `location_names`, `dex_entries`, `battle_strings`).
+- **Status:** `missing` (no entry of this category), `incomplete` (untranslated entries, or fewer entries than expected) or `complete`.
+- **Expected counts:** `--expected` takes `{"category": count}` or a reference catalog, usually the source-language extraction. A table that was only half extracted then shows up as incomplete, even if every extracted entry is translated.
+- **Not counted silently:** entries without `category` are reported as uncategorized, entries with a category that is not in the list as unlisted.
+- **Exit code:** 0 by default, so the report can run in every CI job; with `--strict` it is 1 unless every listed category is complete.
+
 ## Review workshop: make AI drafts read like people wrote them
 
 ```bash

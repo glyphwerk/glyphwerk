@@ -8,7 +8,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, extract, glossary, l10n, language, onboard, review, stats
+from glyphwerk import __version__, ai, categories, extract, glossary, l10n, language, onboard, review, stats
 from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
@@ -253,6 +253,21 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": True, "terms": len(built["terms"]), "kinds": built["kinds"], "out": args.out}))
         return 0
     catalog = l10n.load_catalog(args.catalog)
+    if args.action == "coverage":
+        if not args.by_category:
+            print(json.dumps({"ok": True, "coverage": l10n.coverage(catalog)}))
+            return 0
+        expected = None
+        if args.expected:
+            expected = categories.expected_counts(json.loads(Path(args.expected).read_text(encoding="utf-8")))
+        report = categories.coverage_by_category(catalog, categories.load_categories(args.categories),
+                                                 game=args.game, expected=expected)
+        complete = report["summary"]["complete"] == report["summary"]["categories"]
+        if args.format == "markdown":
+            print(categories.render_markdown(report), end="")
+        else:
+            print(json.dumps({"ok": complete, **report}, ensure_ascii=False))
+        return int(args.strict and not complete)
     if args.action == "fill":
         merged, filled = l10n.fill_from_glossary(catalog, glossary.load_glossary(args.glossary),
                                                  overwrite=args.overwrite)
@@ -540,7 +555,8 @@ def build_parser() -> argparse.ArgumentParser:
     pn.set_defaults(func=_cmd_native_print)
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
-    pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review"])
+    pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review",
+                                       "coverage"])
     pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
     pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms")
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
@@ -552,7 +568,14 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--overwrite", action="store_true", help="fill: also replace existing targets")
     pl.add_argument("--profile", help="check: game profile JSON")
     pl.add_argument("--font-widths", help="check: glyph advances for the selected game's font")
-    pl.add_argument("--format", choices=["json", "github"], default="json", help="check: output format")
+    pl.add_argument("--format", choices=["json", "github", "markdown"], default="json",
+                    help="check: json or github; coverage: json or markdown")
+    pl.add_argument("--by-category", action="store_true",
+                    help="coverage: status per text category (missing, incomplete, complete)")
+    pl.add_argument("--categories", help="coverage: category list JSON (default: the bundled Gen-3 list)")
+    pl.add_argument("--game", help="coverage: only categories of this engine family (frlg, rse, expanded)")
+    pl.add_argument("--expected", help="coverage: expected counts {category: n} or a reference catalog JSON")
+    pl.add_argument("--strict", action="store_true", help="coverage: exit 1 unless every category is complete")
     pl.add_argument("--html", help="stats: write a static HTML progress report")
     pl.add_argument("--badge", help="stats: write a shields.io endpoint JSON (translated percent)")
     pl.add_argument("--previous", help="stats: earlier stats JSON; the report shows the change since then")
@@ -620,7 +643,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "l10n":
         needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
                   "stats": ["catalog", "profile"], "fill": ["catalog", "glossary", "out"],
-                  "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"]}[args.action]
+                  "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"],
+                  "coverage": ["catalog"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "extract":
