@@ -170,3 +170,21 @@ def test_world_cli_exports_and_routes(tmp_path, capsys) -> None:
     assert payload["ok"] and payload["maps"] == 3
     assert payload["route"] and payload["route"][-1]["kind"] == "connection"
     assert World.load(out).maps[(0, 0)] == ["....", ".#..", "...."]
+
+
+def test_alias_handles_underscores_and_digit_suffixes() -> None:
+    from glyphwerk.bot.world import _alias
+
+    aliases = _alias("PetalburgCity_PokemonCenter_1F")
+    assert "MAP_PETALBURG_CITY_POKEMON_CENTER_1F" in aliases
+    assert "MAP_PETALBURG_CITY__POKEMON_CENTER_1_F" not in aliases
+
+
+def test_null_connections_are_not_an_error(tmp_path) -> None:
+    root = make_project(tmp_path)
+    path = root / "data/maps/RoomA/map.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["connections"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+    world = load_project(root)
+    assert (0, 0) in world.maps

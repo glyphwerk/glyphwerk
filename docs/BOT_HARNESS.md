@@ -99,6 +99,9 @@ Two rules keep the result honest:
 - **Unresolvable warps and connections are dropped and listed** under
   `issues`. A missing destination never becomes a guessed edge.
 
+Porymap's dive/emerge connections have no walking direction; they are
+reported as an issue instead of becoming a land route.
+
 `--route-from bank,map,x,y --route-to bank,map,x,y` prints the BFS route, so
 a new export can be tested before the emulator is started. The JSON written by
 `--out` is the input for a cold-boot run; no savestate is required.

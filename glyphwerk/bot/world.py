@@ -37,7 +37,7 @@ _DIRECTIONS = {"up": "U", "down": "D", "left": "L", "right": "R"}
 def _alias(name: str) -> set[str]:
     """Return spellings a Porymap file may use for one map name."""
     plain = name.removeprefix("MAP_")
-    snake = re.sub(r"(?<!^)(?=[A-Z])", "_", plain).upper()
+    snake = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", plain).upper()
     camel = "".join(part.capitalize() for part in plain.split("_"))
     return {name, plain, f"MAP_{snake}", snake, camel}
 
@@ -227,7 +227,7 @@ def load_project(project: str | Path, *, flag_ids: dict[str, int] | None = None)
         if layout is None:
             raise ValueError(f"{path.parent.name}: unknown layout {layout_id!r}")
         world.maps[(bank, map_id)] = _layout_rows(root, layout)
-        warp_events[(bank, map_id)] = list(data.get("warp_events", []))
+        warp_events[(bank, map_id)] = list(data.get("warp_events") or [])
 
     def resolve_map(value: object, where: str) -> tuple[int, int] | None:
         text = str(value)
@@ -239,7 +239,7 @@ def load_project(project: str | Path, *, flag_ids: dict[str, int] | None = None)
     for bank, map_id, path in pending:
         data = json.loads(path.read_text(encoding="utf-8"))
         where = path.parent.name
-        for event in data.get("object_events", []):
+        for event in data.get("object_events") or []:
             try:
                 x, y = int(event["x"]), int(event["y"])
             except (KeyError, TypeError, ValueError):
@@ -276,7 +276,7 @@ def load_project(project: str | Path, *, flag_ids: dict[str, int] | None = None)
                 dest_key[0], dest_key[1], int(target["x"]), int(target["y"])
             )
 
-        for connection in data.get("connections", []):
+        for connection in data.get("connections") or []:
             direction = _DIRECTIONS.get(str(connection.get("direction")).lower())
             if direction is None:
                 world.issues.append(f"{where}: unknown connection direction")
