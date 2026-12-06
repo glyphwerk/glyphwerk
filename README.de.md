@@ -90,5 +90,12 @@ glyphwerk secret-scan .
 - [Multi-Agent-Review-Workflow](docs/MULTI_AGENT_WORKFLOW.md)
 - [Rechtlicher Hinweis (Clean-Room)](LEGAL_NOTICE.md)
 
+## Danke
+
+- **Maria**: Tests, Sprachprofile, Textextraktion, Onboarding von ROM-Hacks und das Glossar
+- **DMkiller**: Forschung zu RAM-Aufbau und Spielständen in CFRU-basierten Spielen
+- **Leitplanke**: Rat zu Grafiken und zur Arbeit mit Dekompilierungs-Symbolen
+- **Fabian**: die erste Review-Werkstatt, die Projekt-Website und das Wiki
+
 ## Lizenz
 MIT — siehe [LICENSE](LICENSE) und [LEGAL_NOTICE.md](LEGAL_NOTICE.md).
