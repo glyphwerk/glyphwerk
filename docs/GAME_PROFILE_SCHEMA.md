@@ -22,11 +22,40 @@ All ROM-specific offsets live in JSON profiles under `profiles/`. Never hardcode
 | `free_space.terminator_guard_bytes` | `int` | No | Leading bytes skipped at the start of every `0xFF` run (default `2`, protects preceding string's `0xFF` terminator). |
 | `free_space.reserved_ranges` | `[[hex, hex], ...]` | No | Explicit `[start, end)` intervals excluded from pool allocation. |
 | `script_banks` | `[[hex, hex], ...]` | No | ROM `[start, end)` intervals scanned for unaligned XSE script text pointers. |
-| `windows` | `object` | No | Named UI box specs: `{"max_line_px": int, "max_lines": int}`. |
+| `windows` | `object` | No | Named UI box specs: `{"max_line_px": int, "max_lines": int, "reserve_px": int, "placeholders": string}`. `reserve_px` (default 0) keeps pixels free in every line; `placeholders` names a set from `placeholders`. See [window reserves](#window-reserves-and-worst-case-placeholders). |
 | `buffer_max_px` | `object` | No | Worst-case pixel expansion per buffer ID (`"FD01"`, `"FD06"`, `"default"`). |
+| `placeholders` | `object` | No | Named sets of placeholder sizes per window type: `{"set": {"FD0F": {"max_chars": 10, "prefix_px": 30}}}`. Inside a window that uses the set, these sizes replace `buffer_max_px`. |
 | `wram_bpre` | `object` | No | WRAM/SaveBlock addresses consumed by `glyphwerk/bot/explorer.lua`. |
 | `rom_game_code` | `string` | No | 4-character game code from the ROM header at `0xAC` (e.g. `"BPRE"`). |
 | `display.width_px`, `display.height_px`, `display.frame_rate_hz` | `int`, `int`, `float` | No | Screen size and refresh rate of the console (GBA: 240 × 160 at 59.7275 Hz). |
+
+## Window reserves and worst-case placeholders
+
+Placeholders such as `FDxx` are filled at runtime, and their meaning depends on the window: in battle messages the same code can stand for a nickname, a name with a wild or foe prefix, a move or an item. A line that fits with a short name can overflow with the longest one. A window can therefore name its own placeholder set and keep a reserve:
+
+```json
+{
+  "windows": {
+    "battle_message": {"max_line_px": 208, "max_lines": 2, "reserve_px": 4, "placeholders": "battle"}
+  },
+  "placeholders": {
+    "battle": {
+      "FD05": {"max_chars": 10, "char_px": 6},
+      "FD0F": {"max_chars": 10, "char_px": 6, "prefix_px": 30},
+      "FD14": {"max_px": 71},
+      "FD16": {"max_px": 93, "reserve_px": 6}
+    }
+  }
+}
+```
+
+- `max_chars`: length limit of the value (for example 10 characters for a nickname). The check counts every character as the widest glyph of the font, so the result is a true worst case. If players can only type part of the font (on a naming screen, for example), set `char_px` to the widest character they can enter.
+- `max_px`: a measured maximum, for example the widest name in the game's own move table. When both are given, the larger one counts.
+- `prefix_px`: the widest prefix the game puts in front of the value. Measure your translated prefixes with `glyphwerk width`.
+- `reserve_px`: extra room for this placeholder. The window's `reserve_px` keeps room in every line instead.
+- Codes that are not in the set fall back to `buffer_max_px`. List every code the window uses if field and battle codes mean different things.
+
+`glyphwerk l10n check`, the review workshop and AI drafts measure every entry of such a window with these sizes, and they compare against `max_line_px - reserve_px`.
 
 Machine-specific settings (emulator path, runtime folder, start state, capture size) do not belong in a profile, which is public and describes the game. Pass them as environment variables instead.
 

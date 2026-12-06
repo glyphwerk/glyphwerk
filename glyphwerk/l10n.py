@@ -25,7 +25,7 @@ from pathlib import Path
 from glyphwerk.codec.pcs import FC_ARGS, encode
 from glyphwerk.codec.width import FontWidths
 from glyphwerk.glossary import TermBase, validate_glossary
-from glyphwerk.profile import GameProfile
+from glyphwerk.profile import GameProfile, WindowSpec
 
 _ID = re.compile(r"[A-Za-z0-9_.:/-]{1,200}")
 _LINE_CONTROLS = {0xFE, 0xFA, 0xFB}
@@ -372,6 +372,20 @@ def is_short_form(display: str, full: str) -> bool:
     return True
 
 
+def widest_glyph_px(fonts: FontWidths) -> int:
+    """Widest printable glyph (control bytes F7-FF excluded): the worst case per character."""
+    return max((w for b, w in fonts.width_by_byte.items() if b < 0xF7), default=6)
+
+
+def window_fonts(profile: GameProfile, window: WindowSpec, fonts: FontWidths) -> FontWidths:
+    """Fonts whose placeholder widths are the window's worst case (profile ``placeholders`` set)."""
+    if window.placeholders is None:
+        return fonts
+    widest = widest_glyph_px(fonts)
+    sizes = {code: spec.worst_px(widest) for code, spec in profile.placeholder_sets[window.placeholders].items()}
+    return FontWidths(fonts.width_by_byte, {**fonts.buffer_max_px, **sizes})
+
+
 def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: TermBase | None = None) -> list[Finding]:
     key, target = entry["id"], entry.get("target", "")
     if not target:
@@ -409,14 +423,17 @@ def check_entry(entry: dict, profile: GameProfile, fonts: FontWidths, termbase: 
         if window is None:
             findings.append(Finding(key, "unknown-window", f"Window {window_name!r} is not in profile {profile.profile_id}"))
         else:
-            for page_no, page in enumerate(fonts.measure_pages(raw), 1):
+            limit = f"{window.limit_px} px" + (f" ({window.max_line_px} px minus reserve {window.reserve_px})"
+                                               if window.reserve_px else "")
+            worst = " with worst-case placeholders" if window.placeholders else ""
+            for page_no, page in enumerate(window_fonts(profile, window, fonts).measure_pages(raw), 1):
                 if len(page) > window.max_lines:
                     findings.append(Finding(key, "too-many-lines",
                                             f"Page {page_no}: {len(page)} lines > {window.max_lines}"))
                 for line_no, width in enumerate(page, 1):
-                    if width > window.max_line_px:
+                    if width > window.limit_px:
                         findings.append(Finding(key, "line-too-wide",
-                                                f"Page {page_no} line {line_no}: {width} px > {window.max_line_px} px"))
+                                                f"Page {page_no} line {line_no}: {width} px{worst} > {limit}"))
     return findings
 
 

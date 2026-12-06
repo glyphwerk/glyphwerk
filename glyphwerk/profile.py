@@ -16,10 +16,78 @@ def _parse_int(val: Any) -> int:
     raise ValueError(f"Expected integer or hex string, got {val!r}")
 
 
+_PLACEHOLDER_CODE = re.compile(r"FD[0-9A-F]{2}")
+
+
+@dataclass(frozen=True)
+class PlaceholderSpec:
+    """Worst-case size of one runtime placeholder (``FDxx``) in a window.
+
+    ``max_px`` is a measured maximum, ``max_chars`` a length limit that is
+    multiplied by ``char_px`` (default: the widest glyph of the font); when
+    both are given the larger result counts. ``prefix_px`` adds the widest
+    prefix the game puts in front (for example a wild/foe prefix before a
+    name), ``reserve_px`` extra room.
+    """
+
+    max_px: int | None = None
+    max_chars: int | None = None
+    char_px: int | None = None
+    prefix_px: int = 0
+    reserve_px: int = 0
+
+    def worst_px(self, widest_glyph_px: int) -> int:
+        per_char = self.char_px if self.char_px is not None else widest_glyph_px
+        base = max(self.max_px or 0, (self.max_chars or 0) * per_char)
+        return base + self.prefix_px + self.reserve_px
+
+
 @dataclass(frozen=True)
 class WindowSpec:
     max_line_px: int
     max_lines: int = 2
+    reserve_px: int = 0
+    placeholders: str | None = None
+
+    @property
+    def limit_px(self) -> int:
+        """Usable pixels per line: the window width minus the reserve."""
+        return self.max_line_px - self.reserve_px
+
+
+def _non_negative(value: Any, where: str, *, minimum: int = 0) -> int:
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{where} must be an integer >= {minimum}")
+    return value
+
+
+def _placeholder_sets(raw: Any) -> dict[str, dict[str, PlaceholderSpec]]:
+    if not isinstance(raw, dict):
+        raise ValueError("placeholders must be an object of named sets")
+    sets: dict[str, dict[str, PlaceholderSpec]] = {}
+    for name, codes in raw.items():
+        if not isinstance(codes, dict) or not codes:
+            raise ValueError(f"placeholders.{name} must be a non-empty object")
+        specs = {}
+        for code, spec in codes.items():
+            where = f"placeholders.{name}.{code}"
+            if not _PLACEHOLDER_CODE.fullmatch(code):
+                raise ValueError(f"{where}: codes look like FD0F (uppercase hex)")
+            if not isinstance(spec, dict) or not ({"max_px", "max_chars"} & set(spec)):
+                raise ValueError(f"{where} needs max_px or max_chars")
+            unknown = set(spec) - {"max_px", "max_chars", "char_px", "prefix_px", "reserve_px"}
+            if unknown:
+                raise ValueError(f"{where}: unknown fields {sorted(unknown)}")
+            specs[code] = PlaceholderSpec(
+                max_px=_non_negative(spec["max_px"], f"{where}.max_px", minimum=1) if "max_px" in spec else None,
+                max_chars=(_non_negative(spec["max_chars"], f"{where}.max_chars", minimum=1)
+                           if "max_chars" in spec else None),
+                char_px=_non_negative(spec["char_px"], f"{where}.char_px", minimum=1) if "char_px" in spec else None,
+                prefix_px=_non_negative(spec.get("prefix_px", 0), f"{where}.prefix_px"),
+                reserve_px=_non_negative(spec.get("reserve_px", 0), f"{where}.reserve_px"),
+            )
+        sets[str(name)] = specs
+    return sets
 
 
 @dataclass(frozen=True)
@@ -38,6 +106,7 @@ class GameProfile:
     script_banks: tuple[tuple[int, int], ...] = ()
     windows: dict[str, WindowSpec] = field(default_factory=dict)
     buffer_max_px: dict[str, int] = field(default_factory=lambda: {"FD01": 42, "FD06": 42, "default": 60})
+    placeholder_sets: dict[str, dict[str, PlaceholderSpec]] = field(default_factory=dict)
     wram_bpre: dict[str, Any] = field(default_factory=dict)
     status: str = "verified"
     character_table: str = "gen3_pcs_western"
@@ -64,13 +133,20 @@ class GameProfile:
         banks = tuple(
             (_parse_int(lo), _parse_int(hi)) for lo, hi in data.get("script_banks", [])
         )
-        windows = {
-            name: WindowSpec(
+        placeholder_sets = _placeholder_sets(data.get("placeholders", {}))
+        windows = {}
+        for name, spec in data.get("windows", {}).items():
+            window = WindowSpec(
                 max_line_px=int(spec["max_line_px"]),
                 max_lines=int(spec.get("max_lines", 2)),
+                reserve_px=_non_negative(spec.get("reserve_px", 0), f"windows.{name}.reserve_px"),
+                placeholders=spec.get("placeholders"),
             )
-            for name, spec in data.get("windows", {}).items()
-        }
+            if window.reserve_px >= window.max_line_px:
+                raise ValueError(f"windows.{name}: reserve_px must be smaller than max_line_px")
+            if window.placeholders is not None and window.placeholders not in placeholder_sets:
+                raise ValueError(f"windows.{name}: unknown placeholder set {window.placeholders!r}")
+            windows[name] = window
         buf_px = {str(k): int(v) for k, v in data.get("buffer_max_px", {"default": 60}).items()}
         return cls(
             profile_id=str(data["profile_id"]),
@@ -87,6 +163,7 @@ class GameProfile:
             script_banks=banks,
             windows=windows,
             buffer_max_px=buf_px,
+            placeholder_sets=placeholder_sets,
             wram_bpre=dict(data.get("wram_bpre", {})),
             status=status,
             character_table=data.get("character_table", "gen3_pcs_western"),
