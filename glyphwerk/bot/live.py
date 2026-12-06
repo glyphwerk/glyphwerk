@@ -1,0 +1,382 @@
+"""Read the live map out of a memory dump, without a Porymap project.
+
+The router in :mod:`glyphwerk.bot.router` can plan on a collision grid, but a
+Porymap project only exists while the hack is being edited. During play there
+is just the running game: ``gMapHeader`` in EWRAM points at the current
+``MapLayout`` and ``MapEvents`` in ROM. This module finds that header in a
+three-buffer dump (ROM, EWRAM, IWRAM), validates every pointer before reading
+it, and returns one map with
+
+* the collision grid (bit 10-11 of each block),
+* the warp events (tile, elevation, warp id, destination map),
+* the coord events (trigger, index, script pointer),
+* the background events (kind, script pointer),
+
+plus the metatile behaviour of warp and event tiles when the tileset exposes
+it. Nothing is guessed: a pointer outside the ROM is reported as an issue and
+the field stays empty.
+
+The dump is exactly what the native tools write::
+
+    mgba_vramdump ROM STATE FRAME PREFIX
+
+writes ``PREFIX_ROM.bin``, ``PREFIX_EWRAM.bin`` and ``PREFIX_IWRAM.bin``.
+No game data is shipped with this module; tests build small synthetic buffers.
+"""
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from glyphwerk.bot.world import World
+
+ROM_BASE = 0x08000000
+EWRAM_BASE = 0x02000000
+IWRAM_BASE = 0x03000000
+
+# CFRU (Radical Red) keeps ``metatileAttributes`` at +0x14. Vanilla BPRE uses
+# +0x10 and puts a callback at +0x14, so the offset is passed explicitly
+# instead of being guessed from two plausible pointers.
+CFRU_BEHAVIOR_OFFSET = 0x14
+VANILLA_BEHAVIOR_OFFSET = 0x10
+
+_MAX_MAP_SIDE = 512
+
+
+class DumpError(ValueError):
+    """The dump cannot be parsed; the message names the failed check."""
+
+
+@dataclass(frozen=True)
+class MemoryDump:
+    rom: bytes
+    ewram: bytes
+    iwram: bytes
+
+    @classmethod
+    def load(cls, prefix: str | Path) -> MemoryDump:
+        """Read ``<prefix>_ROM.bin``, ``<prefix>_EWRAM.bin`` and ``<prefix>_IWRAM.bin``."""
+        root = Path(prefix)
+        try:
+            return cls(
+                rom=Path(f"{root}_ROM.bin").read_bytes(),
+                ewram=Path(f"{root}_EWRAM.bin").read_bytes(),
+                iwram=Path(f"{root}_IWRAM.bin").read_bytes(),
+            )
+        except OSError as exc:
+            raise DumpError(f"cannot read dump {root}: {exc}") from exc
+
+
+@dataclass(frozen=True)
+class LiveWarp:
+    x: int
+    y: int
+    elevation: int
+    warp_id: int
+    map_num: int
+    map_group: int
+    metatile: int | None = None
+    behavior: int | None = None
+
+
+@dataclass(frozen=True)
+class LiveCoord:
+    x: int
+    y: int
+    elevation: int
+    trigger: int
+    index: int
+    script: int
+
+
+@dataclass(frozen=True)
+class LiveBg:
+    x: int
+    y: int
+    elevation: int
+    kind: int
+    script: int
+
+
+@dataclass
+class LiveMap:
+    map_group: int
+    map_num: int
+    width: int
+    height: int
+    rows: list[str]
+    header_addr: int
+    layout_addr: int
+    blockdata_addr: int
+    primary_tileset: int
+    secondary_tileset: int
+    warps: list[LiveWarp] = field(default_factory=list)
+    coords: list[LiveCoord] = field(default_factory=list)
+    bgs: list[LiveBg] = field(default_factory=list)
+    issues: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "schema_version": 1,
+            "map_group": self.map_group,
+            "map_num": self.map_num,
+            "width": self.width,
+            "height": self.height,
+            "rows": list(self.rows),
+            "header_addr": self.header_addr,
+            "layout_addr": self.layout_addr,
+            "blockdata_addr": self.blockdata_addr,
+            "primary_tileset": self.primary_tileset,
+            "secondary_tileset": self.secondary_tileset,
+            "warps": [
+                {
+                    "x": w.x, "y": w.y, "elevation": w.elevation,
+                    "warp_id": w.warp_id, "map_num": w.map_num,
+                    "map_group": w.map_group, "metatile": w.metatile,
+                    "behavior": w.behavior,
+                }
+                for w in self.warps
+            ],
+            "coords": [
+                {
+                    "x": c.x, "y": c.y, "elevation": c.elevation,
+                    "trigger": c.trigger, "index": c.index, "script": c.script,
+                }
+                for c in self.coords
+            ],
+            "bgs": [
+                {
+                    "x": b.x, "y": b.y, "elevation": b.elevation,
+                    "kind": b.kind, "script": b.script,
+                }
+                for b in self.bgs
+            ],
+            "issues": list(self.issues),
+        }
+
+    def to_world(self, name: str = "live") -> World:
+        """Return a one-map :class:`World` for local path planning.
+
+        Warp targets are not part of the graph: the destination coordinates
+        live in the target map's warp table, which this dump does not contain.
+        The router can still walk onto a warp tile; crossing needs a second
+        dump or a project-wide world.
+        """
+        key = (self.map_group, self.map_num)
+        issues = list(self.issues)
+        if self.warps:
+            issues.append(
+                f"{len(self.warps)} warp target(s) unresolved: only map "
+                f"{self.map_group}.{self.map_num} is in the dump"
+            )
+        return World(maps={key: list(self.rows)}, names={key: name}, issues=issues)
+
+
+def _rom_offset(ptr: int, rom_len: int) -> int | None:
+    if ROM_BASE <= ptr < ROM_BASE + rom_len:
+        return ptr - ROM_BASE
+    return None
+
+
+def _is_rom_pointer(ptr: int, rom_len: int, *, allow_null: bool = False) -> bool:
+    if allow_null and ptr == 0:
+        return True
+    return _rom_offset(ptr, rom_len) is not None
+
+
+def _layout_is_plausible(rom: bytes, ptr: int) -> bool:
+    off = _rom_offset(ptr, len(rom))
+    if off is None or off + 0x18 > len(rom):
+        return False
+    width, height = struct.unpack_from("<ii", rom, off)
+    if not (1 <= width <= _MAX_MAP_SIDE and 1 <= height <= _MAX_MAP_SIDE):
+        return False
+    border, blocks, primary, secondary = struct.unpack_from("<IIII", rom, off + 8)
+    if not all(_is_rom_pointer(p, len(rom)) for p in (border, blocks, primary, secondary)):
+        return False
+    blocks_off = _rom_offset(blocks, len(rom))
+    assert blocks_off is not None
+    if blocks_off + width * height * 2 > len(rom):
+        return False
+    for tileset in (primary, secondary):
+        ts_off = _rom_offset(tileset, len(rom))
+        assert ts_off is not None
+        if ts_off + 0x18 > len(rom):
+            return False
+        metatiles = struct.unpack_from("<I", rom, ts_off + 0x0C)[0]
+        if metatiles and not _is_rom_pointer(metatiles, len(rom)):
+            return False
+    return True
+
+
+def find_header(dump: MemoryDump) -> tuple[int, bytes]:
+    """Return ``(address, buffer)`` of the first valid ``gMapHeader``.
+
+    EWRAM is searched first because the game keeps the active header there.
+    Every candidate must point at a layout that passes
+    :func:`_layout_is_plausible`. Random EWRAM data almost never satisfies the
+    size and four-pointer checks, and a broken event table is still reported by
+    :func:`read_live_map` instead of hiding the header.
+    """
+    for base, buf in ((EWRAM_BASE, dump.ewram), (IWRAM_BASE, dump.iwram)):
+        for off in range(0, len(buf) - 15, 4):
+            layout = struct.unpack_from("<I", buf, off)[0]
+            if not _layout_is_plausible(dump.rom, layout):
+                continue
+            return base + off, buf
+    raise DumpError("no gMapHeader found in EWRAM or IWRAM")
+
+
+def _behavior_pointer(rom: bytes, tileset: int, offset: int) -> tuple[int | None, str | None]:
+    ts_off = _rom_offset(tileset, len(rom))
+    if ts_off is None or ts_off + offset + 4 > len(rom):
+        return None, f"tileset {tileset:#010x} is outside the ROM"
+    pointer = struct.unpack_from("<I", rom, ts_off + offset)[0]
+    if _rom_offset(pointer, len(rom)) is None:
+        return None, f"tileset {tileset:#010x} has no behaviour table at +{offset:#x}"
+    return pointer, None
+
+
+def _tile_behavior(
+    rom: bytes, block: int, primary: int, secondary: int, offset: int
+) -> tuple[int | None, int | None, str | None]:
+    metatile = block & 0x3FF
+    tileset = primary if metatile < 512 else secondary
+    index = metatile if metatile < 512 else metatile - 512
+    pointer, issue = _behavior_pointer(rom, tileset, offset)
+    if pointer is None:
+        return metatile, None, issue
+    off = _rom_offset(pointer + index * 4, len(rom))
+    if off is None or off + 4 > len(rom):
+        return metatile, None, f"behaviour entry {index} of tileset {tileset:#010x} is outside the ROM"
+    attr = struct.unpack_from("<I", rom, off)[0]
+    return metatile, attr & 0x1FF, None
+
+
+def read_live_map(
+    dump: MemoryDump,
+    *,
+    behavior_offset: int = CFRU_BEHAVIOR_OFFSET,
+    name: str = "live",
+) -> LiveMap:
+    """Parse the active map from a dump.
+
+    ``behavior_offset`` is tileset-specific: use :data:`VANILLA_BEHAVIOR_OFFSET`
+    for an unmodified BPRE-based game and the default for CFRU/Radical Red.
+    """
+    rom = dump.rom
+    if not rom:
+        raise DumpError("ROM dump is empty")
+    header_addr, buf = find_header(dump)
+    off = header_addr - (EWRAM_BASE if header_addr >= EWRAM_BASE else IWRAM_BASE)
+    layout, events, _scripts, _connections = struct.unpack_from("<4I", buf, off)
+
+    layout_off = _rom_offset(layout, len(rom))
+    if layout_off is None:
+        raise DumpError(f"layout pointer {layout:#010x} is outside the ROM")
+    width, height, _border, blocks, primary, secondary = struct.unpack_from(
+        "<iiIIII", rom, layout_off
+    )
+    blocks_off = _rom_offset(blocks, len(rom))
+    assert blocks_off is not None
+
+    live = LiveMap(
+        map_group=0,
+        map_num=0,
+        width=width,
+        height=height,
+        rows=[],
+        header_addr=header_addr,
+        layout_addr=layout,
+        blockdata_addr=blocks,
+        primary_tileset=primary,
+        secondary_tileset=secondary,
+    )
+
+    def block_at(x: int, y: int) -> int:
+        return struct.unpack_from("<H", rom, blocks_off + 2 * (y * width + x))[0]
+
+    for y in range(height):
+        live.rows.append("".join("." if (block_at(x, y) >> 10) & 3 == 0 else "#" for x in range(width)))
+
+    events_off = _rom_offset(events, len(rom)) if events else None
+    if events and events_off is None:
+        live.issues.append(f"event pointer {events:#010x} is outside the ROM")
+    if events_off is not None:
+        obj_n, warp_n, coord_n, bg_n = rom[events_off:events_off + 4]
+        obj_p, warp_p, coord_p, bg_p = struct.unpack_from("<4I", rom, events_off + 4)
+
+        def table_off(pointer: int, count: int, size: int, label: str) -> int | None:
+            if not count:
+                return None
+            start = _rom_offset(pointer, len(rom))
+            if start is None or start + count * size > len(rom):
+                live.issues.append(f"{label} table {pointer:#010x} is outside the ROM")
+                return None
+            return start
+
+        warp_off = table_off(warp_p, warp_n, 8, "warp")
+        if warp_off is not None:
+            for i in range(warp_n):
+                x, y, elevation, warp_id, map_num, map_group = struct.unpack_from(
+                    "<hhBBBB", rom, warp_off + i * 8
+                )
+                metatile, behavior, issue = _tile_behavior(
+                    rom, block_at(x, y), primary, secondary, behavior_offset
+                )
+                if issue:
+                    live.issues.append(f"warp {i} at ({x},{y}): {issue}")
+                live.warps.append(
+                    LiveWarp(x, y, elevation, warp_id, map_num, map_group, metatile, behavior)
+                )
+
+        coord_off = table_off(coord_p, coord_n, 16, "coord")
+        if coord_off is not None:
+            for i in range(coord_n):
+                base = coord_off + i * 16
+                x, y, elevation, trigger, index = struct.unpack_from("<hhHHH", rom, base)
+                script = struct.unpack_from("<I", rom, base + 12)[0]
+                live.coords.append(LiveCoord(x, y, elevation, trigger, index, script))
+
+        bg_off = table_off(bg_p, bg_n, 12, "bg")
+        if bg_off is not None:
+            for i in range(bg_n):
+                base = bg_off + i * 12
+                x, y, elevation, kind = struct.unpack_from("<hhBB", rom, base)
+                script = struct.unpack_from("<I", rom, base + 8)[0]
+                live.bgs.append(LiveBg(x, y, elevation, kind, script))
+
+        if obj_n and not _is_rom_pointer(obj_p, len(rom)):
+            live.issues.append(f"object table {obj_p:#010x} is outside the ROM")
+
+    return live
+
+
+def format_map(live: LiveMap) -> str:
+    """Human-readable report for the CLI; stable enough to paste into an issue."""
+    lines = [
+        f"map {live.width}x{live.height} header {live.header_addr:#010x} "
+        f"layout {live.layout_addr:#010x} blocks {live.blockdata_addr:#010x}",
+        f"tilesets primary {live.primary_tileset:#010x} secondary {live.secondary_tileset:#010x}",
+    ]
+    lines.extend(live.rows)
+    for warp in live.warps:
+        behavior = "?" if warp.behavior is None else f"{warp.behavior:#05x}"
+        lines.append(
+            f"warp ({warp.x},{warp.y}) elev {warp.elevation} id {warp.warp_id} "
+            f"-> map {warp.map_group}.{warp.map_num} "
+            f"metatile {warp.metatile} behavior {behavior}"
+        )
+    for coord in live.coords:
+        lines.append(
+            f"coord ({coord.x},{coord.y}) trigger {coord.trigger:#06x} "
+            f"index {coord.index} script {coord.script:#010x}"
+        )
+    for bg in live.bgs:
+        lines.append(
+            f"bg ({bg.x},{bg.y}) kind {bg.kind} script {bg.script:#010x}"
+        )
+    for issue in live.issues:
+        lines.append(f"issue: {issue}")
+    return "\n".join(lines)

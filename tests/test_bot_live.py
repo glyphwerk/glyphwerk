@@ -1,0 +1,154 @@
+"""Tests for the live map reader (synthetic buffers, no game data)."""
+from __future__ import annotations
+
+import json
+import struct
+
+import pytest
+
+from glyphwerk.bot.live import (
+    CFRU_BEHAVIOR_OFFSET,
+    EWRAM_BASE,
+    ROM_BASE,
+    DumpError,
+    MemoryDump,
+    find_header,
+    read_live_map,
+)
+
+LAYOUT = 0x08001000
+BORDER = 0x08002000
+BLOCKS = 0x08002100
+PRIMARY = 0x08003000
+SECONDARY = 0x08003400
+METATILES_PRIMARY = 0x08003800
+ATTRS_PRIMARY = 0x08003900
+METATILES_SECONDARY = 0x08003A00
+ATTRS_SECONDARY = 0x08003B00
+EVENTS = 0x08004000
+WARPS = 0x08004100
+COORDS = 0x08004120
+BGS = 0x08004140
+HEADER_OFF = 0x1234
+
+
+def _off(ptr: int) -> int:
+    return ptr - ROM_BASE
+
+
+def _put32(rom: bytearray, ptr: int, value: int) -> None:
+    struct.pack_into("<I", rom, _off(ptr), value)
+
+
+def _make_rom() -> bytes:
+    rom = bytearray(0x6000)
+    # MapLayout: width, height, border, blocks, primary, secondary.
+    struct.pack_into("<iiIIII", rom, _off(LAYOUT), 5, 4, BORDER, BLOCKS, PRIMARY, SECONDARY)
+    # Collision: (1,1) blocked, the rest free.
+    blocks = [(1 << 10) if (x, y) == (1, 1) else 0 for y in range(4) for x in range(5)]
+    struct.pack_into("<20H", rom, _off(BLOCKS), *blocks)
+    # Block (4,0) is metatile 7, whose behaviour is 0x65 (south arrow warp).
+    struct.pack_into("<H", rom, _off(BLOCKS) + 2 * 4, 7)
+    struct.pack_into("<I", rom, _off(ATTRS_PRIMARY) + 7 * 4, 0x65)
+    _put32(rom, PRIMARY + 0x0C, METATILES_PRIMARY)
+    _put32(rom, PRIMARY + CFRU_BEHAVIOR_OFFSET, ATTRS_PRIMARY)
+    _put32(rom, SECONDARY + 0x0C, METATILES_SECONDARY)
+    _put32(rom, SECONDARY + CFRU_BEHAVIOR_OFFSET, ATTRS_SECONDARY)
+    # MapEvents: 0 objects, 2 warps, 1 coord, 1 bg.
+    rom[_off(EVENTS):_off(EVENTS) + 4] = bytes([0, 2, 1, 1])
+    struct.pack_into("<4I", rom, _off(EVENTS) + 4, 0, WARPS, COORDS, BGS)
+    struct.pack_into("<hhBBBB", rom, _off(WARPS), 4, 0, 3, 0, 1, 0)
+    struct.pack_into("<hhBBBB", rom, _off(WARPS) + 8, 2, 3, 0, 2, 0, 4)
+    # CoordEvent: x, y, elevation, trigger, index, padding, script.
+    struct.pack_into("<hhHHH", rom, _off(COORDS), 3, 1, 0, 0x4050, 1)
+    struct.pack_into("<I", rom, _off(COORDS) + 12, 0x08005000)
+    # BgEvent: x, y, elevation, kind, padding, script.
+    struct.pack_into("<hhBBH", rom, _off(BGS), 0, 2, 0, 5, 0)
+    struct.pack_into("<I", rom, _off(BGS) + 8, 0x08005010)
+    return bytes(rom)
+
+
+def _make_dump(*, events: int = EVENTS, ewram_extra_off: int | None = None) -> MemoryDump:
+    rom = bytearray(_make_rom())
+    # A second layout whose block table does not fit: 500x500 blocks need more
+    # ROM than exists, so it must never be mistaken for a live map.
+    rom.extend(bytes(0x7000 - len(rom)))
+    bad_layout = 0x08006800
+    struct.pack_into("<iiIIII", rom, _off(bad_layout), 500, 500, BORDER, BLOCKS, PRIMARY, SECONDARY)
+    ewram = bytearray(0x40000)
+    iwram = bytearray(0x8000)
+    if ewram_extra_off is not None:
+        struct.pack_into("<I", ewram, ewram_extra_off, bad_layout)
+    struct.pack_into("<4I", ewram, HEADER_OFF, LAYOUT, events, 0, 0)
+    return MemoryDump(rom=bytes(rom), ewram=bytes(ewram), iwram=bytes(iwram))
+
+
+def test_reads_layout_collision_and_events() -> None:
+    live = read_live_map(_make_dump())
+    assert (live.width, live.height) == (5, 4)
+    assert live.rows == [".....", ".#...", ".....", "....."]
+    assert live.header_addr == EWRAM_BASE + HEADER_OFF
+    assert live.layout_addr == LAYOUT
+
+    first = live.warps[0]
+    assert (first.x, first.y) == (4, 0)
+    assert (first.elevation, first.warp_id) == (3, 0)
+    assert (first.map_group, first.map_num) == (0, 1)
+    assert first.metatile == 7
+    assert first.behavior == 0x65
+    assert (live.warps[1].map_group, live.warps[1].map_num) == (4, 0)
+
+    assert [(c.x, c.y, c.trigger, c.index) for c in live.coords] == [(3, 1, 0x4050, 1)]
+    assert live.coords[0].script == 0x08005000
+    assert [(b.x, b.y, b.kind) for b in live.bgs] == [(0, 2, 5)]
+    assert live.bgs[0].script == 0x08005010
+    assert live.issues == []
+
+
+def test_skips_decoy_header_with_bad_events() -> None:
+    live = read_live_map(_make_dump(ewram_extra_off=0x100))
+    assert live.header_addr == EWRAM_BASE + HEADER_OFF
+
+
+def test_reports_out_of_rom_event_table() -> None:
+    live = read_live_map(_make_dump(events=0x0800FFFC))
+    assert live.warps == [] and live.coords == [] and live.bgs == []
+    assert any("event pointer" in issue for issue in live.issues)
+
+
+def test_missing_header_raises() -> None:
+    dump = MemoryDump(rom=bytes(0x6000), ewram=bytes(0x100), iwram=bytes(0x100))
+    with pytest.raises(DumpError, match="gMapHeader"):
+        find_header(dump)
+
+
+def test_bad_layout_pointer_is_not_a_header() -> None:
+    rom = bytearray(0x6000)
+    # width/height plausible, but the tileset pointers are outside the ROM.
+    struct.pack_into("<iiIIII", rom, _off(LAYOUT), 5, 4, BORDER, BLOCKS, 0x09000000, SECONDARY)
+    ewram = bytearray(0x40000)
+    struct.pack_into("<4I", ewram, HEADER_OFF, LAYOUT, EVENTS, 0, 0)
+    with pytest.raises(DumpError):
+        find_header(MemoryDump(bytes(rom), bytes(ewram), bytes(0x8000)))
+
+
+def test_to_world_is_one_map_and_notes_unresolved_warps() -> None:
+    world = read_live_map(_make_dump()).to_world()
+    assert world.maps[(0, 0)] == [".....", ".#...", ".....", "....."]
+    assert any("unresolved" in issue for issue in world.issues)
+
+
+def test_cli_writes_json(tmp_path, capsys) -> None:
+    from glyphwerk.cli import main
+
+    dump = _make_dump()
+    prefix = tmp_path / "state"
+    (tmp_path / "state_ROM.bin").write_bytes(dump.rom)
+    (tmp_path / "state_EWRAM.bin").write_bytes(dump.ewram)
+    (tmp_path / "state_IWRAM.bin").write_bytes(dump.iwram)
+    out = tmp_path / "map.json"
+    assert main(["bot", "live", "--dump", str(prefix), "--json", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "warp (4,0)" in text and "behavior 0x065" in text
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["width"] == 5 and payload["warps"][0]["behavior"] == 0x65
