@@ -71,3 +71,34 @@ trace, so it stays missing rather than being silently credited.
 2. Export map grids, warps, connections, and NPC `(x, y, flag_id)` metadata from your target ROM into your local database or JSON.
 3. Instantiate `WorldGraph(..., flags=LiveFlags(base_hex, ext_hex))` on each `req_<n>.txt` request.
 4. Write the resulting `RouteStep` sequence to `plan_<n>.lua` and let `explorer.lua` drive mGBA via real directional + `A`/`B` button presses.
+
+## World export: from a Porymap project to a route
+
+`glyphwerk bot world` reads a Porymap project (the same export a mapper opens
+from a ROM hack) and builds the graph the router needs:
+
+```bash
+glyphwerk bot world \
+  --project ~/rr-porymap \
+  --flag-ids flags.json \
+  --out local/rr-world.json
+```
+
+The loader reads `data/maps/map_groups.json`, `data/layouts/layouts.json`,
+`maps/<Name>/map.json` and the little-endian block data. A block is walkable
+when its collision field (bits 10–11) is zero. Object events become NPC
+blockers, warp events become edges, and map connections keep Porymap's offset
+sign.
+
+Two rules keep the result honest:
+
+- **Named flags need numeric ids.** Porymap writes `FLAG_HIDE_...`, while live
+  RAM is a bitset. Supply `--flag-ids` (a JSON object) or keep an
+  `include/constants/flags.h` in the project; without an id the NPC keeps
+  blocking. No flag is ever assumed cleared.
+- **Unresolvable warps and connections are dropped and listed** under
+  `issues`. A missing destination never becomes a guessed edge.
+
+`--route-from bank,map,x,y --route-to bank,map,x,y` prints the BFS route, so
+a new export can be tested before the emulator is started. The JSON written by
+`--out` is the input for a cold-boot run; no savestate is required.

@@ -49,15 +49,29 @@ class LiveFlags:
         ext_hex: str = "",
         *,
         ext_flag_start: int = 0x900,
-        overrides: dict[int, bool] | None = None,
+        overrides: dict[int | str, bool] | None = None,
+        flag_ids: dict[str, int] | None = None,
     ) -> None:
         self.base = bytes.fromhex(base_hex) if base_hex else b""
         self.ext = bytes.fromhex(ext_hex) if ext_hex else b""
         self.ext_flag_start = ext_flag_start
         self.overrides = dict(overrides or {})
+        self.flag_ids = dict(flag_ids or {})
 
-    def is_set(self, flag_id: int) -> bool:
-        """Return ``True`` iff ``flag_id != 0`` and its live bit is set (1)."""
+    def is_set(self, flag_id: int | str) -> bool:
+        """Return ``True`` iff the flag is known and its live bit is set (1).
+
+        Named flags are resolved through ``flag_ids``. An unknown name is
+        treated as unset, so an NPC with an unresolved flag keeps blocking its
+        tile instead of being silently removed.
+        """
+        if isinstance(flag_id, str):
+            if flag_id in self.overrides:
+                return bool(self.overrides[flag_id])
+            numeric = self.flag_ids.get(flag_id)
+            if numeric is None:
+                return False
+            flag_id = numeric
         if not flag_id:
             return False
         if flag_id in self.overrides:
@@ -77,7 +91,7 @@ class WorldGraph:
         self,
         maps: dict[tuple[int, int], list[str]],
         *,
-        npc_flags: dict[tuple[int, int, int, int], list[int]] | None = None,
+        npc_flags: dict[tuple[int, int, int, int], list[int | str]] | None = None,
         warps: dict[tuple[int, int, int, int], tuple[int, int, int, int]] | None = None,
         connections: dict[tuple[int, int], list[tuple[str, int, int, int]]] | None = None,
         script_warps: Iterable[ScriptWarp] = (),
