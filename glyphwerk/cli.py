@@ -647,12 +647,16 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "stripfont-scan":
+        from collections import Counter
+
         from glyphwerk.gfx.stripfont import scan_strips
 
         image = read_png(Path(args.png).read_bytes())
+        background = (Counter(image.pixels).most_common(1)[0][0]
+                      if args.auto_background else args.background)
         candidates = scan_strips(
             image,
-            background=args.background,
+            background=background,
             min_height=args.min_height,
             max_height=args.max_height,
             min_runs=args.min_runs,
@@ -662,6 +666,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             "ok": True,
             "png": args.png,
             "size": [image.width, image.height],
+            "background": background,
             "candidates": [
                 {"box": c.box, "width": c.width, "height": c.height,
                  "runs": c.runs, "ink_pixels": c.ink_pixels,
@@ -935,6 +940,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="stripfont-scan: minimum separated ink runs per band (default 1)")
     pg.add_argument("--row-gap", type=int, default=1,
                     help="stripfont-scan: blank rows still counted inside one band (default 1)")
+    pg.add_argument("--auto-background", action="store_true",
+                    help="stripfont-scan: use the most common palette index as background")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")

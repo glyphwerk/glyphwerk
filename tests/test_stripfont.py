@@ -382,6 +382,30 @@ def test_stripfont_scan_cli_writes_candidates(tmp_path) -> None:
     assert data["candidates"][0]["runs"] == 2
 
 
+def test_stripfont_scan_cli_auto_background(tmp_path) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import IndexedImage, write_png
+
+    width, height = 64, 24
+    pixels = bytearray([5] * (width * height))
+    for y in range(3, 8):
+        for x in range(2, 7):
+            pixels[y * width + x] = 1
+        for x in range(10, 15):
+            pixels[y * width + x] = 1
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    source = tmp_path / "sheet.png"
+    source.write_bytes(write_png(IndexedImage(width, height, bytes(pixels), palette)))
+    report = tmp_path / "scan.json"
+
+    assert main(["gfx", "stripfont-scan", "--png", str(source), "--auto-background",
+                 "--report", str(report)]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["background"] == 5
+    assert data["candidates"][0]["box"] == "0,0,16,8"
+    assert data["candidates"][0]["runs"] == 2
+
+
 def test_stripfont_batch_cli_writes_pngs_and_report(tmp_path) -> None:
     from glyphwerk.cli import main
     from glyphwerk.gfx.png import read_png
