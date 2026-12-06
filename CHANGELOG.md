@@ -1,0 +1,68 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own subscription or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.
+
+### Translators work in the tools they know (#43, #44)
+- `glyphwerk l10n export` / `import`: gettext PO and XLIFF 2.0 for Weblate, Crowdin, Lokalise, Phrase, memoQ, Trados and Poedit.
+- The import refuses entries whose source changed, unknown ids and unconfirmed (fuzzy/initial) translations. Unsafe XML (DOCTYPE, entities, inline markup) is rejected.
+- `glyphwerk l10n check` checks every string: font encodability, control-code parity, width and lines per page, byte budget. With `--format github` the findings appear as PR annotations.
+- `placement: "relocate"` marks a string the project has decided to move; an over-budget string then gives a `relocation` warning instead of a `byte-budget` error (#70, Maria).
+
+### Official terms (#46, #48, #68, #69, #73)
+- `glyphwerk l10n glossary` builds a term base from the PokeAPI CSV export (species, moves, items, abilities, types, natures).
+- The glossary records the SHA-256 of every CSV file it read. `--write-pin` / `--pin` pin the PokeAPI snapshot, so a later build refuses changed, missing or extra files (#73).
+- `l10n check --glossary` enforces the term base, optionally per category. Spaces and hyphens count as the same separator, so a longer name masks the shorter one inside it (#69, Maria).
+- `glyphwerk l10n fill` prefills entries whose whole source is one unambiguous term and marks them as AI drafts (#68, Maria).
+- `display` forms for fixed slots, such as a full name plus the short form that fits; a display that is not a real abbreviation gives a warning.
+- Dev container for a zero-setup start.
+
+### Coverage per kind of text (#71)
+- `glyphwerk l10n coverage --by-category` checks a catalog against a list of 58 Gen-3 text categories (name tables, descriptions, dialogue, menus) and reports each one as missing, incomplete or complete.
+- Expected counts come from `{"category": n}` or from a reference catalog, so a half-extracted table shows up as incomplete. Output as JSON or a Markdown table; `--strict` for CI.
+
+### Windows and placeholders (#72)
+- Profiles can keep a reserve per window (`reserve_px`) and give each window its own placeholder sizes (`placeholders`): a length limit times the widest glyph, a measured maximum, prefixes and extra room. The width check then measures every line with the longest possible names.
+
+### Text extraction and new games (#63, #66)
+- `glyphwerk extract` turns pointer-referenced text into a private catalog plus a pointer-site manifest, with strict validation and deduplication. The output stays in your private project (#66, Maria).
+- `glyphwerk onboard` drafts a planning profile for a ROM hack from structural facts. The report holds only counts, sizes and the input SHA-256; planning profiles cannot patch a ROM (#63, Maria).
+
+### Languages (#45, #62)
+- GBA game and language planning profiles: CFRU and Gen-3 bases (#45).
+- Language profiles for English, German, French, Italian and Spanish; `glyphwerk language list | check | plan` checks a text or a catalog against a target alphabet. Russian and Simplified Chinese stay planning profiles; `language plan` drafts a one-byte remap from free slots without recycling Latin glyphs (#62, Maria).
+
+### AI drafts with your own subscription, API or local model (#47, #53, #57, #65)
+- `glyphwerk ai suggest` drafts untranslated entries through the CLI you already pay for and are logged in to (Claude Code, Codex CLI, Gemini CLI) or through an API (Anthropic, any OpenAI-compatible endpoint). No key is stored.
+- Local models: Ollama, a llama.cpp server or a GGUF file loaded in-process, pinned with SHA-256. Local endpoints must be loopback unless `allow_remote` is set (#65).
+- Every draft passes the game checks. Failing drafts get one retry with the findings. Accepted drafts stay marked `review: ai` until a person confirms them.
+- Routing over several providers, accounts and instances: provider chains, own call caps, failover, a circuit breaker, parallel batches, and quota stops from a quota dashboard file. `routing.strategy: "quota"` sends each batch to the subscription furthest from its stop threshold.
+- `--style` puts the review team's house style into the prompt.
+- Agent skills for Claude Code (`skills/*/SKILL.md`) and `skills/AGENTS.md` for Codex and other agents: translate a batch, fix check findings, build the glossary, prepare review.
+
+### Review and progress (#55, #56)
+- `glyphwerk l10n review` is a local browser workshop on 127.0.0.1:
+  - cards with live checks, comments and approvals by name;
+  - `--consensus 2` for two-person sign-off; entries with errors cannot be approved;
+  - team style rules (sentence length, phrases to avoid, preferred words). The German example rules were measured from 309 reviewer edits.
+- `glyphwerk l10n stats` reports coverage per group, AI drafts waiting, errors per rule, contributions per person, achievements and next steps. Output as JSON, a static HTML page and a shields.io badge; `--previous` shows the change since an earlier run.
+
+### Graphics without hex work (#58, #60)
+- `glyphwerk gfx describe | export | import | label` with an asset manifest (offset, LZ77, 4/8bpp, palette, capacity, source hash, pointers).
+- Indexed PNG round trip. Import writes byte-guarded operations and refuses size, palette, index-range, hash and space violations. Unchanged pixels never rewrite stored bytes.
+- `gfx label` sets a caption with the game font and width table.
+- `runtime_indices`: import refuses pixels on palette indices the game recolours at runtime, such as lit windows at night (#60).
+- `gfx import --relocate-to`: a grown LZ77 block moves to free space with a 16-byte margin, listed pointers are rewritten, the old block stays untouched (#60).
+
+### Safety, bot and project
+- Guarded in-place ROM operations with interior-reference checks, plus native print evidence (#37).
+- `glyphwerk bot header` builds the mGBA harness header from a profile; `wram_bpre` values now reach the Lua script (#64, Maria).
+- Issue forms for language requests, game and ROM-hack profiles and starter tasks (#39).
+- CI checks relative Markdown links (#54, thanks @NginxL).
+- Tests: CLI smoke tests, Western romance letters, LZ77 and 4bpp edge cases (#32, #33, #34, thanks @zzheng0823-lgtm); a one-line error for invalid hex in `glyphwerk decode` (#36, thanks @Iamgs05); LZ77, byte scanning, repository scan, BPS wrapper and table errors (#61, Maria).
+
+### Thanks
+Maria (@mariaacore) wrote the tests of #61, the language profiles, text extraction, ROM-hack onboarding, the harness fix, planned relocation and the glossary improvements in this release. Thanks also to DMkiller, Leitplanke and Fabian (see the README).
+
+**Full changelog:** v0.1.2...v1.0.0
