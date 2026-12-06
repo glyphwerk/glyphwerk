@@ -99,6 +99,57 @@ def test_cli_build_and_enforce_glossary(tmp_path, capsys):
         main(["l10n", "glossary", "--out", str(out)])
 
 
+def test_glossary_records_the_snapshot_and_a_pin_detects_changes(tmp_path):
+    folder = pokeapi_folder(tmp_path)
+    built = glossary.from_pokeapi_csv(folder)
+    snap = built["pokeapi_snapshot"]
+    assert sorted(snap["files"]) == ["languages.csv", "move_names.csv", "pokemon_species_names.csv"]
+    assert snap["snapshot_sha256"] == glossary.snapshot_digest(snap["files"]) and snap["pinned"] is False
+    assert all(len(digest) == 64 for digest in snap["files"].values())
+
+    pin = glossary.make_pin(snap["files"], ref="abc123")
+    assert glossary.verify_pin(snap["files"], pin) == []
+    pinned = glossary.from_pokeapi_csv(folder, pin=pin)
+    assert pinned["pokeapi_snapshot"]["pinned"] is True and pinned["pokeapi_snapshot"]["pokeapi_ref"] == "abc123"
+    assert pinned["terms"] == built["terms"]
+
+    (folder / "move_names.csv").write_text("move_id,local_language_id,name\n5,9,Mega Punch\n5,6,Anders\n",
+                                           encoding="utf-8")
+    with pytest.raises(ValueError, match="move_names.csv: SHA-256"):
+        glossary.from_pokeapi_csv(folder, pin=pin)
+    write_csv(folder, "item_names.csv", ["item_id", "local_language_id", "name"], [[1, 9, "Ball"], [1, 6, "Ball"]])
+    problems = glossary.verify_pin(glossary.snapshot_hashes(folder), pin)
+    assert "item_names.csv: read but not pinned" in problems
+    (folder / "pokemon_species_names.csv").unlink()
+    assert "pokemon_species_names.csv: pinned but missing" in glossary.verify_pin(glossary.snapshot_hashes(folder), pin)
+
+
+def test_pin_validation_and_digest_mismatch(tmp_path):
+    hashes = glossary.snapshot_hashes(pokeapi_folder(tmp_path))
+    with pytest.raises(ValueError, match="schema_version"):
+        glossary.verify_pin(hashes, {"files": hashes})
+    pin = glossary.make_pin(hashes)
+    pin["snapshot_sha256"] = "0" * 64
+    assert glossary.verify_pin(hashes, pin) == ["snapshot_sha256 does not match the pinned files"]
+
+
+def test_cli_write_pin_then_build_against_it(tmp_path, capsys):
+    folder = pokeapi_folder(tmp_path)
+    out, pin = tmp_path / "terms.json", tmp_path / "pokeapi_pin.json"
+    base = ["l10n", "glossary", "--pokeapi-csv", str(folder), "--out", str(out)]
+    assert main(base + ["--write-pin", str(pin), "--pokeapi-ref", "v2-test"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    written = json.loads(pin.read_text(encoding="utf-8"))
+    assert written["pokeapi_ref"] == "v2-test" and written["snapshot_sha256"] == first["snapshot_sha256"]
+    assert main(base + ["--pin", str(pin)]) == 0
+    assert json.loads(capsys.readouterr().out)["pinned"] is True
+    (folder / "languages.csv").write_text("id,iso639,iso3166,identifier,official,order\n9,en,us,en,1,9\n"
+                                          "6,de,de,de,1,6\n", encoding="utf-8")
+    assert main(base + ["--pin", str(pin)]) == 2
+    assert "languages.csv: SHA-256" in capsys.readouterr().err
+    assert main(base + ["--pin", str(pin), "--write-pin", str(pin)]) == 2
+
+
 TERMS_FILL = [
     {"source": "Glare", "target": "Schlangenblick", "kind": "move"},
     {"source": "Psychic", "target": "Psycho", "kind": "type"},

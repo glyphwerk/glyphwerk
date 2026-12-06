@@ -247,10 +247,19 @@ def _is_xliff(path: str) -> bool:
 
 def _cmd_l10n(args: argparse.Namespace) -> int:
     if args.action == "glossary":
-        built = glossary.from_pokeapi_csv(args.pokeapi_csv, source=args.source_lang, target=args.target_lang)
+        if args.pin and args.write_pin:
+            raise ValueError("use either --pin (verify) or --write-pin (create), not both")
+        pin = json.loads(Path(args.pin).read_text(encoding="utf-8")) if args.pin else None
+        built = glossary.from_pokeapi_csv(args.pokeapi_csv, source=args.source_lang, target=args.target_lang,
+                                          pin=pin)
+        if args.write_pin:
+            made = glossary.make_pin(built["pokeapi_snapshot"]["files"], ref=args.pokeapi_ref)
+            Path(args.write_pin).write_text(json.dumps(made, indent=2) + "\n", encoding="utf-8", newline="\n")
         Path(args.out).write_text(json.dumps(built, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
-        print(json.dumps({"ok": True, "terms": len(built["terms"]), "kinds": built["kinds"], "out": args.out}))
+        print(json.dumps({"ok": True, "terms": len(built["terms"]), "kinds": built["kinds"],
+                          "snapshot_sha256": built["pokeapi_snapshot"]["snapshot_sha256"],
+                          "pinned": built["pokeapi_snapshot"]["pinned"], "out": args.out}))
         return 0
     catalog = l10n.load_catalog(args.catalog)
     if args.action == "fill":
@@ -546,6 +555,9 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
     pl.add_argument("--source-lang", default="en", help="glossary: PokeAPI language identifier of the source")
     pl.add_argument("--target-lang", default="de", help="glossary: PokeAPI language identifier of the target")
+    pl.add_argument("--pin", help="glossary: pin JSON; refuse CSV files whose SHA-256 differs")
+    pl.add_argument("--write-pin", help="glossary: write a pin JSON for the CSV files read now")
+    pl.add_argument("--pokeapi-ref", help="glossary: label stored in a new pin, e.g. the PokeAPI commit")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; stats: stats JSON")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
     pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
