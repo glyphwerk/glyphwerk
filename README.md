@@ -120,6 +120,7 @@ glyphwerk secret-scan .
 - [Graphics: manifest, PNG round trip and labels in the game font](docs/GRAPHICS.md)
 - [AI drafts with your own subscription or API](docs/AI_PROVIDERS.md): Claude Code, Codex or Gemini CLI, or an API; models per role, budget and quota stop, every draft checked
 - [Case study: a 32 MB FireRed hack translated with Glyphwerk](docs/CASE_STUDY_RADICAL_RED.md)
+- [Progress report: how far the Radical Red translation is, and what the hack taught Glyphwerk](docs/REPORT_RADICAL_RED_2026-12.md)
 - [Guarded release and native print checks](docs/GUARDED_RELEASE.md)
 - [Planning game and language profiles](docs/LANGUAGE_PROFILES.md)
 - [Engineering Lessons Learned (DE/EN)](docs/ERKENNTNISSE.md)
