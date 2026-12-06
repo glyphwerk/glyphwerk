@@ -108,6 +108,36 @@ def _cmd_bps(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_release(args: argparse.Namespace) -> int:
+    from glyphwerk import release
+
+    if args.action == "create":
+        entry = release.create_release(
+            args.base, args.patched, args.out_dir,
+            release_id=args.id, name=args.name, version=args.version,
+            language=args.language, base_label=args.base_label or "", notes=args.notes or "",
+            released=args.released,
+        )
+        print(json.dumps({"ok": True, "out_dir": args.out_dir, "patch": entry["patch"]["file"],
+                          "patch_size": entry["patch"]["size"], "patched_sha256": entry["patched"]["sha256"]},
+                         ensure_ascii=False))
+        return 0
+    if args.action == "verify":
+        expected = args.expect_sha256
+        if expected is None and args.index:
+            index = release.load_index(args.index)
+            slot = release._find(index, args.id, args.version)
+            if slot < 0:
+                raise ValueError(f"release {args.id!r} is not in {args.index}")
+            expected = index["releases"][slot]["patched"]["sha256"]
+        result = release.verify_release(args.base, args.patch, expected_sha256=expected)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+    info = release.patch_header(args.patch)
+    print(json.dumps({"ok": True, **info}, ensure_ascii=False))
+    return 0
+
+
 def _cmd_secret_scan(args: argparse.Namespace) -> int:
     findings = scan_directory(args.path, extra_banned_substrings=args.ban or ())
     for f in findings:
@@ -558,13 +588,30 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--strcpy-addr", type=lambda s: int(s, 0), default=None)
     pg.set_defaults(func=_cmd_gate)
 
-    pb = sub.add_parser("bps", help="Create or apply BPS patch via external flips binary")
+    pb = sub.add_parser("bps", help="Create or apply a BPS patch (pure Python, optional Flips)")
     pb.add_argument("action", choices=["create", "apply"])
     pb.add_argument("base")
     pb.add_argument("second", help="patched ROM (create) or .bps patch (apply)")
     pb.add_argument("out")
     pb.add_argument("--flips-bin", default=None)
     pb.set_defaults(func=_cmd_bps)
+
+    prel = sub.add_parser("release", help="Package a translation as a BPS patch and a patcher index")
+    prel.add_argument("action", choices=["create", "verify", "info"])
+    prel.add_argument("--base", help="create/verify: base ROM the player owns")
+    prel.add_argument("--patched", help="create: translated ROM to diff against the base")
+    prel.add_argument("--out-dir", help="create: directory for the patch and index.json")
+    prel.add_argument("--id", help="create/verify: stable release id, e.g. radicalred_v41_de")
+    prel.add_argument("--name", help="create: display name for the web patcher")
+    prel.add_argument("--version", default="1.0.0", help="release version (default: 1.0.0)")
+    prel.add_argument("--language", default="de", help="target language code (default: de)")
+    prel.add_argument("--base-label", help="create: what base file the player must own")
+    prel.add_argument("--notes", help="create: short release notes")
+    prel.add_argument("--released", help="create: optional release date, YYYY-MM-DD")
+    prel.add_argument("--patch", help="verify/info: .bps file")
+    prel.add_argument("--index", help="verify: index.json to read the expected hash from")
+    prel.add_argument("--expect-sha256", help="verify: expected SHA-256 of the patched ROM")
+    prel.set_defaults(func=_cmd_release)
 
     ps = sub.add_parser("secret-scan", help="Scan directory for ROMs, secrets, and private paths")
     ps.add_argument("path", default=".", nargs="?")
@@ -756,7 +803,13 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
-    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot", "language"}:
+    if args.cmd == "release":
+        needed = {"create": ["base", "patched", "out_dir", "id", "name"],
+                  "verify": ["base", "patch"], "info": ["patch"]}[args.action]
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"release {args.action} needs --{' --'.join(missing).replace('_', '-')}")
+    if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot",
+                    "language", "release"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:
