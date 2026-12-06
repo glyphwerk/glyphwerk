@@ -84,8 +84,9 @@ The hack exposed gaps that a single game would not have:
 - Reflow tooling rewraps pages without changing words or control codes, avoids
   orphan last lines, protects glossary terms across page boundaries, and skips
   windows whose geometry has not been measured yet instead of guessing.
-- A graphics inventory plus an OCR pass over all 5,214 referenced LZ77 streams
-  found the twelve text graphics a German version must touch (trainer card,
+- A graphics inventory plus an OCR pass over the 5,214 referenced LZ77 streams
+  in the 256 B-32 KiB range (of 10,010 in total) found the twelve text
+  graphics a German version must touch (trainer card,
   status labels, control hints, save warning, copyright line, logos). A tile
   matcher ranks which graphics are actually on a given screen, using a VRAM
   dump of the real screen.
