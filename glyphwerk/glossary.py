@@ -17,10 +17,14 @@ over the terms they contain.
 ``from_pokeapi_csv`` builds a glossary offline from the CSV export of the PokeAPI
 project (``data/v2/csv`` in github.com/PokeAPI/pokeapi), so official names for
 species, moves, items, abilities, types and natures come from one public source.
+The glossary records the SHA-256 of every CSV file it read; a pin file
+(``make_pin`` / ``verify_pin``) makes later builds refuse a different snapshot,
+so the term base only changes when a team updates the pin on purpose.
 """
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -117,10 +121,54 @@ def _language_id(csv_dir: Path, code: str) -> int:
     raise ValueError(f"Language {code!r} is not in languages.csv")
 
 
-def from_pokeapi_csv(csv_dir: str | Path, *, source: str = "en", target: str = "de",
-                     kinds: tuple[str, ...] = tuple(POKEAPI_FILES)) -> dict:
-    """Pair PokeAPI names by id. Missing files are skipped; the result says which kinds were used."""
+def snapshot_hashes(csv_dir: str | Path, kinds: tuple[str, ...] = tuple(POKEAPI_FILES)) -> dict[str, str]:
+    """SHA-256 of every PokeAPI CSV file the builder reads (``languages.csv`` plus the present kind files)."""
     folder = Path(csv_dir)
+    names = ["languages.csv"] + [POKEAPI_FILES[kind][0] for kind in kinds]
+    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+            for name in sorted(set(names)) if (folder / name).is_file()}
+
+
+def snapshot_digest(hashes: dict[str, str]) -> str:
+    """One SHA-256 for the whole snapshot: over the sorted ``name  sha256`` lines."""
+    lines = "".join(f"{name}  {digest}\n" for name, digest in sorted(hashes.items()))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def make_pin(hashes: dict[str, str], *, ref: str | None = None) -> dict:
+    pin = {"schema_version": 1, "snapshot_sha256": snapshot_digest(hashes), "files": dict(sorted(hashes.items()))}
+    if ref:
+        pin["pokeapi_ref"] = ref
+    return pin
+
+
+def verify_pin(hashes: dict[str, str], pin: dict) -> list[str]:
+    """Differences between the CSV files on disk and a pin; an empty list means the snapshot matches."""
+    if pin.get("schema_version") != 1 or not isinstance(pin.get("files"), dict) or not pin["files"]:
+        raise ValueError("PokeAPI pin needs schema_version 1 and a non-empty 'files' object")
+    problems = []
+    for name, digest in sorted(pin["files"].items()):
+        if name not in hashes:
+            problems.append(f"{name}: pinned but missing")
+        elif hashes[name] != digest:
+            problems.append(f"{name}: SHA-256 {hashes[name]} differs from pin {digest}")
+    problems += [f"{name}: read but not pinned" for name in sorted(set(hashes) - set(pin["files"]))]
+    if not problems and pin.get("snapshot_sha256") not in (None, snapshot_digest(hashes)):
+        problems.append("snapshot_sha256 does not match the pinned files")
+    return problems
+
+
+def from_pokeapi_csv(csv_dir: str | Path, *, source: str = "en", target: str = "de",
+                     kinds: tuple[str, ...] = tuple(POKEAPI_FILES), pin: dict | None = None) -> dict:
+    """Pair PokeAPI names by id. Missing files are skipped; the result says which kinds were used.
+
+    The result records the SHA-256 of every CSV file read, so a glossary can be traced to
+    one PokeAPI snapshot. With ``pin`` the build refuses a folder whose files differ.
+    """
+    folder = Path(csv_dir)
+    hashes = snapshot_hashes(folder, kinds)
+    if pin is not None and (problems := verify_pin(hashes, pin)):
+        raise ValueError("PokeAPI CSV snapshot differs from the pin: " + "; ".join(problems))
     source_id, target_id = _language_id(folder, source), _language_id(folder, target)
     terms, used = [], []
     for kind in kinds:
@@ -134,5 +182,9 @@ def from_pokeapi_csv(csv_dir: str | Path, *, source: str = "en", target: str = "
                 terms.append({"source": by_language[source_id], "target": by_language[target_id], "kind": kind})
     if not terms:
         raise ValueError("No term pairs found; check the CSV folder and language codes")
+    snapshot = {"files": hashes, "snapshot_sha256": snapshot_digest(hashes), "pinned": pin is not None}
+    if pin is not None and pin.get("pokeapi_ref"):
+        snapshot["pokeapi_ref"] = pin["pokeapi_ref"]
     return {"language": target, "source_language": source, "status": "generated",
-            "note": "Built from the PokeAPI CSV export; review before enforcing.", "kinds": used, "terms": terms}
+            "note": "Built from the PokeAPI CSV export; review before enforcing.", "kinds": used,
+            "pokeapi_snapshot": snapshot, "terms": terms}

@@ -159,6 +159,19 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 
 The builder pairs official names by id for species, moves, items, abilities, types and natures. Review the generated file before enforcing it, because a ROM hack may rename things on purpose.
 
+### Pin the PokeAPI snapshot
+
+PokeAPI keeps changing, and a term base should only change when the team decides so. Every generated glossary records the SHA-256 of each CSV file it read (`pokeapi_snapshot.files`) and one digest over all of them (`snapshot_sha256`). Pin that snapshot once and build against the pin afterwards:
+
+```bash
+# once, after reviewing the export: record the hashes (and the PokeAPI commit you used)
+glyphwerk l10n glossary --pokeapi-csv path/to/data/v2/csv --out terms_de.json --write-pin pokeapi_pin.json --pokeapi-ref <commit>
+# every later build: refuse a different snapshot
+glyphwerk l10n glossary --pokeapi-csv path/to/data/v2/csv --out terms_de.json --pin pokeapi_pin.json
+```
+
+With `--pin` the build stops (exit code 2) if a pinned file is missing, a hash differs, or a file is read that the pin does not list. Commit `pokeapi_pin.json` next to the glossary. To update, review the new export and write a new pin in a pull request of its own.
+
 Prefill what the term base already answers exactly, so translators spend their time on sentences:
 
 ```bash
