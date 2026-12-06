@@ -163,7 +163,19 @@ def test_bad_layout_pointer_is_not_a_header() -> None:
 def test_to_world_is_one_map_and_notes_unresolved_warps() -> None:
     world = read_live_map(_make_dump()).to_world()
     assert world.maps[(0, 0)] == [".....", ".#...", ".....", "....."]
+    assert world.npc_flags[(0, 0, 2, 1)] == [0x0123]
     assert any("unresolved" in issue for issue in world.issues)
+
+
+def test_to_world_blocks_object_tiles_until_their_flag_is_set() -> None:
+    from glyphwerk.bot.router import LiveFlags
+
+    world = read_live_map(_make_dump()).to_world()
+    static = world.to_graph()
+    assert static.is_walkable(0, 0, 2, 1) is False
+    assert static.is_walkable(0, 0, 3, 1) is True
+    with_flag = world.to_graph(LiveFlags(overrides={0x0123: True}))
+    assert with_flag.is_walkable(0, 0, 2, 1) is True
 
 
 def test_cli_writes_json(tmp_path, capsys) -> None:

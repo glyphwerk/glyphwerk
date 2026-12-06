@@ -198,7 +198,11 @@ class LiveMap:
                 f"{len(self.warps)} warp target(s) unresolved: only map "
                 f"{self.map_group}.{self.map_num} is in the dump"
             )
-        return World(maps={key: list(self.rows)}, names={key: name}, issues=issues)
+        npc_flags: dict[tuple[int, int, int, int], list[int | str]] = {}
+        for obj in self.objects:
+            npc_flags[(self.map_group, self.map_num, obj.x, obj.y)] = [obj.flag]
+        return World(maps={key: list(self.rows)}, names={key: name},
+                     npc_flags=npc_flags, issues=issues)
 
 
 def _rom_offset(ptr: int, rom_len: int) -> int | None:
