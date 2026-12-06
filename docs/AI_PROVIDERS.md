@@ -1,9 +1,9 @@
-# AI drafts with your own subscription or API
+# AI drafts with your own API key or a local model
 
 `glyphwerk ai` writes first drafts for untranslated catalog entries. Your team chooses the provider and the model. Glyphwerk checks every draft against the game before it reaches a human.
 
-- **Subscription:** use the command-line tool you already pay for and are logged in to (Claude Code, Codex CLI, Gemini CLI, or any tool that reads a prompt on stdin and prints the answer). No API key needed.
-- **API:** Anthropic Messages API or any OpenAI-compatible endpoint (including local servers such as Ollama or LM Studio). The key is read from an environment variable that you name; Glyphwerk never stores it.
+- **Your own API key:** Anthropic Messages API or any OpenAI-compatible endpoint. The key is read from an environment variable that you name; Glyphwerk never stores it.
+- **A local model:** Ollama, a llama.cpp server or a GGUF file (see [Local models](#local-models)). No key needed, and the text stays on your machine.
 
 ## Config
 
@@ -12,12 +12,11 @@ Copy [`examples/ai/glyphwerk-ai.example.json`](../examples/ai/glyphwerk-ai.examp
 ```json
 {
   "providers": {
-    "claude-sub": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet"},
-    "codex-sub":  {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5"},
     "anthropic":  {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY"},
-    "local":      {"kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3"}
+    "openai":     {"kind": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-5.5", "api_key_env": "OPENAI_API_KEY"},
+    "local":      {"kind": "ollama", "model": "qwen3:8b"}
   },
-  "roles": {"translate": "claude-sub", "review": "codex-sub"},
+  "roles": {"translate": "anthropic", "review": "openai"},
   "budget": {"max_calls": 50, "max_prompt_chars": 300000,
              "quota_file": "quota.json", "quota_account": "team-main",
              "stop_at_week_percent": 90, "stop_at_five_percent": 95}
@@ -26,11 +25,11 @@ Copy [`examples/ai/glyphwerk-ai.example.json`](../examples/ai/glyphwerk-ai.examp
 
 | Field | Meaning |
 | --- | --- |
-| `providers.*.kind` | `cli`, `anthropic` or `openai` (OpenAI-compatible). |
-| `providers.*.command` | For `cli`: the command as a list (no shell). `{model}` is replaced by `model`. The prompt arrives on stdin as UTF-8. |
+| `providers.*.kind` | `anthropic`, `openai` (any OpenAI-compatible endpoint) or one of the [local kinds](#local-models). |
+| `providers.*.api_key_env` | The environment variable that holds your API key. |
 | `roles` | Which provider each task uses. Every team member can keep a personal config with their own models. |
 | `budget.max_calls`, `budget.max_prompt_chars` | Hard stop for one run. |
-| `budget.quota_file` + `quota_account` | A JSON file with your plan usage, for example exported by a quota dashboard: `{"accounts": [{"key": "team-main", "week": {"used": 42.0}, "five": {"used": 10.0}}]}`. The run stops before a call when `week.used` or `five.used` reaches `stop_at_week_percent` or `stop_at_five_percent`. |
+| `budget.quota_file` + `quota_account` | A JSON file with your usage per account, for example exported by your team's usage dashboard: `{"accounts": [{"key": "team-main", "week": {"used": 42.0}, "five": {"used": 10.0}}]}`. The run stops before a call when `week.used` or `five.used` reaches `stop_at_week_percent` or `stop_at_five_percent`. |
 
 Check what is usable on this machine:
 
@@ -61,19 +60,19 @@ Exit codes: 0 when every draft was accepted, 1 when some were rejected, 3 when t
 
 ## Several providers, accounts and instances
 
-A team rarely has one big quota. It has a few subscriptions, maybe a second account, and a local model. Give a role a chain instead of one name, and Glyphwerk routes every batch:
+A team rarely has one big budget. It has an API key or two, maybe a second account, and a local model. Give a role a chain instead of one name, and Glyphwerk routes every batch:
 
 ```json
 {
   "providers": {
-    "claude-main": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet",
-                    "quota_account": "claude-main", "instances": 2},
-    "codex":       {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5",
-                    "quota_account": "codex", "stop_at_week_percent": 80},
-    "api":         {"kind": "anthropic", "model": "claude-sonnet-5-5", "max_calls": 20},
-    "local":       {"kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3"}
+    "anthropic":   {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY",
+                    "quota_account": "anthropic", "instances": 2},
+    "openai":      {"kind": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-5.5",
+                    "api_key_env": "OPENAI_API_KEY", "quota_account": "openai", "stop_at_week_percent": 80},
+    "second-key":  {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY_2", "max_calls": 20},
+    "local":       {"kind": "ollama", "model": "qwen3:8b"}
   },
-  "roles": {"translate": ["claude-main", "codex", "api", "local"]},
+  "roles": {"translate": ["anthropic", "openai", "second-key", "local"]},
   "routing": {"strategy": "priority", "failure_limit": 2},
   "budget": {"max_calls": 200, "quota_file": "quota.json", "stop_at_week_percent": 90}
 }
@@ -85,7 +84,7 @@ A team rarely has one big quota. It has a few subscriptions, maybe a second acco
 | `quota_account` | The provider is skipped while its account in the quota file is at or past `stop_at_week_percent` / `stop_at_five_percent` (per provider, else the budget's values). |
 | `max_calls` (provider) | Cost cap for this provider alone; then the next one takes over. |
 | `instances` | How many calls may run on this provider at the same time. |
-| `routing.strategy` | `priority`: always the first usable provider. `spread`: the least loaded one, relative to its instances. `quota`: the subscription furthest from its stop threshold (highest of week and 5-hour use, relative to the stop values); providers without quota data come last, in chain order. |
+| `routing.strategy` | `priority`: always the first usable provider. `spread`: the least loaded one, relative to its instances. `quota`: the account furthest from its stop threshold (highest of week and 5-hour use, relative to the stop values); providers without quota data come last, in chain order. |
 | `routing.failure_limit` | After this many failures in a row (exit code, timeout, network error, answer without JSON), the provider is out for the rest of the run. A failed batch goes on to the next provider at once. |
 | `--parallel N` | Batches in flight at once. Results keep the catalog order. |
 
@@ -93,16 +92,16 @@ The global `budget` still caps the whole run. When no provider is usable, the ru
 
 `glyphwerk ai providers` shows for every provider whether it is installed, its instances, its own cap and, with a quota file, whether the router would skip it right now. `ai suggest` reports `usage` per provider (calls, prompt characters, failures, why it was skipped) and `accepted_by_provider`, which a team can feed into its dashboard.
 
-The quota file uses the format of the quota dashboard:
+The quota file lists the usage per account in percent:
 
 ```json
-{"accounts": [{"key": "claude-main", "week": {"used": 42.0}, "five": {"used": 12.5}},
-              {"key": "codex", "week": {"used": 81.0}, "five": {"used": 3.0}}]}
+{"accounts": [{"key": "anthropic", "week": {"used": 42.0}, "five": {"used": 12.5}},
+              {"key": "openai", "week": {"used": 81.0}, "five": {"used": 3.0}}]}
 ```
 
 ## Local models
 
-Local models cost no subscription quota and the text never leaves your machine. The same budget, routing, checks and review marks apply.
+Local models need no API key, cost nothing per call and the text never leaves your machine. The same budget, routing, checks and review marks apply.
 
 | Kind | Talks to | Minimal config |
 | --- | --- | --- |
@@ -115,7 +114,7 @@ Local models cost no subscription quota and the text never leaves your machine. 
 - Optional per provider: `temperature` (default 0.2), `num_ctx`, `max_tokens`.
 - `glyphwerk ai providers` probes local servers (`/api/tags` for Ollama, `/health` for llama.cpp) without sending any catalog text and tells you when a model still has to be pulled.
 
-A typical chain drafts with a local model first and falls back to a subscription: `"translate": ["ollama", "claude-sub"]`.
+A typical chain drafts with a local model first and falls back to an API: `"translate": ["ollama", "anthropic"]`.
 
 ## Privacy
 

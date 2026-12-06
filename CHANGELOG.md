@@ -2,7 +2,7 @@
 
 ## 1.0.0 (unreleased)
 
-The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own subscription or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.
+The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own API key or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.
 
 ### Translators work in the tools they know (#43, #44)
 - `glyphwerk l10n export` / `import`: gettext PO and XLIFF 2.0 for Weblate, Crowdin, Lokalise, Phrase, memoQ, Trados and Poedit.
@@ -54,11 +54,11 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - GBA game and language planning profiles: CFRU and Gen-3 bases (#45).
 - Language profiles for English, German, French, Italian and Spanish; `glyphwerk language list | check | plan` checks a text or a catalog against a target alphabet. Russian and Simplified Chinese stay planning profiles; `language plan` drafts a one-byte remap from free slots without recycling Latin glyphs (#62, Maria).
 
-### AI drafts with your own subscription, API or local model (#47, #53, #57, #65)
-- `glyphwerk ai suggest` drafts untranslated entries through the CLI you already pay for and are logged in to (Claude Code, Codex CLI, Gemini CLI) or through an API (Anthropic, any OpenAI-compatible endpoint). No key is stored.
+### AI drafts with your own API key or a local model (#47, #53, #57, #65)
+- `glyphwerk ai suggest` drafts untranslated entries through an API with your own key (Anthropic, any OpenAI-compatible endpoint) or through a local model. The key is read from an environment variable and never stored.
 - Local models: Ollama, a llama.cpp server or a GGUF file loaded in-process, pinned with SHA-256. Local endpoints must be loopback unless `allow_remote` is set (#65).
 - Every draft passes the game checks. Failing drafts get one retry with the findings. Accepted drafts stay marked `review: ai` until a person confirms them.
-- Routing over several providers, accounts and instances: provider chains, own call caps, failover, a circuit breaker, parallel batches, and quota stops from a quota dashboard file. `routing.strategy: "quota"` sends each batch to the subscription furthest from its stop threshold.
+- Routing over several providers, accounts and instances: provider chains, own call caps, failover, a circuit breaker, parallel batches, and quota stops from a usage file per account. `routing.strategy: "quota"` sends each batch to the account furthest from its stop threshold.
 - `--style` puts the review team's house style into the prompt.
 - Agent skills for Claude Code (`skills/*/SKILL.md`) and `skills/AGENTS.md` for Codex and other agents: translate a batch, fix check findings, build the glossary, prepare review.
 

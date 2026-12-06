@@ -17,9 +17,9 @@ Teams that work with AI agents get the Glyphwerk workflows as ready-made instruc
   ```
 - **Codex, Gemini CLI and other agents that read `AGENTS.md`:** copy [`skills/AGENTS.md`](../skills/AGENTS.md) into your project or append it to your existing `AGENTS.md`.
 
-## Spending a team's quota wisely
+## Spending a team's budget wisely
 
-Several subscriptions (for example two Claude plans and a Codex plan) can share one role. With `"routing": {"strategy": "quota"}` each batch goes to the subscription that is furthest from its stop threshold, measured from the team's quota file; providers without quota data (an API with its own `max_calls`, a local model) come after them. Details in [AI_PROVIDERS.md](AI_PROVIDERS.md).
+Several providers (for example two API keys and a local model) can share one role. With `"routing": {"strategy": "quota"}` each batch goes to the account that is furthest from its stop threshold, measured from the team's quota file; providers without quota data (an API with only its own `max_calls`, a local model) come after them. Details in [AI_PROVIDERS.md](AI_PROVIDERS.md).
 
 ## House style in drafts
 

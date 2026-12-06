@@ -1,14 +1,12 @@
 {
   "providers": {
-    "claude-sub": {"kind": "cli", "command": ["claude", "-p", "--model", "{model}"], "model": "sonnet",
-                   "quota_account": "claude-sub", "instances": 2},
-    "codex-sub": {"kind": "cli", "command": ["codex", "exec", "--model", "{model}", "-"], "model": "gpt-5.5",
-                  "quota_account": "codex-sub"},
-    "gemini-sub": {"kind": "cli", "command": ["gemini", "--model", "{model}"], "model": "gemini-2.5-pro"},
-    "anthropic": {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY", "max_calls": 20},
-    "local": {"kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3"}
+    "anthropic": {"kind": "anthropic", "model": "claude-sonnet-5-5", "api_key_env": "ANTHROPIC_API_KEY",
+                  "quota_account": "anthropic", "instances": 2},
+    "openai": {"kind": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-5.5",
+               "api_key_env": "OPENAI_API_KEY", "max_calls": 20},
+    "local": {"kind": "ollama", "model": "qwen3:8b"}
   },
-  "roles": {"translate": ["claude-sub", "codex-sub", "gemini-sub", "local"], "review": "codex-sub"},
+  "roles": {"translate": ["local", "anthropic", "openai"], "review": "openai"},
   "routing": {"strategy": "priority", "failure_limit": 2},
   "budget": {"max_calls": 50, "max_prompt_chars": 300000, "stop_at_week_percent": 90, "stop_at_five_percent": 95}
 }

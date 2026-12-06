@@ -908,7 +908,7 @@ def build_parser() -> argparse.ArgumentParser:
     plang.add_argument("--out", help="plan: write the plan JSON")
     plang.set_defaults(func=_cmd_language)
 
-    pa = sub.add_parser("ai", help="AI drafts with your own subscription CLI or API, checked against the game")
+    pa = sub.add_parser("ai", help="AI drafts with your own API key or a local model, checked against the game")
     pa.add_argument("action", choices=["providers", "suggest"])
     pa.add_argument("--config", required=True, help="AI config JSON: providers, roles, budget (docs/AI_PROVIDERS.md)")
     pa.add_argument("--catalog", help="suggest: translation catalog JSON")
