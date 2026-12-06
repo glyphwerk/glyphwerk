@@ -190,7 +190,7 @@ What improves is the **corpus of measured behaviour**: 208 px boxes, three-line
 pages that do not scroll, umlaut coverage, relocation budgets, palette-correct
 layer probes. Each one is now a number or a test that the next hack inherits.
 The honest formulation: Radical Red did not train Glyphwerk; it *audited* it,
-and the audit was turned into code and tests (325 tests with the graphics
+and the audit was turned into code and tests (327 tests with the graphics
 reuse, more with the bot and release branches; `ruff` clean).
 
 ## How far is it?
