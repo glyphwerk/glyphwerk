@@ -79,7 +79,36 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 
 The exit code is 1 when there are errors. JSON output includes coverage (`total`, `translated`, `percent`).
 
-## 4. Audit line widths
+
+## 4. Build
+
+`l10n build` writes the checked catalog into a ROM. It needs the base ROM and the pointer-site manifest from [`glyphwerk extract`](TEXT_EXTRACTION.md), because only the manifest knows which words point at a string:
+
+```bash
+glyphwerk l10n build \
+  --catalog catalog.json \
+  --rom game.gba --manifest pointers.json \
+  --out game.de.gba --report build.json
+
+# Analyse, verify and hash without writing the ROM
+glyphwerk l10n build --catalog catalog.json --rom game.gba --manifest pointers.json \
+  --out game.de.gba --dry-run
+```
+
+The policy is **in-place first, relocate only what grew**:
+
+| Situation | What happens |
+| --- | --- |
+| Target encodes to the same length or shorter than its source | Written at every pointer-derived copy, padded with `0xFF` inside the string's **own** source footprint. |
+| Target is longer | One shared stream per catalog entry is allocated in a free ROM region; every safe pointer site of every copy is retargeted to it. |
+| Copy bytes differ from the catalog `source` | The build stops with a problem instead of overwriting a neighbour. |
+| Pointer site is in the ROM header, a detected table-base literal or an LZ77 graphic block | The site is skipped and counted (`relocated_sites_skipped`); a grown entry with no safe site is an error. |
+
+Manifest budgets such as `max_bytes` or `inplace_budget` are **not** trusted for writes: for merged duplicate strings they can come from a larger copy and reach into the next string. Only the encoded source length is used. Every changed entry is read back byte for byte afterwards, and `gfx_pointers` and `rom_header` run as binary gates.
+
+The report is deterministic JSON: input/output SHA-256, per-category counts, allocator bytes, relocation destinations, skipped sites, table-base findings and the problem list. Two builds from the same input produce the same output hash.
+
+## 5. Audit line widths
 
 `l10n check` measures an entry only when it names a `window`. A catalog can be complete without any `window` fields, so `l10n width` measures every translated entry against a default window:
 
@@ -102,7 +131,7 @@ The JSON report groups overflows by category and lists the widest entries with p
 
 A native screen test calibrates the threshold: in FireRed the standard message box draws text from x=16 to about x=224, so a line may be 208 px wide. A 241 px German line was cut mid-word at the box edge on hardware-accurate mGBA. Keep full-screen help text below its own wider limit; audit it with `--limit-px 232`.
 
-## 5. In CI
+## 6. In CI
 
 ```yaml
 - run: python -m pip install glyphwerk-gba

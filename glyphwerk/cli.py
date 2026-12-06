@@ -8,7 +8,19 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from glyphwerk import __version__, ai, categories, extract, glossary, l10n, language, onboard, review, stats
+from glyphwerk import (
+    __version__,
+    ai,
+    categories,
+    extract,
+    glossary,
+    l10n,
+    l10n_build,
+    language,
+    onboard,
+    review,
+    stats,
+)
 from glyphwerk.bot import harness as bot_harness
 from glyphwerk.codec.pcs import decode, encode
 from glyphwerk.codec.width import FontWidths, lint_text
@@ -314,6 +326,34 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": True, "coverage": l10n.coverage(merged), **filled, "out": args.out},
                          ensure_ascii=False))
         return 0
+    if args.action == "build":
+        if not args.rom or not args.manifest or not args.out:
+            raise SystemExit("l10n build needs --rom, --manifest and --out")
+        result = l10n_build.build_rom(
+            Path(args.rom).read_bytes(),
+            catalog,
+            json.loads(Path(args.manifest).read_text(encoding="utf-8")),
+        )
+        report = dict(result.report)
+        report["dry_run"] = bool(args.dry_run)
+        if args.report:
+            Path(args.report).write_text(
+                json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+            )
+        if not args.dry_run and not result.problems:
+            Path(args.out).write_bytes(result.rom)
+        print(json.dumps({
+            "out": args.out,
+            "dry_run": bool(args.dry_run),
+            "counts": report["counts"],
+            "allocator": report["allocator"],
+            "gates": report["gates"],
+            "problems": len(result.problems),
+            "output_sha256": report["output_sha256"],
+        }, ensure_ascii=False))
+        for problem in result.problems[:20]:
+            print("PROBLEM", problem)
+        return int(bool(result.problems))
     if args.action == "export":
         writer = l10n.export_xliff if _is_xliff(args.out) else l10n.export_po
         Path(args.out).write_text(writer(catalog), encoding="utf-8", newline="\n")
@@ -594,7 +634,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
     pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review",
-                                       "coverage", "width"])
+                                       "coverage", "width", "build"])
     pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
     pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms")
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
@@ -603,8 +643,12 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--pin", help="glossary: pin JSON; refuse CSV files whose SHA-256 differs")
     pl.add_argument("--write-pin", help="glossary: write a pin JSON for the CSV files read now")
     pl.add_argument("--pokeapi-ref", help="glossary: label stored in a new pin, e.g. the PokeAPI commit")
+    pl.add_argument("--rom", help="build: base ROM to patch")
+    pl.add_argument("--manifest", help="build: pointer-site manifest from glyphwerk extract")
+    pl.add_argument("--report", help="build: build report JSON to write")
+    pl.add_argument("--dry-run", action="store_true", help="build: analyse and verify, write no ROM")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; "
-                                   "stats: stats JSON; width: audit report JSON")
+                                   "stats: stats JSON; width: audit report JSON; build: patched ROM")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
     pl.add_argument("--keep-fuzzy", action="store_true", help="import: also take fuzzy translations")
     pl.add_argument("--overwrite", action="store_true", help="fill: also replace existing targets")
@@ -692,7 +736,8 @@ def main(argv: list[str] | None = None) -> int:
         needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
                   "stats": ["catalog", "profile"], "fill": ["catalog", "glossary", "out"],
                   "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"],
-                  "coverage": ["catalog"], "width": ["catalog", "profile"]}[args.action]
+                  "coverage": ["catalog"], "width": ["catalog", "profile"],
+                  "build": ["catalog", "rom", "manifest", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "extract":

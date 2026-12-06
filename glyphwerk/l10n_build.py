@@ -1,0 +1,322 @@
+"""Deterministic in-place-first build of a translated catalog into a ROM.
+
+This is the write step that follows extraction, translation and ``l10n check``.
+It is deliberately policy-light: the caller supplies a base ROM, a catalog and
+the pointer manifest produced by :mod:`glyphwerk.extract`. The builder then
+
+1. verifies that every pointer-derived copy still contains the exact source
+   bytes recorded in the catalog,
+2. writes translations that fit their *own* source footprint in place, padding
+   only inside that footprint,
+3. allocates one shared relocated stream per grown entry and retargets only
+   pointer sites that still hold the expected ROM address,
+4. refuses to touch the ROM header, LZ77 graphics or detected table bases,
+5. verifies every placed string by reading it back, and
+6. optionally runs the binary safety gates.
+
+The output is a plain ``bytes`` ROM; nothing is written to disk here. The
+command-line wrapper lives in :mod:`glyphwerk.cli`.
+
+The builder never trusts a manifest ``max_bytes``/``inplace_budget`` for
+in-place writes. For merged duplicate strings those budgets can come from a
+larger copy and reach into the next string. Only the encoded source length is
+used, so a write can never spill into a neighbour.
+"""
+from __future__ import annotations
+
+import bisect
+import hashlib
+import itertools
+import struct
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from glyphwerk.codec.pcs import TERMINATOR, encode
+from glyphwerk.gates.gfx_pointers import check_gfx_pointers
+from glyphwerk.gates.rom_header import check_rom_header_pointers
+from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
+from glyphwerk.rom.table_guard import detect_table_base_literals
+
+ROM_BASE = 0x08000000
+HEADER_GUARD_END = 0x200
+
+
+@dataclass(frozen=True)
+class BuildResult:
+    """Patched ROM bytes plus a machine-readable build report."""
+
+    rom: bytes
+    report: dict
+    problems: list[str]
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def _u32(data: bytes | bytearray, offset: int) -> int:
+    return struct.unpack_from("<I", data, offset)[0]
+
+
+def _sha256(data: bytes | bytearray) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def build_rom(
+    rom: bytes | bytearray,
+    catalog: dict,
+    manifest: dict,
+    *,
+    min_run: int = 64,
+    gates: bool = True,
+    manifest_sha_check: bool = True,
+) -> BuildResult:
+    """Patch ``rom`` with the translations in ``catalog``.
+
+    ``manifest`` is the pointer-site manifest from ``glyphwerk extract``. Every
+    catalog entry must have a manifest entry and at least one pointer site.
+    Grown entries need at least one mutable site; otherwise the entry is
+    reported in ``skipped_entries`` and in ``problems``.
+    """
+    base = bytes(rom)
+    patched = bytearray(base)
+    problems: list[str] = []
+    counts: Counter[str] = Counter({
+        "entries": len(catalog.get("entries", [])),
+        "untranslated_entries": 0,
+        "unchanged_entries": 0,
+        "grow_entries": 0,
+        "inplace_entries": 0,
+        "inplace_copies": 0,
+        "relocated_entries": 0,
+        "relocated_copies": 0,
+        "relocated_sites": 0,
+        "relocated_sites_skipped": 0,
+        "relocated_bytes": 0,
+        "relocation_skipped_entries": 0,
+    })
+
+    if manifest_sha_check and manifest.get("rom_sha256") and manifest["rom_sha256"] != _sha256(base):
+        problems.append(
+            f"manifest rom_sha256 {manifest['rom_sha256']} does not match input {_sha256(base)}"
+        )
+
+    manifest_by_id = {entry["id"]: entry for entry in manifest.get("entries", [])}
+    work: list[dict] = []
+    for entry in catalog.get("entries", []):
+        entry_id = entry["id"]
+        manifest_entry = manifest_by_id.get(entry_id)
+        if manifest_entry is None:
+            problems.append(f"{entry_id}: no manifest entry")
+            continue
+        target_text = entry.get("target", "")
+        if not target_text:
+            counts["untranslated_entries"] += 1
+            continue
+        source, bad_source = encode(entry["source"], terminate=True)
+        target, bad_target = encode(target_text, terminate=True)
+        if bad_source or bad_target:
+            problems.append(f"{entry_id}: unencodable source={bad_source} target={bad_target}")
+            continue
+
+        copies: dict[int, list[int]] = {}
+        for site in manifest_entry.get("sites", []):
+            site_offset = site["offset"]
+            if site_offset < 0 or site_offset + 4 > len(base):
+                problems.append(f"{entry_id}: pointer site 0x{site_offset:X} outside ROM")
+                continue
+            word = _u32(base, site_offset)
+            if ROM_BASE <= word < ROM_BASE + len(base):
+                copies.setdefault(word - ROM_BASE, []).append(site_offset)
+        if not copies:
+            problems.append(f"{entry_id}: no ROM-address pointer site")
+            continue
+        bad_copy = False
+        for copy in copies:
+            if copy < HEADER_GUARD_END or copy + len(source) > len(base):
+                problems.append(f"{entry_id}: copy 0x{copy:X} outside writable ROM")
+                bad_copy = True
+            elif base[copy : copy + len(source)] != source:
+                problems.append(f"{entry_id}: copy 0x{copy:X} does not match source bytes")
+                bad_copy = True
+        if bad_copy:
+            continue
+
+        work.append(
+            {
+                "id": entry_id,
+                "offset": manifest_entry["offset"],
+                "source": source,
+                "target": target,
+                "copies": copies,
+                "changed": target != source,
+            }
+        )
+
+    # Strings must never be read from or written into an LZ77 graphic payload.
+    gfx_locks = graphic_lock_ranges(base)
+    gfx_starts = [start for start, _ in gfx_locks]
+
+    def in_gfx(offset: int) -> bool:
+        index = bisect.bisect_right(gfx_starts, offset) - 1
+        return index >= 0 and offset < gfx_locks[index][1]
+
+    def overlaps_gfx(start: int, end: int) -> bool:
+        return in_gfx(start) or (end > start and in_gfx(end - 1))
+
+    # 1. In-place writes, only inside the entry's own source footprint.
+    inplace_ranges: list[tuple[int, int]] = []
+    counts["entries"] = len(catalog.get("entries", []))
+    for item in work:
+        if not item["changed"]:
+            counts["unchanged_entries"] += 1
+            continue
+        source: bytes = item["source"]
+        target: bytes = item["target"]
+        if len(target) > len(source):
+            counts["grow_entries"] += 1
+            continue
+        padding = bytes([TERMINATOR]) * (len(source) - len(target))
+        for copy in item["copies"]:
+            if overlaps_gfx(copy, copy + len(source)):
+                problems.append(f"{item['id']}: copy 0x{copy:X} intersects a graphics block")
+                continue
+            patched[copy : copy + len(source)] = target + padding
+            inplace_ranges.append((copy, copy + len(source)))
+        counts["inplace_entries"] += 1
+        counts["inplace_copies"] += len(item["copies"])
+
+    inplace_ranges.sort()
+    for previous, current in itertools.pairwise(inplace_ranges):
+        if current[0] < previous[1]:
+            problems.append(
+                f"in-place ranges overlap: 0x{previous[0]:X}-0x{previous[1]:X} "
+                f"and 0x{current[0]:X}-0x{current[1]:X}"
+            )
+
+    # 2. One shared relocated stream per grown entry; retarget safe sites only.
+    allocator = PoolAllocator(base, min_run=min_run, reserved_ranges=gfx_locks)
+    free_at_start = allocator.free_bytes
+    site_offsets = sorted(
+        {
+            site["offset"]
+            for entry in catalog.get("entries", [])
+            for site in manifest_by_id.get(entry["id"], {}).get("sites", [])
+        }
+    )
+    table_bases = detect_table_base_literals(base, site_offsets)
+    relocations: dict[str, dict] = {}
+    skipped_entries: list[str] = []
+    for item in work:
+        if not item["changed"] or len(item["target"]) <= len(item["source"]):
+            continue
+        mutable: list[int] = []
+        skipped: list[int] = []
+        for copy, sites in item["copies"].items():
+            expected_word = ROM_BASE + copy
+            for site_offset in sites:
+                if (
+                    site_offset < HEADER_GUARD_END
+                    or site_offset in table_bases
+                    or in_gfx(site_offset)
+                    or _u32(base, site_offset) != expected_word
+                ):
+                    skipped.append(site_offset)
+                    continue
+                mutable.append(site_offset)
+        if not mutable:
+            skipped_entries.append(item["id"])
+            counts["relocation_skipped_entries"] += 1
+            problems.append(f"{item['id']}: grew but has no mutable pointer site")
+            continue
+        destination = allocator.alloc(len(item["target"]))
+        patched[destination : destination + len(item["target"])] = item["target"]
+        new_word = ROM_BASE + destination
+        for site_offset in mutable:
+            struct.pack_into("<I", patched, site_offset, new_word)
+        relocations[item["id"]] = {
+            "destination": destination,
+            "length": len(item["target"]),
+            "copies": sorted(item["copies"]),
+            "sites_updated": sorted(mutable),
+            "sites_skipped": sorted(skipped),
+        }
+        counts["relocated_entries"] += 1
+        counts["relocated_copies"] += len(item["copies"])
+        counts["relocated_sites"] += len(mutable)
+        counts["relocated_sites_skipped"] += len(skipped)
+        counts["relocated_bytes"] += len(item["target"])
+
+    # 3. Readback: every changed entry must carry its exact target bytes.
+    for item in work:
+        if not item["changed"]:
+            continue
+        target: bytes = item["target"]
+        if len(target) <= len(item["source"]):
+            for copy in item["copies"]:
+                got = bytes(patched[copy : copy + len(target)])
+                if got != target:
+                    problems.append(f"{item['id']}: in-place readback at 0x{copy:X} -> {got!r}")
+            continue
+        relocation = relocations.get(item["id"])
+        if relocation is None:
+            continue
+        destination = relocation["destination"]
+        got = bytes(patched[destination : destination + len(target)])
+        if got != target:
+            problems.append(f"{item['id']}: relocated readback at 0x{destination:X} -> {got!r}")
+        for site_offset in relocation["sites_updated"]:
+            if _u32(patched, site_offset) != ROM_BASE + destination:
+                problems.append(f"{item['id']}: site 0x{site_offset:X} not retargeted")
+
+    # 4. Binary gates.
+    gate_counts: dict[str, int] = {"gfx_pointers": 0, "rom_header": 0}
+    if gates:
+        gfx_findings = check_gfx_pointers(base, patched)
+        header_findings = check_rom_header_pointers(base, patched)
+        gate_counts["gfx_pointers"] = len(gfx_findings)
+        gate_counts["rom_header"] = len(header_findings)
+        for finding in gfx_findings:
+            problems.append(f"gfx pointer changed at 0x{finding.offset:X}")
+        for offset in header_findings:
+            problems.append(f"header pointer changed at 0x{offset:X}")
+
+    report = {
+        "input_sha256": _sha256(base),
+        "output_sha256": _sha256(patched),
+        "coverage": {
+            "total": len(catalog.get("entries", [])),
+            "translated": sum(1 for entry in catalog.get("entries", []) if entry.get("target")),
+        },
+        "counts": dict(sorted(counts.items())),
+        "allocator": {
+            "free_bytes_at_start": free_at_start,
+            "used_bytes": counts["relocated_bytes"],
+            "remaining_bytes": allocator.free_bytes,
+        },
+        "table_base_sites": {f"0x{offset:X}": reason for offset, reason in sorted(table_bases.items())},
+        "skipped_entries": skipped_entries,
+        "gates": gate_counts,
+        "problems": problems,
+        "relocations": {
+            entry_id: {
+                "destination": f"0x{relocation['destination']:X}",
+                "length": relocation["length"],
+                "copies": [f"0x{copy:X}" for copy in relocation["copies"]],
+                "sites_updated": len(relocation["sites_updated"]),
+                "sites_skipped": len(relocation["sites_skipped"]),
+            }
+            for entry_id, relocation in sorted(relocations.items())
+        },
+    }
+    return BuildResult(rom=bytes(patched), report=report, problems=problems)
+
+
+def empty_manifest_entry(entry_id: str, offset: int, sites: Iterable[int]) -> dict:
+    """Small helper for tests and hand-written manifests (synthetic data only)."""
+    return {
+        "id": entry_id,
+        "offset": offset,
+        "sites": [{"offset": site, "kind": "aligned", "aligned": site % 4 == 0} for site in sites],
+    }

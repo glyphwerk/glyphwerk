@@ -23,6 +23,11 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `display` forms for fixed slots, such as a full name plus the short form that fits; a display that is not a real abbreviation gives a warning.
 - Dev container for a zero-setup start.
 
+### Build the checked catalog (#76)
+- `glyphwerk l10n build` writes a catalog into a base ROM from the pointer-site manifest: in-place inside each string's own source footprint, one shared relocated stream per grown entry, retargeting only safe pointer sites, byte-exact readback and the binary gates.
+- Manifest budgets such as `max_bytes` are never trusted for writes; the encoded source length decides the footprint. Header, table-base and LZ77-graphic sites are skipped, and a grown entry with no safe site fails the build.
+- `--dry-run` verifies, reports and hashes without writing a ROM. The JSON report is deterministic.
+
 ### Coverage per kind of text (#71)
 - `glyphwerk l10n coverage --by-category` checks a catalog against a list of 58 Gen-3 text categories (name tables, descriptions, dialogue, menus) and reports each one as missing, incomplete or complete.
 - Expected counts come from `{"category": n}` or from a reference catalog, so a half-extracted table shows up as incomplete. Output as JSON or a Markdown table; `--strict` for CI.
