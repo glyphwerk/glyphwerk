@@ -43,12 +43,12 @@ IWRAM_BASE = 0x03000000
 CFRU_BEHAVIOR_OFFSET = 0x14
 VANILLA_BEHAVIOR_OFFSET = 0x10
 
-# CFRU (and Radical Red) keeps a pointer to the player's ``(x, y, map group,
-# map num)`` cache in IWRAM at this address. The slot was measured on Radical
-# Red 4.1: after one 1-frame ``Up`` press it changed from ``(24, 38)`` to
-# ``(24, 37)`` on map 3.1. Vanilla BPRE may use a different slot, so callers
-# can pass ``player_pointer=None`` instead of trusting a stale address.
-PLAYER_POINTER_CFRU = 0x03005008
+# FireRed/CFRU keep the pointer to SaveBlock1 in this IWRAM slot (the same
+# address the profile calls ``save_block_1_ptr``). The first six bytes of
+# SaveBlock1 are ``x``, ``y``, ``map group``, ``map num``. Measured on Radical
+# Red 4.1: one 1-frame ``Up`` on map 3.1 changed ``(24, 38)`` to ``(24, 37)``.
+# A hack that moves SaveBlock1 can pass ``player_pointer=None`` or its own slot.
+SAVE_BLOCK1_POINTER = 0x03005008
 
 _MAX_MAP_SIDE = 512
 
@@ -301,11 +301,13 @@ def _tile_behavior(
 def _read_player(
     dump: MemoryDump, pointer_addr: int
 ) -> tuple[tuple[int, int, int, int] | None, str | None]:
-    """Read ``(x, y, map_group, map_num)`` through the IWRAM player pointer.
+    """Read ``(x, y, map_group, map_num)`` from the start of SaveBlock1.
 
-    A null slot is normal for dumps taken before the overworld is loaded, so it
-    returns ``(None, None)`` without an issue. A non-null but unusable pointer
-    is reported instead of being ignored.
+    The pointer slot is the profile's ``save_block_1_ptr``; on FireRed/CFRU
+    SaveBlock1 begins with the player position and map id. A null slot is
+    normal for dumps taken before the overworld is loaded, so it returns
+    ``(None, None)`` without an issue. A non-null but unusable pointer is
+    reported instead of being ignored.
     """
     off = pointer_addr - IWRAM_BASE
     if off < 0 or off + 4 > len(dump.iwram):
@@ -326,15 +328,15 @@ def read_live_map(
     dump: MemoryDump,
     *,
     behavior_offset: int = CFRU_BEHAVIOR_OFFSET,
-    player_pointer: int | None = PLAYER_POINTER_CFRU,
+    player_pointer: int | None = SAVE_BLOCK1_POINTER,
     name: str = "live",
 ) -> LiveMap:
     """Parse the active map from a dump.
 
     ``behavior_offset`` is tileset-specific: use :data:`VANILLA_BEHAVIOR_OFFSET`
     for an unmodified BPRE-based game and the default for CFRU/Radical Red.
-    ``player_pointer`` is the IWRAM slot that holds the player position cache;
-    pass ``None`` for a game where the slot is unknown.
+    ``player_pointer`` is the IWRAM slot that holds the SaveBlock1 pointer;
+    pass ``None`` for a game that moves SaveBlock1.
     """
     rom = dump.rom
     if not rom:

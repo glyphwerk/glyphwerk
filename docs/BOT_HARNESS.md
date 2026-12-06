@@ -154,11 +154,12 @@ the size, block-data and tileset checks. It never trusts a pointer outside the
 ROM: a broken event table is reported under `issues` instead of becoming an
 empty map.
 
-The player position comes from the IWRAM slot `0x03005008`, which points at an
-EWRAM `(x, y, map group, map num)` cache. That is how `bot live` knows the map
-is `3.1` and the player stands at `(24,38)` instead of assuming `0.0`. The slot
-was measured on Radical Red 4.1 (one 1-frame `Up` moved it from `(24,38)` to
-`(24,37)`); for a game where the slot is unknown, pass `player_pointer=None`.
+The player position comes from the IWRAM slot `0x03005008`, the profile's
+`save_block_1_ptr` on FireRed/CFRU. The first six bytes of SaveBlock1 are
+`(x, y, map group, map num)`, so `bot live` knows the map is `3.1` and the
+player stands at `(24,38)` instead of assuming `0.0`. The values were measured
+on Radical Red 4.1 (one 1-frame `Up` moved `(24,38)` to `(24,37)`); for a game
+that moves SaveBlock1, pass `player_pointer=None` or its own slot.
 
 The dump on a Radical Red bedroom state gives:
 

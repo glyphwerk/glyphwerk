@@ -808,7 +808,7 @@ def build_parser() -> argparse.ArgumentParser:
                       default=0x14, help="tileset offset of the behaviour table (default: 0x14 CFRU)")
     pbot.add_argument("--player-pointer", type=lambda s: None if s.lower() == "none" else int(s, 0),
                       default=0x03005008,
-                      help="IWRAM slot with the player position cache (default: 0x03005008 CFRU; 'none' to skip)")
+                      help="IWRAM slot with the SaveBlock1 pointer (default: 0x03005008 FireRed/CFRU; 'none' to skip)")
     pbot.set_defaults(func=_cmd_bot)
 
     po = sub.add_parser("operations", help="Check a SHA-pinned in-place operation file and its interior references")
