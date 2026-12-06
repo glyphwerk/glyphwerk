@@ -61,6 +61,27 @@ def _non_negative(value: Any, where: str, *, minimum: int = 0) -> int:
     return value
 
 
+def _validate_ranges(ranges: tuple[tuple[int, int], ...], where: str, limit: int) -> None:
+    """Reject inverted, out-of-bounds and overlapping half-open ranges.
+
+    A silently inverted range (``[0x900000, 0x100000]``) makes a whole bank
+    invisible to the allocator, and overlapping reserved ranges hide free
+    space from the pool. Both are configuration errors that must fail at load
+    time, not produce a ROM that looks fine until it is played.
+    """
+    ordered = sorted(ranges)
+    for lo, hi in ordered:
+        if not 0 <= lo < hi:
+            raise ValueError(f"{where}: range {lo:#x}..{hi:#x} must satisfy 0 <= lo < hi")
+        if hi > limit:
+            raise ValueError(f"{where}: range {lo:#x}..{hi:#x} exceeds rom_max_size {limit:#x}")
+    for (lo1, hi1), (lo2, hi2) in zip(ordered, ordered[1:], strict=False):
+        if lo2 < hi1:
+            raise ValueError(
+                f"{where}: ranges {lo1:#x}..{hi1:#x} and {lo2:#x}..{hi2:#x} overlap"
+            )
+
+
 def _placeholder_sets(raw: Any) -> dict[str, dict[str, PlaceholderSpec]]:
     if not isinstance(raw, dict):
         raise ValueError("placeholders must be an object of named sets")
@@ -127,32 +148,46 @@ class GameProfile:
         if not isinstance(kinds, list) or not kinds or any(kind not in ("aligned_4b", "xse_script", "thumb_literal") for kind in kinds):
             raise ValueError("Unknown or empty pointer kind list")
         fs = data.get("free_space", {})
+        rom_max_size = _parse_int(data.get("rom_max_size", 0x02000000))
         reserved = tuple(
             (_parse_int(lo), _parse_int(hi)) for lo, hi in fs.get("reserved_ranges", [])
         )
+        _validate_ranges(reserved, "free_space.reserved_ranges", rom_max_size)
         banks = tuple(
             (_parse_int(lo), _parse_int(hi)) for lo, hi in data.get("script_banks", [])
         )
+        _validate_ranges(banks, "script_banks", rom_max_size)
         placeholder_sets = _placeholder_sets(data.get("placeholders", {}))
         windows = {}
         for name, spec in data.get("windows", {}).items():
+            if not isinstance(spec, dict):
+                raise ValueError(f"windows.{name} must be an object")
+            if "max_line_px" not in spec:
+                raise ValueError(f"windows.{name} needs max_line_px")
             window = WindowSpec(
-                max_line_px=int(spec["max_line_px"]),
-                max_lines=int(spec.get("max_lines", 2)),
+                max_line_px=_non_negative(spec["max_line_px"], f"windows.{name}.max_line_px", minimum=1),
+                max_lines=_non_negative(spec.get("max_lines", 2), f"windows.{name}.max_lines", minimum=1),
                 reserve_px=_non_negative(spec.get("reserve_px", 0), f"windows.{name}.reserve_px"),
                 placeholders=spec.get("placeholders"),
             )
+            if window.max_line_px > 240:
+                raise ValueError(f"windows.{name}: max_line_px exceeds the 240 px screen width")
+            if window.max_lines > 8:
+                raise ValueError(f"windows.{name}: max_lines {window.max_lines} exceeds 8")
             if window.reserve_px >= window.max_line_px:
                 raise ValueError(f"windows.{name}: reserve_px must be smaller than max_line_px")
             if window.placeholders is not None and window.placeholders not in placeholder_sets:
                 raise ValueError(f"windows.{name}: unknown placeholder set {window.placeholders!r}")
             windows[name] = window
-        buf_px = {str(k): int(v) for k, v in data.get("buffer_max_px", {"default": 60}).items()}
+        buf_px = {
+            str(k): _non_negative(v, f"buffer_max_px.{k}", minimum=1)
+            for k, v in data.get("buffer_max_px", {"default": 60}).items()
+        }
         return cls(
             profile_id=str(data["profile_id"]),
             title=str(data.get("title", data["profile_id"])),
             rom_base_addr=_parse_int(data.get("rom_base_addr", 0x08000000)),
-            rom_max_size=_parse_int(data.get("rom_max_size", 0x02000000)),
+            rom_max_size=rom_max_size,
             header_guard_end=_parse_int(data.get("header_guard_end", 0x200)),
             strcpy_addr=_parse_int(data["strcpy_addr"]) if data.get("strcpy_addr") is not None else None,
             font_widths_table=_parse_int(data["font_widths_table"]) if data.get("font_widths_table") is not None else None,

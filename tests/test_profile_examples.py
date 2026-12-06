@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from glyphwerk.profile import load_profile
+from glyphwerk.profile import GameProfile, load_profile
 
 PROFILES = Path(__file__).resolve().parents[1] / "profiles"
 
@@ -46,3 +46,57 @@ def test_language_example_budget_and_normalization(language):
         assert len(profile["alphabet"]) * bytes_per_glyph == profile["planned_incremental_bitmap_bytes"]
     else:
         assert bytes_per_glyph == profile["planned_bitmap_bytes_per_glyph"]
+
+
+def _minimal_profile(**extra):
+    data = {"schema_version": 1, "profile_id": "test", "status": "planning"}
+    data.update(extra)
+    return data
+
+
+@pytest.mark.parametrize("windows, message", [
+    ({"box": {"max_lines": 2}}, "needs max_line_px"),
+    ({"box": {"max_line_px": 208, "max_lines": 0}}, "max_lines"),
+    ({"box": {"max_line_px": 208, "reserve_px": -5}}, "reserve_px"),
+    ({"box": {"max_line_px": 208, "reserve_px": 208}}, "reserve_px must be smaller"),
+    ({"box": {"max_line_px": 241}}, "240 px"),
+    ({"box": {"max_line_px": 208, "max_lines": 9}}, "exceeds 8"),
+])
+def test_window_spec_rejects_impossible_geometry(windows, message):
+    with pytest.raises(ValueError, match=message):
+        GameProfile.from_dict(_minimal_profile(windows=windows))
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_buffer_max_px_must_be_positive(value):
+    with pytest.raises(ValueError, match="buffer_max_px"):
+        GameProfile.from_dict(_minimal_profile(buffer_max_px={"default": value}))
+
+
+@pytest.mark.parametrize("banks, message", [
+    ([["0x900000", "0x100000"]], "0 <= lo < hi"),
+    ([["0x100000", "0x100000"]], "0 <= lo < hi"),
+    ([["0x0", "0x2000001"]], "rom_max_size"),
+    ([["0x0", "0x100"], ["0x80", "0x200"]], "overlap"),
+])
+def test_script_banks_reject_inverted_or_overlapping_ranges(banks, message):
+    with pytest.raises(ValueError, match=message):
+        GameProfile.from_dict(_minimal_profile(script_banks=banks))
+
+
+@pytest.mark.parametrize("ranges, message", [
+    ([["0x200", "0x100"]], "0 <= lo < hi"),
+    ([["0x0", "0x3000000"]], "rom_max_size"),
+    ([["0x200", "0x400"], ["0x300", "0x500"]], "overlap"),
+])
+def test_reserved_ranges_are_validated(ranges, message):
+    profile = _minimal_profile(free_space={"reserved_ranges": ranges})
+    with pytest.raises(ValueError, match=message):
+        GameProfile.from_dict(profile)
+
+
+def test_reserved_ranges_accept_adjacent_half_open_ranges():
+    profile = GameProfile.from_dict(_minimal_profile(
+        free_space={"reserved_ranges": [["0x200", "0x400"], ["0x400", "0x600"]]}
+    ))
+    assert profile.reserved_ranges == ((0x200, 0x400), (0x400, 0x600))
