@@ -211,6 +211,8 @@ glyphwerk l10n check --catalog catalog.json --profile profiles/firered_bpre.json
 
 The builder pairs official names by id for species, moves, items, abilities, types and natures. Review the generated file before enforcing it, because a ROM hack may rename things on purpose.
 
+Pokédex entries are whole texts, not terms: `glyphwerk dex-official` fills them with the official flavor text that fits the Pokédex window, see [Official Pokédex texts](POKEDEX_OFFICIAL.md).
+
 ### Pin the PokeAPI snapshot
 
 PokeAPI keeps changing, and a term base should only change when the team decides so. Every generated glossary records the SHA-256 of each CSV file it read (`pokeapi_snapshot.files`) and one digest over all of them (`snapshot_sha256`). Pin that snapshot once and build against the pin afterwards:

@@ -21,6 +21,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `l10n check --glossary` enforces the term base, optionally per category. Spaces and hyphens count as the same separator, so a longer name masks the shorter one inside it (#69, Maria).
 - `glyphwerk l10n fill` prefills entries whose whole source is one unambiguous term and marks them as AI drafts (#68, Maria).
 - `display` forms for fixed slots, such as a full name plus the short form that fits; a display that is not a real abbreviation gives a warning.
+- `glyphwerk dex-official` fills Pokédex entries with the official PokeAPI flavor texts that fit the Pokédex window: the version of the source text first, then other versions, repairs listed per entry, never a silent shortening, and a `--check` gate. Offline from the CSV export by default, online with a cache on request ([docs](docs/POKEDEX_OFFICIAL.md)).
 - Dev container for a zero-setup start.
 
 ### Build the checked catalog (#76)
