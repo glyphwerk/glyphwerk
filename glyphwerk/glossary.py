@@ -71,6 +71,26 @@ def _word(term: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w])" + body + r"(?![\w])")
 
 
+# Source notation stores line and page breaks as the two characters ``\n``,
+# ``\l`` and ``\p``. For term matching they are separators, not the trailing
+# letters of the previous word: in ``"teach\\nBug Bite"`` the name at the start
+# of the new line must still be seen as a whole word, otherwise a shorter term
+# inside it wins and the longer one never masks it.
+_BREAK_ESCAPES = re.compile(r"\\[nlp]")
+
+
+def _plain(text: str) -> str:
+    """Text with break escapes and hyphenation removed, for containment checks.
+
+    The target breaks words the way the message box needs: ``Safari-\\nZone``.
+    Comparing the raw string against the glossary's ``Safari-Zone`` would call
+    that a missing term, so both sides are reduced to their letters.
+    """
+    text = _BREAK_ESCAPES.sub("", text)
+    text = text.replace("\\.", "")
+    return text.replace("-", "")
+
+
 class TermBase:
     """Pre-compiled glossary; ``missing(source, target, category)`` lists violated terms."""
 
@@ -88,7 +108,7 @@ class TermBase:
         return [f"{term} → {' / '.join(allowed)}" for term, allowed in self.missing(source, "", category)]
 
     def missing(self, source: str, target: str, category: str | None = None) -> list[tuple[str, list[str]]]:
-        text = source
+        text = _BREAK_ESCAPES.sub(" ", source)
         problems = []
         for term_source in self._sources:
             pattern = self._patterns[term_source]
@@ -100,7 +120,7 @@ class TermBase:
             if not applicable:
                 continue
             allowed = sorted({t["target"] for t in applicable})
-            if not any(choice in target for choice in allowed):
+            if not any(_plain(choice) in _plain(target) for choice in allowed):
                 problems.append((term_source, allowed))
         return problems
 
