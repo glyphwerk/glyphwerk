@@ -30,7 +30,7 @@ Glyphwerk grew out of the German fan translation of Pokémon Unbound. It is the 
 
 The translation ships patches only, never ROMs.
 
-**New here?** Issues labeled [`good first issue`](https://github.com/pokemon-unbound-de/glyphwerk/labels/good%20first%20issue) are small, need no ROM, and say which file to touch. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**New here?** Issues labeled [`good first issue`](https://github.com/glyphwerk/glyphwerk/labels/good%20first%20issue) are small, need no ROM, and say which file to touch. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

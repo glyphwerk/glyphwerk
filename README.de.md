@@ -30,7 +30,7 @@ Glyphwerk ist aus der deutschen Fan-Übersetzung von Pokémon Unbound entstanden
 
 Die Übersetzung verteilt nur Patches, nie ROMs.
 
-**Neu hier?** Issues mit dem Label [`good first issue`](https://github.com/pokemon-unbound-de/glyphwerk/labels/good%20first%20issue) sind klein, brauchen keine ROM und nennen die Datei, um die es geht. Siehe [CONTRIBUTING.md](CONTRIBUTING.md).
+**Neu hier?** Issues mit dem Label [`good first issue`](https://github.com/glyphwerk/glyphwerk/labels/good%20first%20issue) sind klein, brauchen keine ROM und nennen die Datei, um die es geht. Siehe [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Schnellstart (ohne echte ROMs)
 
