@@ -128,3 +128,90 @@ def choose_move(
     status = [choice for choice in ranked
               if choice.move.kind == "status" or choice.move.power == 0]
     return status[0].slot if status else ranked[0].slot
+
+
+# --------------------------------------------------------------------------
+# Which battle menu is on screen?
+#
+# Pressing A blindly cannot work: while a message box is open A only advances
+# the text, but one A too many on the action menu opens the move menu and the
+# next A picks whatever slot happens to be highlighted. Missing frames are the
+# usual cause, and one misplaced direction opens the party screen behind the
+# battle, which never returns.
+#
+# A cheap, deterministic probe solves it. The action cursor and the move cursor
+# live at fixed addresses (0x02023FF8 and 0x02023FFC in FireRed/CFRU). Tapping
+# Down for a few frames changes exactly one of them:
+#
+#   action cursor changed -> the action menu is up
+#   move cursor changed   -> the move menu is up
+#   nothing changed       -> a message box is waiting for A
+#
+# Both menus are 2x2 grids, so Down moves two slots and Up/Left clamp at the
+# edge. The probe therefore also does half the navigation for us.
+
+ACTION_CURSOR = 0x02023FF8
+MOVE_CURSOR = 0x02023FFC
+
+TEXT = "text"
+ACTION = "action"
+MOVES = "moves"
+
+SLOT_TOKENS = ("up", "down", "left", "right")
+
+
+@dataclass(frozen=True)
+class Probe:
+    """Cursor values around one short Down tap, and which menu that implies."""
+
+    action_before: int
+    move_before: int
+    action_after: int
+    move_after: int
+
+    def __post_init__(self) -> None:
+        for value in (self.action_before, self.move_before,
+                      self.action_after, self.move_after):
+            if not 0 <= value <= 3:
+                raise ValueError(f"cursor value {value} outside 0..3")
+
+    @property
+    def screen(self) -> str:
+        """``ACTION``, ``MOVES`` or ``TEXT`` for the probed frame."""
+        if self.action_after != self.action_before:
+            return ACTION
+        if self.move_after != self.move_before:
+            return MOVES
+        return TEXT
+
+    @property
+    def cursor(self) -> int:
+        """Slot the cursor sits on *after* the probe tap."""
+        return self.action_after if self.screen == ACTION else self.move_after
+
+
+def grid_keys(current: int, target: int) -> tuple[str, ...]:
+    """Direction tokens that move a 2x2 menu cursor from current to target."""
+    if not (0 <= current <= 3 and 0 <= target <= 3):
+        raise ValueError("menu slots are 0..3")
+    keys: list[str] = []
+    if target // 2 != current // 2:
+        keys.append("down" if target > current else "up")
+    if target % 2 != current % 2:
+        keys.append("right" if target % 2 > current % 2 else "left")
+    return tuple(keys)
+
+
+def menu_step_keys(probe: Probe, slot: int = 2) -> tuple[str, ...]:
+    """Keys for one step of the battle loop, given what the probe saw.
+
+    ``TEXT``: one A advances the message.
+    ``ACTION``: walk the cursor back to "Fight" and open the move menu.
+    ``MOVES``: walk to ``slot`` and confirm the move.
+    """
+    screen = probe.screen
+    if screen == TEXT:
+        return ("a",)
+    if screen == ACTION:
+        return grid_keys(probe.cursor, 0) + ("a",)
+    return grid_keys(probe.cursor, slot) + ("a",)

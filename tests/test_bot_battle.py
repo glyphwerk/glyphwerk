@@ -4,7 +4,18 @@ from __future__ import annotations
 
 import pytest
 
-from glyphwerk.bot.battle import Move, choose_move, rank_moves, type_multiplier
+from glyphwerk.bot.battle import (
+    ACTION,
+    MOVES,
+    TEXT,
+    Move,
+    Probe,
+    choose_move,
+    grid_keys,
+    menu_step_keys,
+    rank_moves,
+    type_multiplier,
+)
 
 # A small synthetic chart: only the pairs the tests need.
 CHART = {
@@ -106,3 +117,52 @@ def test_invalid_inputs_are_rejected() -> None:
         Move("Bad", 10, "weird")
     with pytest.raises(ValueError):
         choose_move([TACKLE], [1, 2])
+
+
+def test_probe_classifies_the_three_screens() -> None:
+    text = Probe(0, 0, 0, 0)
+    assert (text.screen, text.cursor) == (TEXT, 0)
+    action = Probe(0, 0, 2, 0)
+    assert (action.screen, action.cursor) == (ACTION, 2)
+    moves = Probe(0, 0, 0, 2)
+    assert (moves.screen, moves.cursor) == (MOVES, 2)
+
+
+def test_probe_prefers_action_when_both_change() -> None:
+    assert Probe(0, 1, 2, 2).screen == ACTION
+
+
+def test_probe_rejects_impossible_cursors() -> None:
+    with pytest.raises(ValueError):
+        Probe(0, 0, 0, 4)
+
+
+def test_grid_keys_walk_a_2x2_menu() -> None:
+    assert grid_keys(0, 0) == ()
+    assert grid_keys(0, 2) == ("down",)
+    assert grid_keys(0, 3) == ("down", "right")
+    assert grid_keys(3, 0) == ("up", "left")
+    assert grid_keys(2, 1) == ("up", "right")
+
+
+def test_text_probe_presses_exactly_one_a() -> None:
+    assert menu_step_keys(Probe(0, 0, 0, 0)) == ("a",)
+
+
+def test_action_probe_walks_back_to_fight() -> None:
+    # The probe tap moved the cursor from Fight onto Pokemon; the step undoes
+    # that and then opens the move menu.
+    assert menu_step_keys(Probe(0, 0, 2, 0)) == ("up", "a")
+    # Down from Tasche lands on Flucht: Up then Left returns to Fight.
+    assert menu_step_keys(Probe(1, 0, 3, 0)) == ("up", "left", "a")
+    # Down clamps on the bottom row, so the walk is horizontal only.
+    assert menu_step_keys(Probe(2, 0, 3, 0)) == ("up", "left", "a")
+
+
+def test_moves_probe_confirms_the_wanted_slot() -> None:
+    # Down already landed on slot 2, so a single A attacks with Razor Leaf.
+    assert menu_step_keys(Probe(0, 0, 0, 2), slot=2) == ("a",)
+    # Slot 3 needs one more Right.
+    assert menu_step_keys(Probe(0, 0, 0, 2), slot=3) == ("right", "a")
+    # A probe that landed on slot 1 still has to go down and left.
+    assert menu_step_keys(Probe(0, 0, 0, 1), slot=2) == ("down", "left", "a")
