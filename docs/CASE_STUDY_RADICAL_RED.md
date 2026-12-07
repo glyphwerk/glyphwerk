@@ -10,10 +10,10 @@ reader has to supply.
 
 | Metric | Value |
 | --- | --- |
-| Catalog entries | 12,740 |
+| Catalog entries | 12,741 |
 | Source characters | 761,235 |
 | Source words | ~140,115 |
-| Translated entries | 12,740 (100 %) |
+| Translated entries | 12,741 (100 %) |
 | Untranslated entries | 0 |
 | Review status | every entry `review: "ai"` |
 
@@ -164,8 +164,9 @@ context and approving entries that are still marked `review: "ai"`.
 
 ## Honest limits
 
-- Text is complete. Two graphics are translated and natively verified
-  (`TRAINER CARD` → `TRAINERPASS`, `PRESS START` → `DRÜCKE START`). The title
+- Text is complete. Three sheets with four labels are translated and natively
+  verified (`TRAINER CARD` → `TRAINERPASS`, `BADGES` → `ORDEN` on the same
+  sheet, `PRESS START` → `DRÜCKE START`, and the summary labels). The title
   strip was not among the OCR candidates at all; it was found by matching tile
   patterns, which is the point of the workflow: OCR proposes candidates, the
   tilemap decides. The remaining candidates still need a screen proof, and a
