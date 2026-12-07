@@ -2,7 +2,7 @@
 
 Thank you for helping improve Glyphwerk! It's a toolkit for translating and porting GBA Gen-3 ROM projects safely. Every contribution helps other translation projects, from a single test to a new gate.
 
-New here? Look for issues labeled [`good first issue`](https://github.com/pokemon-unbound-de/glyphwerk/labels/good%20first%20issue). Each one says which file to touch and how to know you're done. Comment on the issue before you start so two people don't work on the same thing.
+New here? Look for issues labeled [`good first issue`](https://github.com/glyphwerk/glyphwerk/labels/good%20first%20issue). Each one says which file to touch and how to know you're done. Comment on the issue before you start so two people don't work on the same thing.
 
 ## Core Rules
 1. **Zero Copyrighted Game Data:** Never commit GBA ROMs (`.gba`), saves (`.sav`), savestates (`.ss0`), patch files (`.bps`/`.ips`/`.ups`), or extracted commercial game scripts/text dumps. This includes screenshots of game text, font sheets ripped from a ROM, and real ROM offsets copied together with the bytes found there.
@@ -55,4 +55,4 @@ glyphwerk secret-scan .
 | `needs-triage` | New, not yet looked at |
 
 ## Questions
-Open an [issue](https://github.com/pokemon-unbound-de/glyphwerk/issues), or ask in English or German on our [Discord](https://discord.gg/fSkhHppgcv).
+Open an [issue](https://github.com/glyphwerk/glyphwerk/issues), or ask in English or German on our [Discord](https://discord.gg/fSkhHppgcv).

@@ -4,5 +4,5 @@ contact_links:
     url: https://discord.gg/fSkhHppgcv
     about: Ask about using Glyphwerk in your own translation project.
   - name: Security issue
-    url: https://github.com/pokemon-unbound-de/glyphwerk/blob/main/SECURITY.md
+    url: https://github.com/glyphwerk/glyphwerk/blob/main/SECURITY.md
     about: Please report security problems privately as described in SECURITY.md.
