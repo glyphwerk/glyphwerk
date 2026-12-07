@@ -246,6 +246,12 @@ def read_strict_pcs(
                 return None
             position += step
             continue
+        if byte == 0x53 and position + 1 < end and rom[position + 1] == 0x54:
+            # \pk\mn is one glyph pair (compressed "PKMN"), not two stray bytes.
+            core += 2
+            text_bytes += 2
+            position += 2
+            continue
         if byte in (0xF7, 0xF8, 0xF9, 0xFD):
             if position + 2 > end:
                 return None
