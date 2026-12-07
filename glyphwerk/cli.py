@@ -73,6 +73,51 @@ def _cmd_dex_wrap(args: argparse.Namespace) -> int:
     return 0 if res.ok else 1
 
 
+def _cmd_dex_official(args: argparse.Namespace) -> int:
+    from glyphwerk import dex_official as dx
+    from glyphwerk import l10n
+
+    catalog = l10n.load_catalog(args.catalog)
+    if args.max_px or args.max_lines:
+        if not (args.max_px and args.max_lines):
+            raise SystemExit("--max-px and --max-lines go together")
+        window = dx.Window(args.max_px, args.max_lines)
+    else:
+        if not args.profile:
+            raise SystemExit("Give --profile (window from the game profile) or --max-px and --max-lines")
+        spec = load_profile(args.profile).windows.get(args.window)
+        if spec is None:
+            raise SystemExit(f"Window {args.window!r} is not in the profile")
+        window = dx.Window(spec.limit_px, spec.max_lines)
+    fonts = FontWidths.load(args.font_widths) if args.font_widths else None
+    if args.check:
+        findings = dx.check(catalog, window, fonts=fonts)
+        for f in findings:
+            print(f"{f['id']}: {f['code']}: {f['message']}")
+        print(f"[gate:dex_official] findings={len(findings)} -> {'RED' if findings else 'GREEN'}")
+        return 1 if findings else 0
+    langs = (args.source_lang, args.target_lang)
+    if args.online:
+        source = dx.load_online(args.cache or ".glyphwerk-pokeapi-cache", languages=langs)
+    elif args.pokeapi_csv:
+        pin = json.loads(Path(args.pin).read_text(encoding="utf-8")) if args.pin else None
+        source = dx.load_csv(args.pokeapi_csv, languages=langs, pin=pin)
+    else:
+        raise SystemExit("Give --pokeapi-csv DIR (offline, the default way) or --online")
+    never = tuple(x for x in (args.never_source.split(",") if args.never_source is not None
+                              else dx.DEFAULT_NEVER_SOURCE.get(args.target_lang, ())) if x)
+    out, report = dx.choose(catalog, source, source_language=args.source_lang, target_language=args.target_lang,
+                            window=window, never_source=never, fonts=fonts, overwrite=args.overwrite)
+    if args.out:
+        Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.report:
+        rp = Path(args.report)
+        rp.write_text(dx.report_markdown(report), encoding="utf-8")
+        rp.with_suffix(".json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(dx.report_markdown(report))
+    return 0
+
+
 def _cmd_gate(args: argparse.Namespace) -> int:
     base = Path(args.base).read_bytes()
     patched = Path(args.patched).read_bytes()
@@ -745,6 +790,26 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--max-px", type=int, default=230)
     px.add_argument("--max-lines", type=int, default=3)
     px.set_defaults(func=_cmd_dex_wrap)
+
+    pdo = sub.add_parser("dex-official", help="Fill Pokédex texts with official PokeAPI texts that fit the window")
+    pdo.add_argument("--catalog", required=True, help="catalog JSON with the Pokédex texts as source")
+    pdo.add_argument("--pokeapi-csv", help="folder with the PokeAPI CSV export (offline, the default way)")
+    pdo.add_argument("--pin", help="pin JSON {files: {name: sha256}}; refuse a different CSV snapshot")
+    pdo.add_argument("--online", action="store_true", help="read the PokeAPI REST API instead (cached per species)")
+    pdo.add_argument("--cache", help="--online: cache folder (default .glyphwerk-pokeapi-cache)")
+    pdo.add_argument("--source-lang", default="en", help="PokeAPI language of the catalog source (default en)")
+    pdo.add_argument("--target-lang", default="de", help="PokeAPI language of the target (default de)")
+    pdo.add_argument("--never-source", help="comma-separated versions never used (default for de: gold,silver,crystal)")
+    pdo.add_argument("--profile", help="game profile; the window comes from it")
+    pdo.add_argument("--window", default="pokedex_entry", help="profile window (default pokedex_entry)")
+    pdo.add_argument("--max-px", type=int, help="window width in pixels instead of a profile")
+    pdo.add_argument("--max-lines", type=int, help="window line count instead of a profile")
+    pdo.add_argument("--font-widths", help="glyph advances of the game font (default: FireRed font)")
+    pdo.add_argument("--overwrite", action="store_true", help="also replace targets that are already set")
+    pdo.add_argument("--out", help="catalog JSON to write (game text: keep it private)")
+    pdo.add_argument("--report", help="report Markdown to write; a .json with the same name is written too")
+    pdo.add_argument("--check", action="store_true", help="gate: check a filled catalog, exit 1 on findings")
+    pdo.set_defaults(func=_cmd_dex_official)
 
     pg = sub.add_parser("gate", help="Run binary safety gates comparing base and patched ROM")
     pg.add_argument("--base", required=True)
