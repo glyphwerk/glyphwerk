@@ -34,6 +34,7 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
 import urllib.request
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -172,9 +173,22 @@ def load_online(cache_dir: str | Path, *, languages: tuple[str, ...] = ("en", "d
 
 # --- text helpers -------------------------------------------------------------
 
+# Invisible characters. Written as escapes on purpose: the repository forbids them raw
+# (tests/test_no_hidden_unicode.py), and a catalog must never carry them either.
+SOFT_HYPHEN = "\u00ad"  # optional break point in long words; the wrapper breaks lines itself, so it is removed
+SPACE_LIKE = frozenset("\u00a0\u2007\u202f")  # no-break spaces: written as a normal space
+_HIDDEN_EXTRA = frozenset("\u2028\u2029\u0085\u034f\u115f\u1160\u3164\uffa0")
+
+
+def hidden_characters(text: str) -> list[str]:
+    """``U+XXXX`` for every invisible character in ``text`` (format characters, soft hyphen, odd spaces)."""
+    return [f"U+{ord(ch):04X}" for ch in text
+            if ch in SPACE_LIKE or ch in _HIDDEN_EXTRA or unicodedata.category(ch) == "Cf"]
+
+
 def match_key(text: str) -> str:
     """Normalised form for matching: no control codes, case folded, letters and digits only."""
-    text = _NOTATION.sub(" ", text).replace("POKéMON", "Pokémon").replace("­", "")
+    text = _NOTATION.sub(" ", text).replace("POKéMON", "Pokémon").replace("\u00ad", "")
     return re.sub(r"[\W_]", "", text.casefold())
 
 
@@ -189,7 +203,7 @@ _CAPS = re.compile(r"\b([A-ZÄÖÜ][A-ZÄÖÜ]{2,})(s?)\b")
 def repair(text: str, language: str = "de") -> tuple[str, list[str]]:
     """Make a PokeAPI flavor text printable without changing its wording. Returns (text, repairs)."""
     done = []
-    out = re.sub(r"(\w)[-­]\s*[\n\f]\s*(?=[a-zäöüß])", r"\1", text)
+    out = re.sub(r"(\w)[-\u00ad]\s*[\n\f]\s*(?=[a-zäöüß])", r"\1", text)
     keep = SUSPENDED.get(language)
     if keep is not None:
         # the line break became a space in older exports: "Ge- burt" -> "Geburt", "Ein- und Aus-" stays
@@ -197,11 +211,15 @@ def repair(text: str, language: str = "de") -> tuple[str, list[str]]:
         out = re.sub(rf"(\w)- (?!(?:{suspended})\b)(?=[a-zäöüß])", r"\1", out)
     if out != text:
         done.append("line-break-hyphen")
-    if "­" in out:
+    if SOFT_HYPHEN in out:
         done.append("soft-hyphen")
-    if " " in out:
+    if any(ch in SPACE_LIKE for ch in out):
         done.append("no-break-space")
-    out = re.sub(r"\s+", " ", out.replace("­", "").replace(" ", " ")).strip()
+    out = "".join(" " if ch in SPACE_LIKE else ch for ch in out.replace(SOFT_HYPHEN, ""))
+    if hidden_characters(out):
+        done.append("hidden-character")
+        out = "".join(ch for ch in out if not hidden_characters(ch))
+    out = re.sub(r"\s+", " ", out).strip()
     if "POKéMON" in out:
         out = out.replace("POKéMON", "Pokémon")
         done.append("POKéMON")
@@ -380,6 +398,9 @@ def check(catalog: dict, window: Window, *, fonts: FontWidths | None = None) -> 
         if status in ("same_version", "other_version") and not (info.get("species") and info.get("version")):
             bad(entry, "provenance", "official text without species and version")
         if not target:
+            continue
+        if hidden := hidden_characters(target):
+            bad(entry, "hidden", "invisible characters in target: " + ", ".join(sorted(set(hidden))))
             continue
         if status not in ("same_version", "other_version"):
             if not entry.get("shortened"):

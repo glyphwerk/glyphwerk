@@ -36,7 +36,7 @@ FLAVOR = [
     (6, 10, 6, "Eine andere Zeile."),
     # species 7: dash and German quotes without glyphs, soft hyphen, line-break hyphen
     (7, 10, 9, "It says hello."),
-    (7, 10, 6, "Es ruft „Hallo“ – im Wald­ und im Feld. Es ist sehr freund-\nlich."),
+    (7, 10, 6, "Es ruft „Hallo“ – im Wald\u00ad und im Feld. Es ist sehr freund-\nlich."),
     # species 8: a glyph the font lacks
     (8, 10, 9, "It loves money."),
     (8, 10, 6, "Es liebt das €."),
@@ -118,6 +118,18 @@ def test_repair_cases(raw, want, fix):
     assert (fix in done) if fix else done == []
 
 
+@pytest.mark.parametrize("raw, want, fix", [
+    ("Kristall\u00adhöhle", "Kristallhöhle", "soft-hyphen"),            # soft hyphen inside a word
+    ("Wald\u00ad\nweg", "Waldweg", "line-break-hyphen"),                 # soft hyphen at an old line break
+    ("30\u00a0kg und 2\u202fm", "30 kg und 2 m", "no-break-space"),
+    ("Es\u200b summt\u2060 leise", "Es summt leise", "hidden-character"),  # zero-width space, word joiner
+])
+def test_repair_removes_invisible_characters(raw, want, fix):
+    text, done = dx.repair(raw, "de")
+    assert text == want and fix in done
+    assert dx.hidden_characters(text) == []
+
+
 def test_match_ignores_notation_codes():
     assert dx.match_key('It is called "Pebble Pal".') == dx.match_key("It is called \\qoPebble Pal\\qc.")
     assert dx.match_key("It hums\\nsoftly.") == dx.match_key("It hums softly.")
@@ -165,6 +177,10 @@ def test_check_gate(csv_dir):
     assert dx.check(out, WINDOW) == []
     out["entries"][0]["target"] = LONG_DE
     assert "window" in [f["code"] for f in dx.check(out, WINDOW)]
+    # an invisible character never passes the gate, even where the codec would drop or reject it
+    out["entries"][0]["target"] = "Es summt\u00ad leise."
+    found = dx.check(out, WINDOW)
+    assert [f["code"] for f in found] == ["hidden"] and "U+00AD" in found[0]["message"]
 
 
 def test_check_accepts_wrapped_targets(csv_dir):

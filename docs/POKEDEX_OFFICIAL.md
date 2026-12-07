@@ -27,7 +27,9 @@ glyphwerk dex-official --catalog dex_de.json --profile profiles/firered_bpre.jso
    is Gold, Silver and Crystal, whose PokeAPI texts lost spaces at old line breaks. Texts with a
    defect pattern (a capital letter inside a word, no space after a full stop or comma) are skipped.
 3. **Repair** without changing the wording, listed per entry: characters the font lacks
-   (`„“` become `\qo`/`\qc`, `–` becomes `-`), soft hyphens, hyphens of old line breaks
+   (`„“` become `\qo`/`\qc`, `–` becomes `-`), invisible characters (soft hyphens U+00AD are
+   removed, because the tool breaks lines itself; no-break spaces become spaces; zero-width and
+   other format characters are removed), hyphens of old line breaks
    (`Ge- burt` becomes `Geburt`, `Ein- und Ausgang` stays), `POKéMON`, and names that old games
    wrote in capitals (`GEOROK` becomes `Georok`; abbreviations such as `KP`, `PKMN`, `LKW` stay).
 4. **Fit.** The text must encode and wrap into the window (`--window`, default `pokedex_entry`
@@ -54,7 +56,9 @@ Entries with a target are kept unless `--overwrite` is given.
 A shortened text is a translation decision, not an official text. If you write one for a
 `needs_shortening` entry, add `"shortened": true` and a `reviewed_by` list. `--check` reports
 `unmarked` and `unreviewed` otherwise, together with encoding, window, scroll codes, defect
-patterns, byte budget and missing provenance.
+patterns, byte budget and missing provenance. `hidden` reports any invisible character in a
+target (soft hyphen, zero-width or other format characters, no-break spaces), so none can reach
+a catalog unseen, also not through a hand-written target.
 
 ## Sources and pinning
 
