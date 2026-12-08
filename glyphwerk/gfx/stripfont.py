@@ -471,7 +471,7 @@ def fit_proportional(strip: Strip, text: str, *, rows: tuple[int, int] | None = 
                           for i in range(len(letters))]
     glyphs = _harvest(strip, (top, top + height), cells_with_advance, top, height, shades)
     font = StripFont(glyphs, top, height, tuple(shades), strip.background, space, cells[0])
-    if not _reproduces(strip, font, text, band):
+    if not reproduces(strip, font, text, band):
         raise ValueError(f"fitting {text!r} does not reproduce the strip")
     return font
 
@@ -523,7 +523,7 @@ def fit_pitch(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
                         continue
                     font = StripFont(glyphs, top, height, tuple(shades), strip.background,
                                      space, start)
-                    if _reproduces(strip, font, text, band):
+                    if reproduces(strip, font, text, band):
                         return font
     raise ValueError(f"no monospaced pitch in 2..{max_pitch} reproduces {text!r}")
 
@@ -549,8 +549,8 @@ def _pitch_cells(strip: Strip, text: str, start: int, pitch: int, space: int,
     return cells, x
 
 
-def _reproduces(strip: Strip, font: StripFont, text: str,
-                band: tuple[int, int]) -> bool:
+def reproduces(strip: Strip, font: StripFont, text: str,
+               band: tuple[int, int]) -> bool:
     """True when rendering ``text`` back reproduces the strip inside ``band``.
 
     The whole band is compared, not just the cells that were laid out: a

@@ -961,6 +961,38 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=False))
         return 0
 
+    if args.action == "harvest-glyphs":
+        from glyphwerk.gfx import sheet as gfx_sheet
+
+        rom = Path(args.rom).read_bytes()
+        digest = hashlib.sha256(rom).hexdigest()
+        letters = "".join(dict.fromkeys(args.letters or ""))
+        if not letters or " " in letters:
+            raise ValueError("harvest-glyphs needs --letters without spaces")
+        donors = []
+        for job_path in args.job or ():
+            data, jobs = gfx_sheet.load_jobs(job_path)
+            if data.get("rom_sha256") and data["rom_sha256"] != digest:
+                raise ValueError(f"{Path(job_path).name}: rom_sha256 does not match the input ROM")
+            donors.extend(jobs)
+        if not donors:
+            raise ValueError("harvest-glyphs needs at least one --job donor")
+        fragment, reports = gfx_sheet.harvest(rom, donors, letters)
+        payload = {"ok": True, "input_sha256": digest, "letters": "".join(sorted(fragment)),
+                   "donors": [report.row() for report in reports]}
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(
+                json.dumps({"glyphs": fragment}, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8")
+            payload["out"] = str(args.out)
+        if args.report:
+            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.report).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                                         encoding="utf-8")
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+
     if args.action == "label":
         sheet_w, sheet_h = (int(v) for v in args.cell.lower().split("x"))
         sheet = gfx_asset.FontSheet(read_png(Path(args.font_sheet).read_bytes()), sheet_w, sheet_h,
@@ -1218,9 +1250,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
-                                       "stripfont", "stripfont-batch", "stripfont-scan", "font-lint",
-                                       "obj-frames", "inventory"])
-    pg.add_argument("--rom", help="describe/export/import/label/font-lint/obj-frames/inventory/sheet-label: the ROM file or the manifest ROM")
+                                       "stripfont", "stripfont-batch", "stripfont-scan",
+                                       "harvest-glyphs", "font-lint", "obj-frames",
+                                       "inventory"])
+    pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -1241,6 +1274,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--job", action="append",
                     help="sheet-label: JSON file with baked-label jobs (repeat for a chain)")
     pg.add_argument("--out-rom", help="sheet-label: patched ROM to write")
+    pg.add_argument("--letters", help="harvest-glyphs: letters to collect from the donor strips")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
     pg.add_argument("--report", help="stripfont-batch/-scan: JSON report to write")
@@ -1417,6 +1451,7 @@ def main(argv: list[str] | None = None) -> int:
                   "sheet-label": ["rom", "job"] + ([] if args.dry_run else ["out_rom"]),
                   "stripfont-batch": ["manifest"],
                   "stripfont-scan": ["png"],
+                  "harvest-glyphs": ["rom", "job", "letters"],
                   "font-lint": ["rom", "table_offset", "codepoints"],
                   "obj-frames": ["rom"],
                   "inventory": ["rom"]}[args.action]

@@ -26,7 +26,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
-from glyphwerk.gfx.stripfont import Glyph, Strip, StripFont, build_font, fit_pitch, render
+from glyphwerk.gfx.stripfont import (
+    Glyph,
+    Strip,
+    StripFont,
+    build_font,
+    fit_pitch,
+    render,
+    reproduces,
+)
 from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
 
 TILE_BYTES = 32
@@ -150,6 +158,23 @@ class SheetLabel:
 
 
 @dataclass(frozen=True)
+class DonorReport:
+    """What one donated strip contributed, for the JSON report."""
+
+    name: str
+    sheet: int
+    letters: tuple[str, ...]
+    width_px: int
+    text_px: int
+    glyphs: int
+
+    def row(self) -> dict:
+        return {"name": self.name, "sheet": f"{self.sheet:#x}",
+                "letters": "".join(self.letters), "width_px": self.width_px,
+                "text_px": self.text_px, "glyphs": self.glyphs}
+
+
+@dataclass(frozen=True)
 class LabelReport:
     name: str
     sheet: int
@@ -241,6 +266,60 @@ def repaint(sheet: Sheet, label: SheetLabel) -> tuple[bytes, LabelReport]:
     report = LabelReport(label.name, label.sheet, len(label.tiles), strip.width, needed,
                          needed <= strip.width, sheet.stored, 0, sheet.capacity)
     return bytes(raw), report
+
+
+def harvest(rom: bytes, labels: list[SheetLabel], letters: str) -> tuple[dict[str, dict], list[DonorReport]]:
+    """Collect letterforms from measured strips as a job ``glyphs`` fragment.
+
+    One sheet rarely holds every letter a German label needs: the PC atlas has
+    ``CANCEL``, ``CLOSE`` and ``CLOSE BOX`` but no ``H`` or ``I``. Another strip
+    of the same baked font supplies them. This function trusts a donor only when
+    its own English text is reproduced pixel for pixel from the pixels it
+    measured, and it refuses two donors that disagree about a letter's art, so
+    a borrowed glyph is always a measurement and never a drawing. The widest
+    advance wins: a trailing glyph can only be measured with the minimum gap,
+    while a glyph that has a neighbour behind it measures the real spacing.
+    """
+    fragment: dict[str, dict] = {}
+    sources: dict[str, str] = {}
+    reports: list[DonorReport] = []
+    for label in labels:
+        if label.text is None:
+            raise ValueError(f"{label.name}: a donor needs the visible English text")
+        sheet_ = Sheet.open(rom, label.sheet, pointers=label.pointers, capacity=label.capacity)
+        block = sheet_.block(label.tiles)
+        if label.source_sha256 and _sha(block) != label.source_sha256:
+            raise ValueError(f"{label.name}: strip pixels changed ({_sha(block)[:16]} != "
+                             f"{label.source_sha256[:16]}); wrong ROM or already translated")
+        strip = Strip.from_tiles(block, list(range(len(label.tiles))), cols=label.cols,
+                                 background=label.background)
+        font = _font(label, strip)
+        band = label.rows or (font.top, font.top + font.height)
+        if not reproduces(strip, font, label.text, band):
+            raise ValueError(f"{label.name}: the harvested font does not reproduce "
+                             f"{label.text!r} pixel for pixel; pass rows/positions")
+        found: list[str] = []
+        for char in letters:
+            glyph = font.glyphs.get(char)
+            if glyph is None:
+                continue
+            rows = list(glyph.rows)
+            if char in fragment:
+                if fragment[char]["rows"] != rows:
+                    raise ValueError(f"{char!r} looks different in donors "
+                                     f"{sources[char]!r} and {label.name!r}")
+                rows = fragment[char]["rows"]
+            fragment[char] = {"rows": rows,
+                              "advance": max(glyph.advance, fragment[char]["advance"]
+                                             if char in fragment else 0)}
+            sources[char] = label.name
+            found.append(char)
+        reports.append(DonorReport(label.name, label.sheet, tuple(found), strip.width,
+                                   font.measure(label.text), len(font.glyphs)))
+    missing = [char for char in letters if char not in fragment]
+    if missing:
+        raise ValueError(f"no donor has {''.join(missing)!r}")
+    return fragment, reports
 
 
 def _rewrite_pointers(rom: bytearray, old: int, new: int) -> list[int]:

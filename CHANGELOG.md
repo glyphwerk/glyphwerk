@@ -99,6 +99,8 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `runtime_indices`: import refuses pixels on palette indices the game recolours at runtime, such as lit windows at night (#60).
 - `gfx import --relocate-to`: a grown LZ77 block moves to free space with a 16-byte margin, listed pointers are rewritten, the old block stays untouched (#60).
 - `gfx inventory` counts every LZ77 graphic the ROM really references and, with `--window MIN:MAX`, the share a renderer or OCR pass never looked at - so "no text graphics left" is a number instead of an assumption.
+- `gfx sheet-label` repaints words that are pixels inside a compressed sheet: the font is measured from the visible English, `glyphs` supply letterforms German needs, `source_sha256` pins the strip and `relocate` moves a grown sheet with its pointers.
+- `gfx harvest-glyphs` collects those missing letterforms from another measured strip and writes a `glyphs` fragment a job can paste: a donor only counts when its own text is reproduced pixel for pixel, two donors may not disagree about a letter's art, and the widest advance wins because a trailing glyph can only be measured with the minimum gap.
 
 ### Safety, bot and project
 - Guarded in-place ROM operations with interior-reference checks, plus native print evidence (#37).

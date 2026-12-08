@@ -238,3 +238,58 @@ def test_job_file_parsing():
     assert labels[0].glyphs["C"].advance == 6
     assert labels[0].keep_rows == (1, 7)
     assert labels[0].tiles == (0, 1, 2, 3)
+
+
+def donor(**kw) -> sh.SheetLabel:
+    base = dict(name="donor", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4, text="AB",
+                new_text="AB", background=BG, rows=(TOP, TOP + 5),
+                keep_rows=(1, 7), pointers=(PTR,), capacity=0x100)
+    base.update(kw)
+    return sh.SheetLabel(**base)
+
+
+def test_a_donor_hands_over_measured_letterforms():
+    rom = make_rom("AB")
+    fragment, reports = sh.harvest(rom, [donor()], "AB")
+    assert sorted(fragment) == ["A", "B"]
+    assert fragment["A"]["advance"] == 8
+    assert [report.letters for report in reports] == [("A", "B")]
+    assert reports[0].glyphs == 2
+    assert reports[0].text_px == 16
+
+
+def test_borrowed_glyphs_repaint_a_second_sheet_pixel_for_pixel():
+    rom = make_rom("AB")
+    fragment, _ = sh.harvest(rom, [donor()], "AB")
+    borrowed = {char: sh.Glyph(tuple(entry["rows"]), entry["advance"])
+                for char, entry in fragment.items()}
+    job = sh.SheetLabel(
+        name="blank", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4, new_text="AB",
+        font={"top": TOP, "height": len(SHADES), "shades": list(SHADES),
+              "space": 4, "start": 2},
+        glyphs=borrowed, background=BG, rows=(TOP, TOP + 5),
+        keep_rows=(1, 7), pointers=(PTR,), capacity=0x100)
+    patched, _ = sh.apply(make_blank_rom(), [job])
+    assert strip_pixels(patched) == strip_pixels(rom)
+
+
+def test_every_donor_supplies_only_the_letters_it_has():
+    rom = make_rom("AB", width_tiles=8)
+    first = donor(name="one", tiles=(0,), cols=1, text="A", new_text="A")
+    second = donor(name="two", text="AB")
+    fragment, reports = sh.harvest(rom, [first, second], "AB")
+    assert sorted(fragment) == ["A", "B"]
+    assert [report.letters for report in reports] == [("A",), ("A", "B")]
+
+
+def test_a_missing_letter_is_named():
+    rom = make_rom("AB")
+    with pytest.raises(ValueError, match="no donor has 'Z'"):
+        sh.harvest(rom, [donor()], "AZ")
+    assert strip_pixels(rom)  # the refusal did not touch the ROM
+
+
+def test_a_band_without_ink_is_refused():
+    rom = make_rom("AB")
+    with pytest.raises(ValueError, match="0 glyph runs for 2 letters"):
+        sh.harvest(rom, [donor(rows=(0, 1))], "AB")

@@ -152,6 +152,32 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
 - **Chain:** repeat `--job` to apply several files in order. Every file pins the
   same input ROM; the intermediate pixels come from the previous job.
 
+### Letterforms the sheet does not have
+
+A sheet only contains the letters its English words use. The PC atlas in the
+case study has `CANCEL`, `CLOSE` and `CLOSE BOX`, so German cannot spell
+`SCHLIESSEN` there: `H` and `I` are missing. `gfx harvest-glyphs` measures
+another strip of the same baked font and writes the fragment a job pastes into
+`glyphs`:
+
+```json
+{"jobs": [{"name": "pc_close", "sheet": "0xE9C438", "tiles": [88,89,96,97],
+           "cols": 2, "text": "CLOSE BOX", "new_text": "BOX ZU"}]}
+```
+
+```bash
+glyphwerk gfx harvest-glyphs --rom base.gba --job donors/pokedex_ht.json \
+  --letters HI --out glyphs_hi.json
+```
+
+- A donor is trusted only when its own visible English is reproduced pixel for
+  pixel from the pixels it measured, so a borrowed glyph is a measurement, not
+  a drawing.
+- Two donors may not disagree about a letter's art; the widest advance wins,
+  because a trailing glyph can only be measured with the minimum gap.
+- A letter that no donor has is named and the command fails, instead of
+  producing a blank cell.
+
 Measured on the private Radical Red 4.1 build: three labels that each had a
 hand-written script (`TRAINER CARD`→`TRAINERPASS`, `PRESS START`→`DRÜCKE START`,
 `BADGES`→`ORDEN`) reproduce the scripts' ROM byte for byte from three job files,
