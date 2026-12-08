@@ -164,6 +164,79 @@ def test_jsonl_rejects_unknown_columns_and_writes_nothing(tmp_path):
         atlas.import_jsonl(conn, "demo-de", [json.dumps({"table": "meta", "key": "x", "value": "y"})])
 
 
+def test_reimport_keeps_reviewed_pointer_class_and_accepts_gate_classes(tmp_path):
+    conn, _ = make(tmp_path)
+    atlas.import_rom(conn, "demo-de", rom_bytes(), label="EN 1.0", role="base")
+    cat, man = catalog()
+    atlas.import_catalog(conn, "demo-de", "EN 1.0", cat, man)
+    for site, klass in ((0x20, "data"), (0x31, "literal"), (0x24, "entry")):
+        line = {"table": "pointer", "rom": "EN 1.0", "site": site, "target": 0x100, "kind": "aligned", "class": klass}
+        atlas.import_jsonl(conn, "demo-de", [json.dumps(line)])
+    conn.execute("UPDATE pointer SET class = 'unknown' WHERE site = 0x24")
+    conn.commit()
+    atlas.import_catalog(conn, "demo-de", "EN 1.0", cat, man)
+    classes = {r["site"]: r["class"] for r in conn.execute("SELECT site, class FROM pointer")}
+    assert classes == {0x20: "data", 0x31: "literal", 0x24: "text"}
+
+
+def test_merged_duplicate_sites_point_at_their_own_copy(tmp_path):
+    conn, _ = make(tmp_path)
+    atlas.import_rom(conn, "demo-de", rom_bytes(), label="EN 1.0", role="base")
+    cat = {"schema_version": 1, "entries": [{"id": "str.100", "source": "Same text", "target": ""}]}
+    man = {"entries": [{"id": "str.100", "offset": 0x100, "sites": [
+        {"offset": 0x20, "kind": "aligned", "aligned": True, "target": 0x100},
+        {"offset": 0x28, "kind": "aligned", "aligned": True, "target": 0x180}]}]}
+    atlas.import_catalog(conn, "demo-de", "EN 1.0", cat, man)
+    targets = {r["site"]: r["target"] for r in conn.execute("SELECT site, target FROM pointer")}
+    assert targets == {0x20: 0x100, 0x28: 0x180}
+
+
+def test_jsonl_cannot_reach_into_another_project(tmp_path):
+    conn, _ = make(tmp_path)
+    conn.execute("INSERT INTO project (id, name, target_language) VALUES ('other-fr', 'Other', 'fr')")
+    conn.execute("INSERT INTO rom (project_id, label, sha256, role) VALUES ('other-fr', 'EN', 'ab', 'base')")
+    conn.commit()
+    other = conn.execute("SELECT id FROM rom WHERE project_id = 'other-fr'").fetchone()[0]
+    line = {"table": "text", "rom_id": other, "address": 0x10, "source": "x"}
+    with pytest.raises(atlas.AtlasError, match="readable reference"):
+        atlas.import_jsonl(conn, "demo-de", [json.dumps(line)])
+    with pytest.raises(atlas.AtlasError, match="unknown ROM"):
+        atlas.import_jsonl(conn, "demo-de", [json.dumps({"table": "text", "rom": "EN", "address": 1, "source": "x"})])
+    assert conn.execute("SELECT count(*) FROM text").fetchone()[0] == 0
+
+
+def test_import_errors_roll_back_and_become_atlas_errors(tmp_path):
+    conn, _ = make(tmp_path)
+    atlas.import_rom(conn, "demo-de", rom_bytes(), label="EN 1.0", role="base")
+    cat, man = catalog()
+    man["entries"][1]["sites"] = [{"kind": "aligned"}]  # no offset: KeyError inside the importer
+    with pytest.raises(atlas.AtlasError, match="KeyError"):
+        atlas.import_catalog(conn, "demo-de", "EN 1.0", cat, man)
+    assert conn.execute("SELECT count(*) FROM text").fetchone()[0] == 0
+    assert not conn.in_transaction
+    bad = json.dumps({"ops": [{"offset": 1, "expected_hex": None, "replace_hex": "01"}]}).encode()
+    with pytest.raises(atlas.AtlasError):
+        atlas.import_operations(conn, "demo-de", bad, name="bad.json")
+    assert conn.execute("SELECT count(*) FROM operation_set").fetchone()[0] == 0
+    with pytest.raises(atlas.AtlasError, match="TypeError"):
+        atlas.import_jsonl(conn, "demo-de", [json.dumps({"table": "vote", "suggestion": [1], "author": "a",
+                                                         "value": 1})])
+
+
+def test_ai_draft_never_replaces_a_human_target(tmp_path):
+    conn, _ = make(tmp_path)
+    atlas.import_rom(conn, "demo-de", rom_bytes(), label="EN 1.0", role="base")
+    human = {"table": "text", "rom": "EN 1.0", "address": 0x200, "source": "Hi", "target": "Hallo", "machine": 0}
+    atlas.import_jsonl(conn, "demo-de", [json.dumps(human)])
+    draft = dict(human, target="Hi zusammen", machine=1, origin="gemini-batch")
+    counts = atlas.import_jsonl(conn, "demo-de", [json.dumps(draft)])
+    assert counts["kept_human"] == 1
+    row = conn.execute("SELECT target, machine, status FROM text").fetchone()
+    assert tuple(row) == ("Hallo", 0, "translated")
+    sug = conn.execute("SELECT target, author, machine, state FROM suggestion").fetchone()
+    assert tuple(sug) == ("Hi zusammen", "gemini-batch", 1, "open")
+
+
 def test_offsets():
     assert atlas.to_offset("0x08001234") == 0x1234
     assert atlas.to_offset(0x09000010) == 0x1000010
