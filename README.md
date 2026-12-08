@@ -114,6 +114,7 @@ glyphwerk secret-scan .
 - [Architecture (EN)](docs/ARCHITECTURE.md) · [Architektur (DE)](docs/ARCHITECTURE.de.md)
 - [Game Profile Schema](docs/GAME_PROFILE_SCHEMA.md)
 - [Atlas: one database for the whole pipeline (schema v0, draft)](docs/ATLAS.md)
+- [Studio: the local workshop on one atlas (v0, prototype)](docs/STUDIO.md)
 - [Text extraction: pointer-referenced PCS strings](docs/TEXT_EXTRACTION.md)
 - [Onboarding a ROM hack: draft planning profiles from structural counts](docs/ROM_HACK_ONBOARDING.md)
 - [Localization pipeline: PO exchange and game checks](docs/LOCALIZATION_PIPELINE.md)
