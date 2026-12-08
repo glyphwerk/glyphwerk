@@ -438,3 +438,51 @@ def test_stripfont_batch_cli_writes_pngs_and_report(tmp_path) -> None:
                  "--report", str(report), "--dry-run"]) == 0
     assert json.loads(report.read_text(encoding="utf-8"))["dry_run"] is True
     assert read_png((tmp_path / "out.png").read_bytes()).pixels == before
+
+
+def _tight_strip(text: str, advances: dict[str, int], *, start: int = 4) -> Strip:
+    """A monospaced strip whose letters have no background column between them."""
+    art = {
+        "A": ["####", "##.#", "#..#", "####"],
+        "B": ["###.", "#.#.", "###.", "###."],
+        "C": [".###", "#...", "#...", ".###"],
+    }
+    columns = [[BACKGROUND] * 8 for _ in range(64)]
+    x = start
+    for char in text:
+        for row, line in enumerate(art[char]):
+            for col, cell in enumerate(line):
+                if cell == "#":
+                    columns[x + col][TOP + 1 + row] = SHADES[row]
+        x += advances[char]
+    return Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+
+def test_fit_pitch_recovers_a_touching_monospaced_line() -> None:
+    strip = _tight_strip("ABCA", {c: 4 for c in "ABC"})
+    with pytest.raises(ValueError, match="glyph runs"):
+        build_font(strip, "ABCA")
+
+    from glyphwerk.gfx.stripfont import fit_pitch
+
+    font = fit_pitch(strip, "ABCA")
+    assert font.start == 4 and font.space >= 1
+    assert set(font.glyphs) == {"A", "B", "C"}
+    patch = render(font, "ABCA", width=strip.width, height=strip.height)
+    assert patch == strip.columns
+
+
+def test_fit_pitch_refuses_a_proportional_line() -> None:
+    from glyphwerk.gfx.stripfont import fit_pitch
+
+    strip = _tight_strip("ABCA", {"A": 4, "B": 6, "C": 5})
+    with pytest.raises(ValueError, match="no monospaced pitch"):
+        fit_pitch(strip, "ABCA")
+
+
+def test_fit_pitch_needs_a_known_text_that_matches() -> None:
+    from glyphwerk.gfx.stripfont import fit_pitch
+
+    strip = _tight_strip("ABCA", {c: 4 for c in "ABC"})
+    with pytest.raises(ValueError, match="no monospaced pitch"):
+        fit_pitch(strip, "ABCAB")

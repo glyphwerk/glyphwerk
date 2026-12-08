@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
-from glyphwerk.gfx.stripfont import Glyph, Strip, StripFont, build_font, render
+from glyphwerk.gfx.stripfont import Glyph, Strip, StripFont, build_font, fit_pitch, render
 from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
 
 TILE_BYTES = 32
@@ -110,6 +110,8 @@ class SheetLabel:
     pointers: tuple[int, ...] = ()
     source_sha256: str | None = None
     relocate: bool = False
+    monospace: bool = False
+    max_pitch: int = 8
 
     @classmethod
     def from_dict(cls, row: dict, where: str) -> SheetLabel:
@@ -142,6 +144,8 @@ class SheetLabel:
             pointers=tuple(_offset(p) for p in row.get("pointers", ())),
             source_sha256=row.get("source_sha256"),
             relocate=bool(row.get("relocate", False)),
+            monospace=bool(row.get("monospace", False)),
+            max_pitch=int(row.get("max_pitch", 8)),
         )
 
 
@@ -181,9 +185,12 @@ def _font(label: SheetLabel, strip: Strip):
         return font
     if label.text is None:
         raise ValueError(f"{label.name}: a known text or an explicit font is required")
-    font = build_font(strip, label.text,
-                      rows=label.rows,
-                      positions=list(label.positions) if label.positions else None)
+    if label.monospace:
+        font = fit_pitch(strip, label.text, rows=label.rows, max_pitch=label.max_pitch)
+    else:
+        font = build_font(strip, label.text,
+                          rows=label.rows,
+                          positions=list(label.positions) if label.positions else None)
     if label.space is not None:
         font = font.__class__(font.glyphs, font.top, font.height, font.shades,
                               font.background, label.space, font.start)
