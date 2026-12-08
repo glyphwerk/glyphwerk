@@ -233,3 +233,32 @@ def test_hyphen_and_space_variants_are_the_same_term_and_mask_shorter_names():
     # The longer name wins: its own target is required, not the shorter move's.
     assert base.missing("Savage Spin Out", "Reifendrehung") == [
         ("Savage Spin-Out", ["Wirbelnder Insektenhieb"])]
+
+
+def test_line_break_escapes_are_separators_not_letters():
+    terms = [
+        {"source": "Bite", "target": "Biss", "kind": "move"},
+        {"source": "Bug Bite", "target": "Käferbiss", "kind": "move"},
+    ]
+    base = glossary.TermBase(terms)
+    # "\\n" before the name must not look like the word character "n".
+    assert base.missing("I can teach\\nBug Bite.", "Ich kann Käferbiss beibringen.") == []
+    assert base.missing("I can teach\\pBug Bite.", "Ich kann Käferbiss beibringen.") == []
+    assert base.missing("I can teach\\lBug Bite.", "Ich kann Käferbiss beibringen.") == []
+    # The longer term still wins: the plural-less "Bite" alone is not enough.
+    assert base.missing("I can teach\\nBug Bite.", "Ich kann Biss beibringen.") == [
+        ("Bug Bite", ["Käferbiss"])]
+
+
+def test_terms_split_by_a_line_break_match_on_both_sides():
+    terms = [
+        {"source": "Safari Zone", "target": "Safari-Zone", "kind": "place"},
+        {"source": "Poké Ball", "target": "Pokéball", "kind": "item"},
+    ]
+    base = glossary.TermBase(terms)
+    # The source breaks the name; the target hyphenates it. Both count as used.
+    assert base.missing("The Safari\\nZone is awesome!", "Die Safari-\\nZone ist toll!") == []
+    assert base.missing("A Poké\\nBall rolled away.", "Ein Poké-\\nball rollte weg.") == []
+    # A target that never mentions the term is still reported.
+    assert base.missing("The Safari\\nZone is awesome!", "Der Park ist toll!") == [
+        ("Safari Zone", ["Safari-Zone"])]
