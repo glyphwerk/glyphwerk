@@ -61,6 +61,42 @@ def test_interior_pointer_review_is_bound_to_source_and_target(tmp_path):
     assert main(cmd) == 2
 
 
+def _script_and_data_fixture(*, with_script):
+    """A string at 0x300, a data word and (optionally) a script operand that both point at 0x302."""
+    base = bytearray(0x400)
+    base[0x300:0x306] = b"abcdef"
+    struct.pack_into("<I", base, 0x281, 0x08000302)  # incidental bytes inside a data table
+    if with_script:
+        base[0x23F:0x241] = b"\x0f\x00"  # script command with a 4-byte text operand
+        struct.pack_into("<I", base, 0x241, 0x08000302)
+    expected = bytearray(base)
+    expected[0x300:0x306] = b"uvwxyz"
+    spec = {"input_sha256": sha256(base), "output_sha256": sha256(expected),
+            "ops": [{"offset": "0x300", "expected_hex": "61 62 63 64 65 66", "replace_hex": "75 76 77 78 79 7a"}]}
+    return bytes(base), bytes(expected), spec
+
+
+def test_only_the_reviewed_data_pattern_lets_the_release_step_pass(tmp_path):
+    review = tmp_path / "review.json"
+    review.write_text(json.dumps({"references": [
+        {"source": "0x281", "target": "0x302", "classification": "data"}]}))
+
+    base, _, spec = _script_and_data_fixture(with_script=True)
+    patched, ops = apply_operations(base, spec)
+    hits = {(hit.source, hit.classification) for hit in interior_references(patched, ops, {(0x281, 0x302): "data"})}
+    assert hits == {(0x241, "unknown"), (0x281, "data")}
+    base_file, spec_file, out = tmp_path / "with_script.gba", tmp_path / "ops.json", tmp_path / "out.gba"
+    base_file.write_bytes(base)
+    spec_file.write_text(json.dumps(spec))
+    cmd = ["operations", "--base", str(base_file), "--operations", str(spec_file), "--review", str(review)]
+    assert main(cmd + ["--out", str(out)]) == 1 and not out.exists()
+
+    base, expected, spec = _script_and_data_fixture(with_script=False)
+    base_file.write_bytes(base)
+    spec_file.write_text(json.dumps(spec))
+    assert main(cmd + ["--out", str(out)]) == 0 and out.read_bytes() == expected
+
+
 def test_operation_start_requires_explicit_entry_review():
     base, _, spec = operation_fixture(pointer=True)
     patched, operations = apply_operations(base, spec)

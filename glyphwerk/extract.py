@@ -76,6 +76,7 @@ class Extraction:
     rejected_invalid: int
     duplicates: int
     inner_starts: int = 0
+    rejected_too_long: int = 0
 
     def summary(self) -> dict:
         kinds = Counter(site.kind for string in self.strings for site in string.sites)
@@ -87,6 +88,7 @@ class Extraction:
             "accepted": self.accepted,
             "rejected_boundary": self.rejected_boundary,
             "rejected_invalid": self.rejected_invalid,
+            "rejected_too_long": self.rejected_too_long,
             "entries": len(self.catalog["entries"]),
             "duplicates": self.duplicates,
             "inner_starts": self.inner_starts,
@@ -211,6 +213,79 @@ def has_clean_start(rom: bytes | bytearray, offset: int) -> bool:
     return position >= 0 and rom[position] == 0xFF
 
 
+def _scan_strict_pcs(
+    rom: bytes | bytearray,
+    offset: int,
+    *,
+    min_letters: int = 3,
+    min_core_share: float = 0.70,
+    max_bytes: int = 512,
+) -> tuple[tuple[str, int] | None, str | None]:
+    """Decode one conservative PCS string and say why a rejection happened.
+
+    The payload is ``(source_notation, byte_length)`` with the ``0xFF``
+    terminator included, or ``None`` plus one of ``outside``, ``empty``,
+    ``few_letters``, ``core_share``, ``unknown_byte``, ``unknown_subcommand``,
+    ``truncated_escape``, ``no_terminator`` and ``too_long``.
+
+    ``too_long`` is the important one: every byte up to the end of the window
+    was plausible, so the string probably continues past ``--max-bytes``.
+    Callers count it apart from real binary noise, which is how a ROM's
+    over-long dialogue stops disappearing silently.
+    """
+    if max_bytes < 2 or not (0 <= offset < len(rom)):
+        return None, "outside"
+    end = min(len(rom), offset + max_bytes)
+    position = offset
+    letters = 0
+    core = 0
+    text_bytes = 0
+    while position < end:
+        byte = rom[position]
+        if byte == 0xFF:
+            if text_bytes == 0:
+                return None, "empty"
+            if letters < min_letters:
+                return None, "few_letters"
+            if core / text_bytes < min_core_share:
+                return None, "core_share"
+            return (decode(rom[offset:position]), position - offset + 1), None
+        if byte == 0xFC:
+            if position + 1 >= end:
+                return None, "truncated_escape"
+            subcommand = rom[position + 1]
+            if subcommand not in FC_ARGS:
+                return None, "unknown_subcommand"
+            step = 2 + FC_ARGS[subcommand]
+            if position + step > end:
+                return None, "truncated_escape"
+            position += step
+            continue
+        if byte == 0x53 and position + 1 < end and rom[position + 1] == 0x54:
+            # \pk\mn is one glyph pair (compressed "PKMN"), not two stray bytes.
+            core += 2
+            text_bytes += 2
+            position += 2
+            continue
+        if byte in (0xF7, 0xF8, 0xF9, 0xFD):
+            if position + 2 > end:
+                return None, "truncated_escape"
+            position += 2
+            continue
+        character = PCS_BYTE_TO_CHAR.get(byte)
+        if character is None and byte not in (0xFA, 0xFB, 0xFE):
+            return None, "unknown_byte"
+        if character is not None and character.isalpha():
+            letters += 1
+        if byte in CORE_BYTES:
+            core += 1
+        text_bytes += 1
+        position += 1
+    if end >= len(rom):
+        return None, "no_terminator"
+    return None, "too_long"
+
+
 def read_strict_pcs(
     rom: bytes | bytearray,
     offset: int,
@@ -224,53 +299,14 @@ def read_strict_pcs(
     ``byte_length`` includes the 0xFF terminator. Unknown bytes, unknown FC
     subcommands, missing terminators and implausible byte runs return ``None``.
     """
-    if max_bytes < 2 or not (0 <= offset < len(rom)):
-        return None
-    end = min(len(rom), offset + max_bytes)
-    position = offset
-    letters = 0
-    core = 0
-    text_bytes = 0
-    while position < end:
-        byte = rom[position]
-        if byte == 0xFF:
-            if letters < min_letters or text_bytes == 0:
-                return None
-            if core / text_bytes < min_core_share:
-                return None
-            return decode(rom[offset:position]), position - offset + 1
-        if byte == 0xFC:
-            if position + 1 >= end:
-                return None
-            subcommand = rom[position + 1]
-            if subcommand not in FC_ARGS:
-                return None
-            step = 2 + FC_ARGS[subcommand]
-            if position + step > end:
-                return None
-            position += step
-            continue
-        if byte == 0x53 and position + 1 < end and rom[position + 1] == 0x54:
-            # \pk\mn is one glyph pair (compressed "PKMN"), not two stray bytes.
-            core += 2
-            text_bytes += 2
-            position += 2
-            continue
-        if byte in (0xF7, 0xF8, 0xF9, 0xFD):
-            if position + 2 > end:
-                return None
-            position += 2
-            continue
-        character = PCS_BYTE_TO_CHAR.get(byte)
-        if character is None and byte not in (0xFA, 0xFB, 0xFE):
-            return None
-        if character is not None and character.isalpha():
-            letters += 1
-        if byte in CORE_BYTES:
-            core += 1
-        text_bytes += 1
-        position += 1
-    return None
+    payload, _reason = _scan_strict_pcs(
+        rom,
+        offset,
+        min_letters=min_letters,
+        min_core_share=min_core_share,
+        max_bytes=max_bytes,
+    )
+    return payload
 
 
 def _next_pcs_start(rom: bytes | bytearray, start: int, *, cap: int) -> int | None:
@@ -382,6 +418,7 @@ def extract_rom(
     accepted: list[ExtractedString] = []
     rejected_boundary = 0
     rejected_invalid = 0
+    rejected_too_long = 0
     inner_starts = 0
     for target in sorted(targets):
         sites = targets[target]
@@ -393,7 +430,7 @@ def extract_rom(
                 rejected_boundary += 1
                 continue
             inner_starts += 1
-        parsed = read_strict_pcs(
+        parsed, reason = _scan_strict_pcs(
             rom,
             target,
             min_letters=min_letters,
@@ -402,6 +439,8 @@ def extract_rom(
         )
         if parsed is None:
             rejected_invalid += 1
+            if reason == "too_long":
+                rejected_too_long += 1
             continue
         text, byte_length = parsed
         accepted.append(ExtractedString(offset=target, byte_length=byte_length, text=text, sites=tuple(sites)))
@@ -458,6 +497,7 @@ def extract_rom(
         accepted=len(accepted),
         rejected_boundary=rejected_boundary,
         rejected_invalid=rejected_invalid,
+        rejected_too_long=rejected_too_long,
         duplicates=duplicates,
         inner_starts=inner_starts,
     )

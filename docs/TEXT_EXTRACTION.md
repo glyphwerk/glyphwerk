@@ -36,6 +36,27 @@ glyphwerk extract game.gba --out private/catalog.json --min-offset 0x100000
 `--min-offset` and `--max-offset` restrict targets when a ROM keeps code and
 data in separate regions. Offsets accept decimal or `0x` notation.
 
+### Strings that are longer than `--max-bytes`
+
+`--max-bytes` (default 512) is a window, not a judgement about the text. When
+the window ends before the `0xFF` terminator while every byte so far was a
+plausible character, the summary reports it as `rejected_too_long` instead of
+just adding it to `rejected_invalid`. That number is the one to look at when a
+screen still shows English: raise the window and rerun.
+
+```bash
+glyphwerk extract game.gba --out private/catalog.json \
+  --min-offset 0x100000 --budget slot --max-bytes 1024
+```
+
+The Radical Red catalog needed exactly this: six pointer-referenced dialogues
+measured 543 to 743 bytes, including the Union Room tour that a player sees on
+the second floor of every Pokémon Center. They were not binary noise; the
+default window was simply smaller than the text.
+
+`rejected_too_long` is a subset of `rejected_invalid`, so both numbers stay
+comparable with older reports.
+
 ### Budgets: source bytes or table slots
 
 By default `max_bytes` is the original string length including the terminator.

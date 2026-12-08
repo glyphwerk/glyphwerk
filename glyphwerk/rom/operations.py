@@ -100,6 +100,11 @@ def operations_from_diff(base: bytes, patched: bytes, *, max_gap: int = 4) -> di
     return {"input_sha256": sha256(base), "output_sha256": sha256(patched), "ops": ops}
 
 
+def pointer_words(rom: bytes | bytearray, rom_base: int = 0x08000000) -> Iterator[tuple[int, int]]:
+    """Yield ``(site, target_offset)`` for every word at any alignment whose high byte is a ROM bank."""
+    return _pointer_words(bytes(rom), rom_base)
+
+
 def _pointer_words(rom: bytes, rom_base: int) -> Iterator[tuple[int, int]]:
     # A GBA little-endian ROM address is identified by its high byte. Scan all
     # alignments because script operands can start at any byte.
