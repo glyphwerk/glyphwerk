@@ -669,6 +669,44 @@ def _cmd_ai(args: argparse.Namespace) -> int:
 
 
 def _cmd_gfx(args: argparse.Namespace) -> int:
+    if args.action == "font-lint":
+        from glyphwerk.gfx.font_lint import lint_2bpp_font_table
+
+        def _parse_int_list(raw: str | None) -> tuple[int, ...]:
+            if not raw:
+                return ()
+            return tuple(int(part.strip(), 0) for part in raw.split(",") if part.strip())
+
+        rom_bytes = Path(args.rom).read_bytes()
+        table_offset = int(str(args.table_offset), 0)
+        codepoints = _parse_int_list(args.codepoints)
+        if not codepoints:
+            raise ValueError("gfx font-lint needs at least one codepoint in --codepoints")
+        top_rows = _parse_int_list(args.forbidden_top_rows)
+        bottom_rows = _parse_int_list(args.forbidden_bottom_rows)
+        findings = lint_2bpp_font_table(
+            rom_bytes,
+            table_offset,
+            codepoints=codepoints,
+            glyph_stride=args.glyph_stride,
+            forbidden_top_rows=top_rows,
+            forbidden_bottom_rows=bottom_rows,
+        )
+        payload = {
+            "ok": not findings,
+            "table_offset": f"0x{table_offset:X}",
+            "checked_codepoints": len(codepoints),
+            "findings": [asdict(f) for f in findings],
+        }
+        if args.report:
+            Path(args.report).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if not findings else 1
+
     from glyphwerk.gfx import asset as gfx_asset
     from glyphwerk.gfx.png import IndexedImage, read_png, write_png
 
@@ -1001,8 +1039,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "stripfont",
-                                       "stripfont-batch", "stripfont-scan"])
-    pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for")
+                                       "stripfont-batch", "stripfont-scan", "font-lint"])
+    pg.add_argument("--rom", help="describe/export/import/font-lint: the ROM file")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -1035,6 +1073,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="stripfont-scan: blank rows still counted inside one band (default 1)")
     pg.add_argument("--auto-background", action="store_true",
                     help="stripfont-scan: use the most common palette index as background")
+    pg.add_argument("--table-offset", help="font-lint: ROM offset of the 2bpp font table (hex or dec)")
+    pg.add_argument("--codepoints", help="font-lint: comma-separated codepoints to inspect (hex or dec)")
+    pg.add_argument("--glyph-stride", type=int, default=64,
+                    help="font-lint: bytes per 16x16 glyph entry (default: 64)")
+    pg.add_argument("--forbidden-top-rows", default="0",
+                    help="font-lint: comma-separated top rows that must stay empty (default: 0)")
+    pg.add_argument("--forbidden-bottom-rows", default="",
+                    help="font-lint: comma-separated bottom rows that must stay empty (default: none)")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -1094,7 +1140,8 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"],
                   "stripfont": ["png", "text", "box", "out"],
                   "stripfont-batch": ["manifest"],
-                  "stripfont-scan": ["png"]}[args.action]
+                  "stripfont-scan": ["png"],
+                  "font-lint": ["rom", "table_offset", "codepoints"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
