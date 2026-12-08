@@ -12,6 +12,8 @@ from glyphwerk.gfx.font_lint import (
     measure_glyph_bounds,
 )
 from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+from glyphwerk.gfx.sheet import Sheet, SheetLabel
+from glyphwerk.gfx.sheet import apply as apply_sheet_labels
 from glyphwerk.gfx.stripfont import (
     Glyph,
     Strip,
@@ -30,9 +32,12 @@ __all__ = [
     "FontClipFinding",
     "Glyph",
     "GlyphBounds",
+    "Sheet",
+    "SheetLabel",
     "Strip",
     "StripCandidate",
     "StripFont",
+    "apply_sheet_labels",
     "build_font",
     "check_2bpp_glyph_clipping",
     "compress_lz77",

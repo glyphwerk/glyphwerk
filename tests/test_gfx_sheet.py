@@ -1,0 +1,240 @@
+"""Baked sheet labels on synthetic data: harvest, repaint, fit, pointers."""
+import struct
+
+import pytest
+
+from glyphwerk.gfx import sheet as sh
+from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+
+SHEET = 0x400
+PTR = 0x300
+BG = 6
+FRAME = 1
+
+ART = {
+    "A": ("..#..", ".#.#.", "#...#", "#####", "#...#"),
+    "B": ("####.", "#...#", "####.", "#...#", "####."),
+    "C": (".####", "#....", "#....", "#....", ".####"),
+}
+SHADES = (5, 5, 4, 3, 3)
+TOP = 2
+
+
+def draw(raw: bytearray, text: str, *, x0: int = 2, pitch: int = 8, space: int = 4) -> None:
+    """Paint ``text`` into the first tile row of a 4bpp sheet."""
+    def put(x, y, value):
+        tile, col = x // 8, x % 8
+        at = tile * 32 + y * 4 + col // 2
+        if col % 2 == 0:
+            raw[at] = (raw[at] & 0xF0) | value
+        else:
+            raw[at] = (raw[at] & 0x0F) | (value << 4)
+
+    x = x0
+    for char in text:
+        if char == " ":
+            x += space
+            continue
+        for gy, row in enumerate(ART[char]):
+            for gx, cell in enumerate(row):
+                if cell == "#":
+                    put(x + gx, TOP + gy, SHADES[gy])
+        x += pitch
+
+
+def make_rom(text: str = "AB", width_tiles: int = 4) -> bytes:
+    raw = bytearray(width_tiles * 32)
+    for tile in range(width_tiles):
+        for y in range(8):
+            for col in range(8):
+                value = FRAME if y in (1, 7) else BG
+                at = tile * 32 + y * 4 + col // 2
+                if col % 2 == 0:
+                    raw[at] = (raw[at] & 0xF0) | value
+                else:
+                    raw[at] = (raw[at] & 0x0F) | (value << 4)
+    draw(raw, text)
+    packed = compress_lz77(bytes(raw))
+    rom = bytearray(0x800)
+    rom[SHEET:SHEET + len(packed)] = packed
+    rom[PTR:PTR + 4] = (0x08000000 + SHEET).to_bytes(4, "little")
+    rom[0x700:0x704] = b"\xde\xad\xbe\xef"
+    return bytes(rom)
+
+
+def make_blank_rom(width_tiles: int = 4) -> bytes:
+    raw = bytearray(width_tiles * 32)
+    for tile in range(width_tiles):
+        for y in range(8):
+            for col in range(8):
+                value = FRAME if y in (1, 7) else BG
+                at = tile * 32 + y * 4 + col // 2
+                if col % 2 == 0:
+                    raw[at] = (raw[at] & 0xF0) | value
+                else:
+                    raw[at] = (raw[at] & 0x0F) | (value << 4)
+    packed = compress_lz77(bytes(raw))
+    rom = bytearray(0x800)
+    rom[SHEET:SHEET + len(packed)] = packed
+    rom[PTR:PTR + 4] = (0x08000000 + SHEET).to_bytes(4, "little")
+    return bytes(rom)
+
+
+def label(**kw) -> sh.SheetLabel:
+    base = dict(name="test", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4, text="AB",
+                new_text="AC", background=BG, rows=(TOP, TOP + 5),
+                keep_rows=(1, 7), pointers=(PTR,), capacity=0x100)
+    base.update(kw)
+    return sh.SheetLabel(**base)
+
+
+def glyphs_c() -> dict:
+    return {"C": sh.Glyph((".###.", "#....", "#....", "#....", ".###."), 8)}
+
+
+def strip_pixels(rom: bytes, tiles=(0, 1, 2, 3)) -> list[int]:
+    """The tile run as one image: ``y * 8 * len(tiles) + tile * 8 + col``."""
+    raw, _ = decompress_lz77(rom, SHEET)
+    out = [0] * (8 * 8 * len(tiles))
+    width = 8 * len(tiles)
+    for index, tile in enumerate(tiles):
+        for y in range(8):
+            for col in range(8):
+                byte = raw[tile * 32 + y * 4 + col // 2]
+                value = (byte & 0xF) if col % 2 == 0 else byte >> 4
+                out[y * width + index * 8 + col] = value
+    return out
+
+
+def pixel(rom: bytes, x: int, y: int, tiles=(0, 1, 2, 3)) -> int:
+    return strip_pixels(rom, tiles)[y * 8 * len(tiles) + x]
+
+
+def test_harvests_the_english_pixels_and_writes_german():
+    rom = make_rom()
+    before = strip_pixels(rom)
+    patched, reports = sh.apply(rom, [label(glyphs=glyphs_c())])
+    assert [r.name for r in reports] == ["test"]
+    assert reports[0].needed_px <= reports[0].width_px
+    # The frame rows are untouched; the old B is gone; C is drawn at x=11.
+    for x in range(32):
+        assert pixel(patched, x, 1) == FRAME
+        assert pixel(patched, x, 7) == FRAME
+    assert pixel(patched, 10, 2) == BG            # no ink above C's left edge
+    assert pixel(patched, 12, 2) == SHADES[0]     # C's top bar
+    assert before != strip_pixels(patched)
+    assert patched[0x700:0x704] == b"\xde\xad\xbe\xef"
+
+
+def test_old_glyph_pixels_outside_the_new_text_are_cleared():
+    rom = make_rom()
+    patched, _ = sh.apply(rom, [label(new_text="A", glyphs={})])
+    # "B" started at x=10; its stems at row 3 are background now.
+    assert pixel(patched, 10, 3) == BG
+    assert pixel(patched, 6, 5) == SHADES[3]
+
+
+def test_a_pointer_that_addresses_somewhere_else_is_refused():
+    rom = bytearray(make_rom())
+    rom[PTR:PTR + 4] = struct.pack("<I", 0x08001000)
+    with pytest.raises(ValueError, match="pointer at"):
+        sh.apply(bytes(rom), [label()])
+
+
+def test_a_source_hash_pins_the_original_pixels():
+    rom = make_rom()
+    with pytest.raises(ValueError, match="strip pixels changed"):
+        sh.apply(rom, [label(source_sha256="0" * 64)])
+    block = sh.Sheet.open(rom, SHEET).block((0, 1, 2, 3))
+    assert sh._sha(block) != "0" * 64
+    patched, _ = sh.apply(rom, [label(source_sha256=sh._sha(block), glyphs=glyphs_c())])
+    assert patched != rom
+
+
+def test_a_text_wider_than_the_strip_is_refused():
+    rom = make_rom()
+    wide = label(new_text="ACACACAC", glyphs=glyphs_c(), tiles=(0, 1, 2, 3), cols=4)
+    with pytest.raises(ValueError, match="needs .*px, strip is"):
+        sh.apply(rom, [wide])
+
+
+def test_two_labels_on_one_sheet_see_each_other():
+    raw = bytearray(8 * 32)
+    for tile in range(8):
+        for y in range(8):
+            for col in range(8):
+                value = FRAME if y in (1, 7) else BG
+                at = tile * 32 + y * 4 + col // 2
+                raw[at] = (raw[at] & 0xF0) | value if col % 2 == 0 else (raw[at] & 0x0F) | (value << 4)
+    draw(raw, "AB")
+    draw(raw, "AB", x0=34)
+    packed = compress_lz77(bytes(raw))
+    rom = bytearray(0x800)
+    rom[SHEET:SHEET + len(packed)] = packed
+    rom[PTR:PTR + 4] = (0x08000000 + SHEET).to_bytes(4, "little")
+    first = label(name="one", tiles=(0, 1, 2, 3), cols=4, glyphs=glyphs_c())
+    second = label(name="two", tiles=(4, 5, 6, 7), cols=4, glyphs=glyphs_c())
+    patched, reports = sh.apply(bytes(rom), [first, second])
+    assert [r.name for r in reports] == ["one", "two"]
+    wide_tiles = (0, 1, 2, 3, 4, 5, 6, 7)
+    assert pixel(patched, 12, 2, wide_tiles) == SHADES[0]   # C in the first strip
+    assert pixel(patched, 44, 2, wide_tiles) == SHADES[0]   # C in the second strip
+    # The frame rows of the second strip are untouched too.
+    assert pixel(patched, 40, 1, wide_tiles) == FRAME
+
+
+def test_an_explicit_font_needs_no_known_text():
+    rom = make_rom()
+    explicit = sh.SheetLabel(name="explicit", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4,
+                             new_text="AC", background=BG, capacity=0x100, pointers=(PTR,),
+                             clear_rows=(0, 8), keep_rows=(1, 7),
+                             font={"top": TOP, "height": 5, "shades": list(SHADES),
+                                   "space": 4, "start": 2},
+                             glyphs={"A": sh.Glyph(ART["A"], 8), "C": glyphs_c()["C"]})
+    patched, reports = sh.apply(rom, [explicit])
+    assert reports[0].fits
+    assert pixel(patched, 4, 2) == SHADES[0]
+    assert pixel(patched, 12, 2) == SHADES[0]
+
+
+def test_clear_cols_leaves_the_rest_of_the_strip_alone():
+    rom = make_rom()
+    job = sh.SheetLabel(name="cols", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4, text="AB",
+                        new_text="A", background=BG, rows=(TOP, TOP + 5),
+                        clear_rows=(0, 8), clear_cols=(2, 10), capacity=0x100)
+    patched, _ = sh.apply(rom, [job])
+    # x=10..15 is outside the cleared columns, so the old B stems survive.
+    assert pixel(patched, 10, 3) == SHADES[1]
+    assert pixel(patched, 6, 5) == SHADES[3]
+
+
+def test_relocation_moves_the_block_and_rewrites_the_pointer():
+    rom = bytearray(make_blank_rom())
+    # A big free FF pool after the sheet, far enough for the allocator.
+    rom.extend(b"\xff" * 0x800)
+    # Random-looking ink compresses far worse than the blank strip it replaces.
+    art = ("#..###.", ".##.#.#", "#.#..##", "..#####", "#######")
+    job = sh.SheetLabel(name="move", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4,
+                        new_text="AAAA", background=BG, pointers=(PTR,), relocate=True,
+                        clear_rows=(0, 8),
+                        font={"top": TOP, "height": 5, "shades": [15, 15, 15, 15, 15],
+                              "space": 4, "start": 0},
+                        glyphs={"A": sh.Glyph(art, 8)})
+    patched, reports = sh.apply(bytes(rom), [job])
+    assert reports[0].relocated_to is not None
+    target = reports[0].relocated_to
+    assert int.from_bytes(patched[PTR:PTR + 4], "little") == 0x08000000 + target
+    assert patched[SHEET:SHEET + 4] == bytes(rom[SHEET:SHEET + 4])   # old block stays
+    raw, _ = decompress_lz77(patched, target)
+    assert raw != b"" and len(raw) % 32 == 0
+
+
+def test_job_file_parsing():
+    data = {"jobs": [{"name": "t", "sheet": "0x400", "tiles": [0, 1, 2, 3], "cols": 4,
+                      "text": "AB", "new_text": "AC", "background": BG,
+                      "rows": [TOP, TOP + 5], "keep_rows": [1, 7],
+                      "glyphs": {"C": [".###.", "#....", "#....", "#....", ".###."]}}]}
+    _, labels = sh.load_jobs_from_dict(data, "jobs.json")
+    assert labels[0].glyphs["C"].advance == 6
+    assert labels[0].keep_rows == (1, 7)
+    assert labels[0].tiles == (0, 1, 2, 3)

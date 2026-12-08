@@ -109,6 +109,55 @@ The report holds offsets, sizes and pointer counts only, never ROM bytes or pixe
 
 A window that reports `"complete": true` means every referenced stream was inside it. It does not mean the streams contain readable text: OCR reads rendered glyph shapes, so a tileset or sprite sheet counts as "no layout text", not as "no text at all".
 
+## 5. Labels baked into a compressed ROM sheet
+
+Some menus draw a word as a fixed run of 4 bpp tiles inside an LZ77 sheet: no
+string, no tilemap entry you can retarget, just pixels. `gfx sheet-label` edits
+those without a script per label.
+
+```json
+{"schema_version": 1, "rom_sha256": "<sha256 of the input ROM>",
+ "jobs": [{
+   "name": "title_start", "sheet": "0xEAE0B4", "tiles": [21,22,23,24,25,26,53,54,55,56,57,58],
+   "cols": 12, "source_sha256": "<sha256 of those tiles>", "pointers": ["0x78AB0"],
+   "background": 6, "clear_rows": [0,7], "keep_rows": [1,7],
+   "text": "PRESS START", "new_text": "DRÜCKE START",
+   "glyphs": {"D": ["######.","##...##","##...##","##...##","######."],
+              "Ü": [".#...#.",".......","##...##","##...##","##...##","##...##",".#####."]}}]}
+```
+
+```bash
+glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
+  --out-rom patched.gba --report label_report.json
+```
+
+- **Tiles and `cols`:** the run the screen shows, in tilemap order. The block is
+  cut, repainted and written back as whole tiles, so no pixel outside the run
+  can change.
+- **`text`** is the English that is visible there. The font is measured from
+  those pixels (box, pitch, word space, shades); `glyphs` supply the letterforms
+  German needs but English never had. A strip with an outline or shadow row
+  cannot be split into glyph runs, so it passes `font`
+  (`{"top","height","shades","space","start"}`) plus every glyph instead.
+- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted;
+  `keep_rows` protects a border that runs through the text band. Defaults are
+  the measured text box, so a frame outside the band is never touched.
+- **Safety:** `source_sha256` pins the original pixels, `pointers` check that the
+  sheet is still addressed where the job expects. Both refuse a wrong ROM or a
+  second run.
+- **Fit:** the repainted sheet is recompressed and must fit in its old space.
+  With `relocate` it may move into verified free `FF` space; every aligned
+  pointer to the old offset is rewritten and the old block stays. The report
+  names the new offset, and a later job for the same sheet follows the move.
+- **Chain:** repeat `--job` to apply several files in order. Every file pins the
+  same input ROM; the intermediate pixels come from the previous job.
+
+Measured on the private Radical Red 4.1 build: three labels that each had a
+hand-written script (`TRAINER CARD`→`TRAINERPASS`, `PRESS START`→`DRÜCKE START`,
+`BADGES`→`ORDEN`) reproduce the scripts' ROM byte for byte from three job files,
+including the relocation of the badge sheet that the script used to compute.
+`tests/test_gfx_sheet.py` covers the same paths on generated tiles.
+
 ## Tests
 
-All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`). No game graphics are in the repository.
+All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.

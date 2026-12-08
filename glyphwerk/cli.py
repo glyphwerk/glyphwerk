@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -931,6 +932,35 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "sheet-label":
+        from glyphwerk.gfx import sheet as gfx_sheet
+
+        rom = Path(args.rom).read_bytes()
+        digest = hashlib.sha256(rom).hexdigest()
+        labels = []
+        for job_path in args.job:
+            data, jobs = gfx_sheet.load_jobs(job_path)
+            if data.get("rom_sha256") and data["rom_sha256"] != digest:
+                raise ValueError(f"{Path(job_path).name}: rom_sha256 does not match the input ROM")
+            # A later job may address a sheet that an earlier job moved; the
+            # declared base ROM never changes, so every file pins the same input.
+            labels.extend(jobs)
+        patched, reports = gfx_sheet.apply(rom, labels)
+        payload = {"ok": True, "dry_run": bool(args.dry_run),
+                   "input_sha256": digest, "rom_sha256": hashlib.sha256(patched).hexdigest(),
+                   "jobs": [str(Path(job).name) for job in args.job],
+                   "labels": [report.row() for report in reports]}
+        if not args.dry_run:
+            Path(args.out_rom).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out_rom).write_bytes(patched)
+            payload["out"] = str(args.out_rom)
+        if args.report:
+            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.report).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                                         encoding="utf-8")
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+
     if args.action == "label":
         sheet_w, sheet_h = (int(v) for v in args.cell.lower().split("x"))
         sheet = gfx_asset.FontSheet(read_png(Path(args.font_sheet).read_bytes()), sheet_w, sheet_h,
@@ -1187,10 +1217,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.set_defaults(func=_cmd_l10n)
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
-    pg.add_argument("action", choices=["describe", "export", "import", "label", "stripfont",
-                                       "stripfont-batch", "stripfont-scan", "font-lint",
+    pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
+                                       "stripfont", "stripfont-batch", "stripfont-scan", "font-lint",
                                        "obj-frames", "inventory"])
-    pg.add_argument("--rom", help="describe/export/import/font-lint/obj-frames/inventory: the ROM the manifest or report is made for")
+    pg.add_argument("--rom", help="describe/export/import/label/font-lint/obj-frames/inventory/sheet-label: the ROM file or the manifest ROM")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -1208,6 +1238,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="label/scan: palette index treated as empty (default 0)")
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
     pg.add_argument("--new-text", help="stripfont: replacement text (default: the known text)")
+    pg.add_argument("--job", action="append",
+                    help="sheet-label: JSON file with baked-label jobs (repeat for a chain)")
+    pg.add_argument("--out-rom", help="sheet-label: patched ROM to write")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
     pg.add_argument("--report", help="stripfont-batch/-scan: JSON report to write")
@@ -1381,6 +1414,7 @@ def main(argv: list[str] | None = None) -> int:
                   "import": ["rom", "manifest", "name", "png", "out"],
                   "label": ["png", "font_sheet", "text", "box", "out"],
                   "stripfont": ["png", "text", "box", "out"],
+                  "sheet-label": ["rom", "job"] + ([] if args.dry_run else ["out_rom"]),
                   "stripfont-batch": ["manifest"],
                   "stripfont-scan": ["png"],
                   "font-lint": ["rom", "table_offset", "codepoints"],

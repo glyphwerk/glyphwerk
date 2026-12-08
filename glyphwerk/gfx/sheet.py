@@ -1,0 +1,310 @@
+"""Baked label strips inside a compressed sheet: harvest, repaint, fit in place.
+
+Radical Red's menus draw many words as pixels: a sheet of 4 bpp tiles is
+compressed into the ROM, a tilemap shows a fixed run of its tiles, and no text
+engine is involved. Translating one means redrawing pixels inside that run, and
+four such labels were done with four one-off scripts. This module is the same
+work as data:
+
+* :class:`Sheet` opens an LZ77 stream, verifies the pointer that addresses it,
+  and hands out the tile block the screen shows.
+* :class:`SheetLabel` describes one label: which tiles form the strip, the
+  English text that is visible there (so the font can be measured from the
+  pixels themselves), the replacement text, and the letterforms that German
+  needs but English never had.
+* :func:`apply` repaints every label, recompresses each sheet and refuses the
+  whole batch if one stream no longer fits where it was stored.
+
+No ROM offsets are hard-coded; a job file names them. Everything except the
+final byte write is pure data, which is what the tests exercise.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+from glyphwerk.gfx.stripfont import Glyph, Strip, StripFont, build_font, render
+from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
+
+TILE_BYTES = 32
+
+
+def _offset(value: int | str) -> int:
+    return value if type(value) is int else int(value, 0)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@dataclass(frozen=True)
+class Sheet:
+    """One compressed sheet in the ROM and the tiles read from it."""
+
+    offset: int
+    raw: bytes
+    stored: int
+    capacity: int | None = None
+
+    @classmethod
+    def open(cls, rom: bytes, offset: int, *, pointers: tuple[int, ...] = (),
+             capacity: int | None = None) -> Sheet:
+        raw, stored = decompress_lz77(rom, offset)
+        want = (0x08000000 + offset).to_bytes(4, "little")
+        for site in pointers:
+            if rom[site:site + 4] != want:
+                raise ValueError(f"pointer at {site:#x} is "
+                                 f"{int.from_bytes(rom[site:site + 4], 'little'):#010x}, "
+                                 f"expected {0x08000000 + offset:#010x}")
+        if capacity is not None:
+            if capacity < stored:
+                raise ValueError(f"capacity {capacity} is smaller than the stored {stored} bytes")
+            tail = rom[offset + stored:offset + capacity]
+            if len(tail) != capacity - stored or set(tail) - {0x00, 0xFF}:
+                raise ValueError(f"capacity {capacity:#x} reaches past the free tail at "
+                                 f"{offset + stored:#x}; it must be 00 or FF up to the end")
+        return cls(offset, raw, stored, capacity)
+
+    @property
+    def room(self) -> int:
+        """Bytes usable before the next block starts."""
+        return self.capacity if self.capacity is not None else self.stored
+
+    @property
+    def tiles(self) -> int:
+        return len(self.raw) // TILE_BYTES
+
+    def block(self, tiles: tuple[int, ...]) -> bytes:
+        """The listed tiles in the given order, as one contiguous block."""
+        if not tiles:
+            raise ValueError("tile list is empty")
+        if max(tiles) >= self.tiles:
+            raise ValueError(f"tile {max(tiles)} outside a sheet of {self.tiles} tiles")
+        return b"".join(self.raw[t * TILE_BYTES:(t + 1) * TILE_BYTES] for t in tiles)
+
+
+@dataclass(frozen=True)
+class SheetLabel:
+    """One label strip to repaint, independent of any ROM."""
+
+    name: str
+    sheet: int
+    tiles: tuple[int, ...]
+    cols: int
+    new_text: str
+    text: str | None = None
+    glyphs: dict[str, Glyph] = field(default_factory=dict)
+    font: dict | None = None
+    background: int = 0
+    rows: tuple[int, int] | None = None
+    positions: tuple[int, ...] | None = None
+    keep_rows: tuple[int, ...] = ()
+    clear_rows: tuple[int, int] | None = None
+    clear_cols: tuple[int, int] | None = None
+    space: int | None = None
+    start: int | None = None
+    capacity: int | None = None
+    pointers: tuple[int, ...] = ()
+    source_sha256: str | None = None
+    relocate: bool = False
+
+    @classmethod
+    def from_dict(cls, row: dict, where: str) -> SheetLabel:
+        for key in ("name", "sheet", "tiles", "new_text"):
+            if key not in row:
+                raise ValueError(f"{where}: missing {key!r}")
+        tiles = tuple(_offset(t) for t in row["tiles"])
+        cols = row.get("cols", len(tiles))
+        if cols < 1 or len(tiles) % cols:
+            raise ValueError(f"{where}: {len(tiles)} tiles do not fill {cols} columns")
+        glyphs = {}
+        for char, art in (row.get("glyphs") or {}).items():
+            if len(char) != 1:
+                raise ValueError(f"{where}: glyph key {char!r} is not one character")
+            lines = tuple(art["rows"] if isinstance(art, dict) else art)
+            advance = art.get("advance") if isinstance(art, dict) else None
+            glyphs[char] = Glyph(lines, advance or len(lines[0]) + 1)
+        rows = tuple(row["rows"]) if row.get("rows") else None
+        positions = tuple(row["positions"]) if row.get("positions") else None
+        clear = tuple(row["clear_rows"]) if row.get("clear_rows") else None
+        cols_clear = tuple(row["clear_cols"]) if row.get("clear_cols") else None
+        return cls(
+            name=str(row["name"]), sheet=_offset(row["sheet"]), tiles=tiles, cols=int(cols),
+            new_text=str(row["new_text"]), text=row.get("text"),
+            glyphs=glyphs, font=row.get("font"), background=int(row.get("background", 0)),
+            rows=rows, positions=positions,
+            keep_rows=tuple(row.get("keep_rows", ())), clear_rows=clear, clear_cols=cols_clear,
+            space=row.get("space"), start=row.get("start"),
+            capacity=row.get("capacity"),
+            pointers=tuple(_offset(p) for p in row.get("pointers", ())),
+            source_sha256=row.get("source_sha256"),
+            relocate=bool(row.get("relocate", False)),
+        )
+
+
+@dataclass(frozen=True)
+class LabelReport:
+    name: str
+    sheet: int
+    tiles: int
+    width_px: int
+    needed_px: int
+    fits: bool
+    stored_before: int
+    stored_after: int
+    capacity: int | None = None
+    relocated_to: int | None = None
+
+    def row(self) -> dict:
+        return {"name": self.name, "sheet": f"{self.sheet:#x}", "tiles": self.tiles,
+                "width_px": self.width_px, "needed_px": self.needed_px, "fits": self.fits,
+                "stored_before": self.stored_before, "stored_after": self.stored_after,
+                "capacity": self.capacity,
+                "relocated_to": f"{self.relocated_to:#x}" if self.relocated_to else None}
+
+
+def _font(label: SheetLabel, strip: Strip):
+    if label.font is not None:
+        # A strip with an outline or a shadow row cannot be split into glyph
+        # runs: every column looks inked. The hand-written edits of such labels
+        # carried the geometry and the letterforms as data, and so does a job.
+        spec = label.font
+        font = StripFont(dict(label.glyphs), int(spec["top"]), int(spec["height"]),
+                         tuple(spec["shades"]), label.background, int(spec["space"]),
+                         int(spec.get("start", spec.get("start_px", 0))))
+        missing = font.missing(label.new_text)
+        if missing:
+            raise ValueError(f"{label.name}: no glyph for {''.join(missing)!r}")
+        return font
+    if label.text is None:
+        raise ValueError(f"{label.name}: a known text or an explicit font is required")
+    font = build_font(strip, label.text,
+                      rows=label.rows,
+                      positions=list(label.positions) if label.positions else None)
+    if label.space is not None:
+        font = font.__class__(font.glyphs, font.top, font.height, font.shades,
+                              font.background, label.space, font.start)
+    if label.start is not None:
+        font = font.__class__(font.glyphs, font.top, font.height, font.shades,
+                              font.background, font.space, label.start)
+    if label.glyphs:
+        font = font.with_glyphs(label.glyphs)
+    missing = font.missing(label.new_text)
+    if missing:
+        raise ValueError(f"{label.name}: no glyph for {''.join(missing)!r}")
+    return font
+
+
+def paint(strip: Strip, font, label: SheetLabel) -> Strip:
+    """Overwrite the text band with the new text, leaving the frame alone."""
+    patch = render(font, label.new_text, width=strip.width, height=strip.height)
+    top, bottom = label.clear_rows or (font.top, font.top + font.height)
+    if label.clear_rows is None:
+        for glyph in (font.glyphs[c] for c in label.new_text if c != " "):
+            first = font.top + font.height - len(glyph.rows)
+            top, bottom = min(top, first), max(bottom, font.top + font.height)
+    left, right = label.clear_cols or (0, strip.width)
+    columns = [list(column) for column in strip.columns]
+    for x in range(max(0, left), min(strip.width, right)):
+        for y in range(max(0, top), min(strip.height, bottom)):
+            if y in label.keep_rows:
+                continue
+            columns[x][y] = patch[x][y]
+    return Strip(tuple(tuple(column) for column in columns), strip.background)
+
+
+def repaint(sheet: Sheet, label: SheetLabel) -> tuple[bytes, LabelReport]:
+    """Return the edited sheet data (not compressed) plus a report."""
+    block = sheet.block(label.tiles)
+    if label.source_sha256 and _sha(block) != label.source_sha256:
+        raise ValueError(f"{label.name}: strip pixels changed ({_sha(block)[:16]} != "
+                         f"{label.source_sha256[:16]}); wrong ROM or already translated")
+    strip = Strip.from_tiles(block, list(range(len(label.tiles))), cols=label.cols,
+                             background=label.background)
+    font = _font(label, strip)
+    edited = paint(strip, font, label)
+    new_block = edited.to_tiles(list(range(len(label.tiles))), cols=label.cols)
+    raw = bytearray(sheet.raw)
+    for index, tile in enumerate(label.tiles):
+        raw[tile * TILE_BYTES:(tile + 1) * TILE_BYTES] = new_block[index * TILE_BYTES:(index + 1) * TILE_BYTES]
+    needed = font.start + font.measure(label.new_text)
+    report = LabelReport(label.name, label.sheet, len(label.tiles), strip.width, needed,
+                         needed <= strip.width, sheet.stored, 0, sheet.capacity)
+    return bytes(raw), report
+
+
+def _rewrite_pointers(rom: bytearray, old: int, new: int) -> list[int]:
+    """Point every aligned word that addresses ``old`` at ``new``."""
+    old_word = (0x08000000 + old).to_bytes(4, "little")
+    new_word = (0x08000000 + new).to_bytes(4, "little")
+    moved = []
+    for offset in range(0, len(rom) - 3, 4):
+        if rom[offset:offset + 4] == old_word:
+            rom[offset:offset + 4] = new_word
+            moved.append(offset)
+    return moved
+
+
+def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport]]:
+    """Repaint every label; all-or-nothing on compression and fit.
+
+    A sheet that no longer compresses into its old space is moved only when the
+    job sets ``relocate``: the block goes into verified free ``FF`` space and
+    every aligned pointer that addressed the old offset is rewritten. The old
+    block is left untouched, so a stale reader cannot crash on a hole.
+    """
+    patched = bytearray(rom)
+    sheets: dict[int, Sheet] = {}
+    moved: dict[int, int] = {}
+    reports: list[LabelReport] = []
+    for label in labels:
+        current = moved.get(label.sheet, label.sheet)
+        if current not in sheets:
+            sheets[current] = Sheet.open(bytes(patched), current, pointers=label.pointers,
+                                         capacity=label.capacity)
+        raw, report = repaint(sheets[current], label)
+        packed = compress_lz77(raw, vram_safe=True)
+        placed = current
+        if len(packed) > sheets[current].room:
+            if not label.relocate:
+                raise ValueError(f"{label.name}: compressed sheet grows from "
+                                 f"{sheets[current].stored} to {len(packed)} bytes and only "
+                                 f"{sheets[current].room} are usable here; set relocate")
+            allocator = PoolAllocator(patched, min_run=len(packed) + 64,
+                                      reserved_ranges=graphic_lock_ranges(patched))
+            placed = allocator.alloc(len(packed) + 32, align=4) + 16
+            if placed + len(packed) > len(patched):
+                raise ValueError(f"{label.name}: relocation target {placed:#x} is outside the ROM")
+            patched[placed:placed + len(packed)] = packed
+            _rewrite_pointers(patched, current, placed)
+            moved[label.sheet] = placed
+        else:
+            patched[current:current + len(packed)] = packed
+        if not report.fits:
+            raise ValueError(f"{label.name}: text needs {report.needed_px}px, "
+                             f"strip is {report.width_px}px")
+        reports.append(LabelReport(report.name, current, report.tiles, report.width_px,
+                                   report.needed_px, report.fits, report.stored_before,
+                                   len(packed), report.capacity,
+                                   placed if placed != current else None))
+        # Later labels on the same sheet must see the edited pixels.
+        sheets[placed] = Sheet(placed, raw, len(packed), sheets[current].capacity)
+        if placed != current:
+            sheets.pop(current, None)
+    return bytes(patched), reports
+
+
+def load_jobs_from_dict(data: dict, name: str = "jobs") -> tuple[dict, list[SheetLabel]]:
+    labels = [SheetLabel.from_dict(row, f"{name}: job {i + 1}")
+              for i, row in enumerate(data.get("jobs", []))]
+    if not labels:
+        raise ValueError(f"{name}: no jobs")
+    return data, labels
+
+
+def load_jobs(path: str | Path) -> tuple[dict, list[SheetLabel]]:
+    source = Path(path)
+    return load_jobs_from_dict(json.loads(source.read_text(encoding="utf-8")), source.name)
