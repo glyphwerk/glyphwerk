@@ -86,6 +86,18 @@ class TestAlignedPointerIndex(unittest.TestCase):
         with self.assertRaises(ValueError):
             find_aligned_pointers(rom_b, 0, index=idx_a)
 
+    def test_same_length_patched_rom_is_refused_not_answered_from_the_old_index(self) -> None:
+        rom = bytearray(64)
+        struct.pack_into("<I", rom, 16, ROM_BASE + 0x20)
+        idx = AlignedPointerIndex(bytes(rom))
+        patched = bytearray(rom)
+        patched[16:20] = b"\x00\x00\x00\x00"  # same length, the pointer is gone
+        with self.assertRaises(ValueError):
+            find_aligned_pointers(bytes(patched), 0x20, index=idx)
+        self.assertEqual(find_aligned_pointers(bytes(rom), 0x20, index=idx), [16])  # equal bytes, other object
+        self.assertEqual(find_aligned_pointers(idx.rom, 0x20, index=idx), [16])
+        self.assertIs(AlignedPointerIndex(idx.rom).rom, idx.rom)  # bytes are kept, not copied
+
     def test_out_of_rom_target_falls_back_cleanly(self) -> None:
         rom = bytearray(64)
         struct.pack_into("<I", rom, 16, ROM_BASE + 0x1000)

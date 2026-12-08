@@ -25,7 +25,9 @@ class AlignedPointerIndex:
 
     Scans the ROM once using stdlib ``array('I')`` and indexes every 4-byte-aligned
     little-endian 32-bit word that points inside ``[rom_base, rom_base + len(rom))``.
-    Guaranteed byte-for-byte parity with :func:`find_aligned_pointers`.
+    Guaranteed byte-for-byte parity with :func:`find_aligned_pointers` for the bytes it was built
+    from. The index keeps those bytes (``rom``; no copy when ``bytes`` are passed) and refuses any
+    other content, so a patched ROM of the same length can never get the old answers.
     """
 
     def __init__(
@@ -34,6 +36,7 @@ class AlignedPointerIndex:
         *,
         rom_base: int = ROM_BASE,
     ) -> None:
+        self._rom = bytes(rom)  # immutable snapshot; ``bytes(b) is b`` for bytes, so no copy then
         self._rom_base = rom_base
         self._rom_len = len(rom)
         n_words = self._rom_len // 4
@@ -61,6 +64,15 @@ class AlignedPointerIndex:
             word: tuple(offs) for word, offs in buckets.items()
         }
         self._indexed_entries = sum(len(v) for v in self._buckets.values())
+
+    @property
+    def rom(self) -> bytes:
+        """The exact bytes this index was built from. Pass this object to get the O(1) path."""
+        return self._rom
+
+    def matches(self, rom: bytes | bytearray | memoryview) -> bool:
+        """True if ``rom`` holds the indexed bytes: identity first (O(1)), else one byte comparison."""
+        return rom is self._rom or (len(rom) == self._rom_len and self._rom == rom)
 
     @property
     def rom_base(self) -> int:
@@ -94,7 +106,7 @@ def find_aligned_pointers(
 ) -> list[int]:
     """Return all 4-byte-aligned ROM offsets holding little-endian ``rom_base + target_offset``."""
     if index is not None:
-        if index.rom_base != rom_base or index.rom_len != len(rom):
+        if index.rom_base != rom_base or not index.matches(rom):
             raise ValueError("AlignedPointerIndex does not match provided rom or rom_base")
         if 0 <= target_offset < len(rom):
             return index.find_aligned(target_offset)
@@ -123,7 +135,7 @@ def find_aligned_pointers_bulk(
         return {}
     index = AlignedPointerIndex(rom, rom_base=rom_base)
     return {
-        off: find_aligned_pointers(rom, off, rom_base=rom_base, index=index)
+        off: find_aligned_pointers(index.rom, off, rom_base=rom_base, index=index)
         for off in targets
     }
 
