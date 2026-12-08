@@ -11,8 +11,12 @@ the pointer manifest produced by :mod:`glyphwerk.extract`. The builder then
 3. allocates one shared relocated stream per grown entry and retargets only
    pointer sites that still hold the expected ROM address,
 4. refuses to touch the ROM header, LZ77 graphics or detected table bases,
-5. verifies every placed string by reading it back, and
-6. optionally runs the binary safety gates.
+5. verifies every placed string by reading it back,
+6. refuses ROM words that point *into* a changed string (interior references)
+   unless a review classifies them as incidental ``data``, and lists every
+   skipped pointer site with its reason; skipped sites that a reader still
+   uses (header, table base) are reported as ``missing_relocations``, and
+7. optionally runs the binary safety gates.
 
 The output is a plain ``bytes`` ROM; nothing is written to disk here. The
 command-line wrapper lives in :mod:`glyphwerk.cli`.
@@ -29,17 +33,21 @@ import hashlib
 import itertools
 import struct
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from glyphwerk.codec.pcs import TERMINATOR, encode
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
 from glyphwerk.gates.rom_header import check_rom_header_pointers
+from glyphwerk.rom.operations import POINTER_CLASSES, pointer_words
 from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
 from glyphwerk.rom.table_guard import detect_table_base_literals
 
 ROM_BASE = 0x08000000
 HEADER_GUARD_END = 0x200
+# Skipped pointer sites whose word is still read by the game. They keep showing
+# the old copy, which still holds the source text.
+READER_SKIP_REASONS = ("header", "table_base")
 
 
 @dataclass(frozen=True)
@@ -71,6 +79,8 @@ def build_rom(
     min_run: int = 64,
     gates: bool = True,
     manifest_sha_check: bool = True,
+    pointer_review: Mapping[tuple[int, int], str] | None = None,
+    strict_relocations: bool = False,
 ) -> BuildResult:
     """Patch ``rom`` with the translations in ``catalog``.
 
@@ -78,6 +88,13 @@ def build_rom(
     catalog entry must have a manifest entry and at least one pointer site.
     Grown entries need at least one mutable site; otherwise the entry is
     reported in ``skipped_entries`` and in ``problems``.
+
+    ``pointer_review`` maps ``(site, target)`` file offsets of interior
+    references to a class from :data:`glyphwerk.rom.operations.POINTER_CLASSES`.
+    Only ``data`` (a proven incidental byte pattern) lets the build pass; real
+    readers (``table``, ``script``, ``literal``) and unreviewed words block it.
+    ``strict_relocations`` turns every missing relocation into a problem, which
+    release builds should use.
     """
     base = bytes(rom)
     patched = bytearray(base)
@@ -95,6 +112,8 @@ def build_rom(
         "relocated_sites_skipped": 0,
         "relocated_bytes": 0,
         "relocation_skipped_entries": 0,
+        "interior_references": 0,
+        "missing_relocations": 0,
     })
 
     if manifest_sha_check and manifest.get("rom_sha256") and manifest["rom_sha256"] != _sha256(base):
@@ -178,12 +197,14 @@ def build_rom(
             counts["grow_entries"] += 1
             continue
         padding = bytes([TERMINATOR]) * (len(source) - len(target))
+        item["written"] = []
         for copy in item["copies"]:
             if overlaps_gfx(copy, copy + len(source)):
                 problems.append(f"{item['id']}: copy 0x{copy:X} intersects a graphics block")
                 continue
             patched[copy : copy + len(source)] = target + padding
             inplace_ranges.append((copy, copy + len(source)))
+            item["written"].append(copy)
         counts["inplace_entries"] += 1
         counts["inplace_copies"] += len(item["copies"])
 
@@ -208,23 +229,32 @@ def build_rom(
     table_bases = detect_table_base_literals(base, site_offsets)
     relocations: dict[str, dict] = {}
     skipped_entries: list[str] = []
+    missing_relocations: list[dict] = []
     for item in work:
         if not item["changed"] or len(item["target"]) <= len(item["source"]):
             continue
         mutable: list[int] = []
         skipped: list[int] = []
+        skip_rows: list[dict] = []
+        reader_skips: list[tuple[int, str, int]] = []
         for copy, sites in item["copies"].items():
             expected_word = ROM_BASE + copy
             for site_offset in sites:
-                if (
-                    site_offset < HEADER_GUARD_END
-                    or site_offset in table_bases
-                    or in_gfx(site_offset)
-                    or _u32(base, site_offset) != expected_word
-                ):
-                    skipped.append(site_offset)
+                if site_offset < HEADER_GUARD_END:
+                    reason = "header"
+                elif site_offset in table_bases:
+                    reason = "table_base"
+                elif in_gfx(site_offset):
+                    reason = "gfx"
+                elif _u32(base, site_offset) != expected_word:
+                    reason = "stale"
+                else:
+                    mutable.append(site_offset)
                     continue
-                mutable.append(site_offset)
+                skipped.append(site_offset)
+                skip_rows.append({"site": f"0x{site_offset:X}", "reason": reason})
+                if reason in READER_SKIP_REASONS:
+                    reader_skips.append((site_offset, reason, copy))
         if not mutable:
             skipped_entries.append(item["id"])
             counts["relocation_skipped_entries"] += 1
@@ -241,12 +271,79 @@ def build_rom(
             "copies": sorted(item["copies"]),
             "sites_updated": sorted(mutable),
             "sites_skipped": sorted(skipped),
+            "skipped": sorted(skip_rows, key=lambda row: int(row["site"], 16)),
         }
+        for site_offset, reason, copy in sorted(reader_skips):
+            missing_relocations.append(
+                {"entry": item["id"], "site": f"0x{site_offset:X}", "reason": reason, "copy": f"0x{copy:X}"}
+            )
+            if strict_relocations:
+                problems.append(
+                    f"{item['id']}: site 0x{site_offset:X} ({reason}) still points at copy 0x{copy:X}, "
+                    "which keeps the source text"
+                )
         counts["relocated_entries"] += 1
         counts["relocated_copies"] += len(item["copies"])
         counts["relocated_sites"] += len(mutable)
         counts["relocated_sites_skipped"] += len(skipped)
         counts["relocated_bytes"] += len(item["target"])
+
+    counts["missing_relocations"] = len(missing_relocations)
+
+    # 2b. Interior references (#86): a ROM word that points into a changed string,
+    # not at its first byte, reads a cut or untranslated tail. Scan the input ROM
+    # at every alignment, like ``glyphwerk operations`` does.
+    scan_ranges: list[tuple[int, int, str, int, str]] = []
+    footprint = bytearray(len(base))
+    for item in work:
+        if not item["changed"]:
+            continue
+        length = len(item["source"])
+        for copy in item["copies"]:
+            footprint[copy : copy + length] = b"\x01" * length
+        if item["id"] in relocations:
+            scan_ranges += [(copy + 1, copy + length, item["id"], copy, "relocated") for copy in item["copies"]]
+        else:
+            scan_ranges += [(copy + 1, copy + length, item["id"], copy, "inplace") for copy in item.get("written", [])]
+    review = dict(pointer_review or {})
+    used_reviews: set[tuple[int, int]] = set()
+    interior: list[dict] = []
+    if scan_ranges:
+        scan_ranges.sort()
+        range_starts = [row[0] for row in scan_ranges]
+        for site, target in pointer_words(base, ROM_BASE):
+            # Words inside graphics or inside a string being changed are not readers.
+            if in_gfx(site) or any(footprint[site : site + 4]):
+                continue
+            index = bisect.bisect_right(range_starts, target) - 1
+            hit = next(
+                (scan_ranges[j] for j in range(index, max(index - 8, -1), -1) if target < scan_ranges[j][1]),
+                None,
+            )
+            if hit is None:
+                continue
+            _, _, entry_id, copy, state = hit
+            classification = review.get((site, target), "unknown")
+            if (site, target) in review:
+                used_reviews.add((site, target))
+            interior.append({
+                "entry": entry_id,
+                "copy": f"0x{copy:X}",
+                "site": f"0x{site:X}",
+                "target": f"0x{target:X}",
+                "state": state,
+                "classification": classification,
+            })
+            if classification != "unknown" and classification not in POINTER_CLASSES:
+                problems.append(f"{entry_id}: invalid pointer class {classification!r} for 0x{site:X} -> 0x{target:X}")
+            elif classification != "data":
+                problems.append(
+                    f"{entry_id}: pointer at 0x{site:X} reaches into 0x{target:X} inside {state} copy "
+                    f"0x{copy:X} ({classification})"
+                )
+    for site, target in sorted(review.keys() - used_reviews):
+        problems.append(f"pointer review no longer matches: source 0x{site:X} target 0x{target:X}")
+    counts["interior_references"] = len(interior)
 
     # 3. Readback: every changed entry must carry its exact target bytes.
     for item in work:
@@ -297,6 +394,8 @@ def build_rom(
         },
         "table_base_sites": {f"0x{offset:X}": reason for offset, reason in sorted(table_bases.items())},
         "skipped_entries": skipped_entries,
+        "interior_references": interior,
+        "missing_relocations": missing_relocations,
         "gates": gate_counts,
         "problems": problems,
         "relocations": {
@@ -306,6 +405,7 @@ def build_rom(
                 "copies": [f"0x{copy:X}" for copy in relocation["copies"]],
                 "sites_updated": len(relocation["sites_updated"]),
                 "sites_skipped": len(relocation["sites_skipped"]),
+                "skipped": relocation["skipped"],
             }
             for entry_id, relocation in sorted(relocations.items())
         },

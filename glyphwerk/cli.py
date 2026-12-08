@@ -495,10 +495,16 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
     if args.action == "build":
         if not args.rom or not args.manifest or not args.out:
             raise SystemExit("l10n build needs --rom, --manifest and --out")
+        decisions = _read_json(args.pointer_review)["references"] if args.pointer_review else []
+        pointer_review = {(offset(row["source"]), offset(row["target"])): row["classification"] for row in decisions}
+        if len(pointer_review) != len(decisions):
+            raise ValueError("Duplicate pointer review decisions")
         result = l10n_build.build_rom(
             Path(args.rom).read_bytes(),
             catalog,
             json.loads(Path(args.manifest).read_text(encoding="utf-8")),
+            pointer_review=pointer_review,
+            strict_relocations=args.strict_relocations,
         )
         report = dict(result.report)
         report["dry_run"] = bool(args.dry_run)
@@ -514,6 +520,8 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             "counts": report["counts"],
             "allocator": report["allocator"],
             "gates": report["gates"],
+            "interior_references": len(report["interior_references"]),
+            "missing_relocations": len(report["missing_relocations"]),
             "problems": len(result.problems),
             "output_sha256": report["output_sha256"],
         }, ensure_ascii=False))
@@ -940,6 +948,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--manifest", help="build: pointer-site manifest from glyphwerk extract")
     pl.add_argument("--report", help="build: build report JSON to write")
     pl.add_argument("--dry-run", action="store_true", help="build: analyse and verify, write no ROM")
+    pl.add_argument("--pointer-review", help="build: JSON with reviewed interior references "
+                                             "(same format as operations --review); only 'data' passes")
+    pl.add_argument("--strict-relocations", action="store_true",
+                    help="build: fail when a skipped reader site (header, table base) keeps the source text")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; "
                                    "stats: stats JSON; width: audit report JSON; build: patched ROM")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
