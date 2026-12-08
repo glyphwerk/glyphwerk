@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from glyphwerk import atlas
-from glyphwerk.atlas.core import now
+from glyphwerk.atlas.core import REQUIRED_CONTEXT, SPOKEN_EXCLUDED, now
 from glyphwerk.codec.width import FontWidths
 from glyphwerk.glossary import TermBase
 from glyphwerk.l10n import check_entry
@@ -159,7 +159,20 @@ class Studio:
         entry = self.entry(row, target)
         found = check_entry(entry, self.profile, self.fonts, self.termbase)  # type: ignore[arg-type]
         found += style_findings(entry["id"], entry["target"], self.style)
-        return [f.as_dict() for f in found]
+        out = [f.as_dict() for f in found]
+        if missing := self.missing_context(row["id"]):
+            out.append({"id": entry["id"], "code": "context", "severity": "warning",
+                        "message": f"Spoken line: {', '.join(missing)} missing; needed before review (atlas rule 7)"})
+        return out
+
+    def missing_context(self, text_id: int) -> list[str]:
+        """Atlas rule 7 for one text: a spoken line (a context row that is not a sign or menu) needs speaker,
+        speaker gender and tone. The fields count per text, so one complete row is enough."""
+        rows = self.conn.execute(
+            "SELECT event, speaker, speaker_gender, tone FROM context WHERE text_id = ?", (text_id,)).fetchall()
+        if not any((r["event"] or "") not in SPOKEN_EXCLUDED for r in rows):
+            return []
+        return [name for name in REQUIRED_CONTEXT if not any(r[name] for r in rows)]
 
     def _context(self, ids: list[int]) -> dict[int, list[dict]]:
         out: dict[int, list[dict]] = {}
@@ -267,9 +280,10 @@ class Studio:
 
         A human edit of a reviewed or final text takes it back to ``translated``: the review was for the old
         wording. An AI target keeps the AI mark until a human approves it."""
+        stamp = now()
         cur = self.conn.execute(
-            "INSERT INTO suggestion (text_id, target, author, machine, state, created_at) "
-            "VALUES (?, ?, ?, ?, 'accepted', ?)", (row["id"], target, author, machine, now()))
+            "INSERT INTO suggestion (text_id, target, author, machine, state, created_at, decided_by, decided_at) "
+            "VALUES (?, ?, ?, ?, 'accepted', ?, ?, ?)", (row["id"], target, author, machine, stamp, self.user, stamp))
         status = "translated" if target else "untranslated"
         self.conn.execute("UPDATE text SET target = ?, status = ?, machine = ? WHERE id = ?",
                           (target or None, status, machine, row["id"]))
@@ -306,6 +320,8 @@ class Studio:
             errors = [f for f in self.findings(row) if f["severity"] == "error"]
             if errors:
                 raise StudioError(f"text {text_id}: fix {len(errors)} check error(s) before approving")
+            if missing := self.missing_context(text_id):
+                raise StudioError(f"text {text_id}: spoken line without {', '.join(missing)} (atlas rule 7)")
             if row["status"] != "final":
                 self.conn.execute("UPDATE text SET status = 'reviewed', machine = 0 WHERE id = ?", (text_id,))
             self._log(row, action="approve", state="applied", target=row["target"], base_target=row["target"],

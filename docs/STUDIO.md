@@ -51,7 +51,7 @@ glyphwerk studio open game.db --rom-label "EN 1.0" --user ana --profile profile.
   - If the text changed meanwhile, the save becomes an open suggestion and nothing is overwritten.
   - Otherwise the atlas gets an accepted `suggestion` row (the author's handle, `machine`), the text gets the new target, and the edit log gets the base.
   - A human edit of a `reviewed` text sets it back to `translated`, because the review was for the old wording.
-- **Approve:** status `reviewed`, AI mark cleared. Refused while a check reports an error.
+- **Approve:** status `reviewed`, AI mark cleared. Refused while a check reports an error, and also refused for a spoken line without speaker, speaker gender and tone (atlas rule 7). Those fields count per text, so one complete context row is enough.
 
 ### 3. Decide (owner)
 
@@ -121,7 +121,7 @@ Three things are kept next to the atlas in `game.studio.db`, attached to the sam
 | `edit` | an edit, approval, suggestion or decision: text, author, `machine`, base target and its AI mark, new target, source hash, state (`applied`, `open`, `accepted`, `rejected`) |
 | `share` | a text the owner shares, and when it was last exported |
 
-If the atlas schema gains `suggestion.base_target`, `decided_by`, `decided_at` and `project.visibility` (proposed in the #119 review), the edit log moves into the atlas. The sidecar then becomes a migration source.
+The atlas already has `suggestion.decided_by` and `decided_at`, and the studio fills them. If it also gains `suggestion.base_target` and `project.visibility` (proposed in the #119 review), the edit log moves into the atlas. The sidecar then becomes a migration source.
 
 ## Security
 
@@ -136,6 +136,7 @@ One server thread serves one SQLite connection. The user is a handle; an e-mail 
 
 ## Not in v0
 
+- Editing context (speaker, gender, tone) in the studio. It is the first v1 item, because rule 7 blocks approving spoken lines until these fields exist. Until then they come in through `atlas import jsonl`.
 - A map view. The atlas has map rows, but they carry no warp destinations yet; see the #119 review.
 - Jobs, MCP tools, a hub, accounts and roles inside the studio. The owner is whoever runs it.
 - Votes. They are an online workshop feature.

@@ -44,8 +44,9 @@ def test_save_records_base_author_and_an_accepted_suggestion(tmp_path):
     assert result["saved"] and result["card"]["target"] == "Hallo!"
     edit = result["card"]["history"][-1]
     assert (edit["action"], edit["state"], edit["author"], edit["base_target"]) == ("edit", "applied", "ana", "")
-    row = studio.conn.execute("SELECT author, state, target FROM suggestion WHERE text_id = ?", (tid,)).fetchone()
-    assert tuple(row) == ("ana", "accepted", "Hallo!")
+    row = studio.conn.execute("SELECT author, state, target, decided_by FROM suggestion WHERE text_id = ?",
+                              (tid,)).fetchone()
+    assert tuple(row) == ("ana", "accepted", "Hallo!", "ana")
     assert sidecar_path(studio.path).exists()
     assert sidecar_path(tmp_path / "game.db").name == "game.studio.db"  # same suffix: same ignore rule
 
@@ -82,6 +83,25 @@ def test_approve_is_refused_while_a_check_reports_an_error(tmp_path):
 
     with pytest.raises(StudioError, match="check error"):
         studio.approve(tid)
+
+
+def test_approve_follows_atlas_rule_7_per_text(tmp_path):
+    path = make_atlas(tmp_path)
+    conn = atlas.connect(path)
+    bye = conn.execute("SELECT id FROM text WHERE key = 'bye'").fetchone()[0]
+    conn.execute("INSERT INTO context (text_id, event, origin) VALUES (?, 'person', 'index')", (bye,))
+    conn.commit()
+    conn.close()
+    studio = Studio(path, rom="EN 1.0", user="ana")
+
+    assert "context" in [f["code"] for f in studio.text(bye)["findings"]]
+    with pytest.raises(StudioError, match="rule 7"):
+        studio.approve(bye)
+
+    studio.conn.execute("INSERT INTO context (text_id, event, speaker, speaker_gender, tone, origin) "
+                        "VALUES (?, 'person', 'Guide', 'female', 'friendly', 'script')", (bye,))
+    studio.conn.commit()
+    assert studio.approve(bye)["status"] == "reviewed"  # one complete row is enough for the text
 
 
 def test_only_shared_texts_leave_and_the_receiver_decides(tmp_path):
