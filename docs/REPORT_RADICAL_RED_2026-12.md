@@ -1,7 +1,7 @@
 # Radical Red in German: an honest progress report
 
-*2026-12-07 — status of a full German localization of a 32 MB FireRed hack,
-and what the work did to Glyphwerk.*
+*2026-12-07, updated 2026-12-08 — status of a full German localization of a
+32 MB FireRed hack, and what the work did to Glyphwerk.*
 
 This report exists because "it works" is easy to say and hard to check. It
 separates what is finished from what is not, gives the numbers behind every
@@ -10,16 +10,20 @@ taught the toolchain.
 
 ## The short version
 
-- **Text:** 12,741 of 12,741 entries translated into German — **100 % drafted,
+- **Text:** 12,749 of 12,749 entries translated into German — **100 % drafted,
   0 % human-reviewed**. 17 of them are extraction artifacts, listed separately.
 - **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB, two
   builds give the same SHA-256.
-- **Graphics:** 3 text graphics translated and proven on screen (4 labels,
-  because the trainer-pass sheet carries two), out of at least 13 known
-  candidates; tilesets and sprite fonts are not assessed yet.
+- **Graphics:** **8 of 13** known baked-word graphics translated, 5 `skip`
+  with a written reason (two need no German, two only contain `A/B/L/R/START/
+  SELECT`, one turned out to be a gradient bar). Three of the eight are proven
+  on a native screen; the rest are proven by decoding the built ROM and
+  re-rendering the sheet. Tilesets and sprite fonts are not assessed yet.
 - **Bot:** plays, fights, heals and levels without a savestate per action; it
-  beats the forced forest trainer, but has not reached the end of the game.
-  Text coverage measured by the bot is **364 of 12,741 entries (2.857 %)**.
+  beat the forced forest trainer, crossed Viridian Forest, reached **Pewter
+  City** and healed at the Pewter centre, but has not won a badge and has not
+  reached the end of the game. Text coverage measured by the bot is **364 of
+  12,749 entries (2.855 %)**.
 - **Overall:** no single percentage. The measurable parts are listed below;
   the rest is human review, unassessed graphics and an unfinished playthrough,
   and inventing weights for those would only hide that.
@@ -30,9 +34,9 @@ taught the toolchain.
 
 | Metric | Value |
 | --- | --- |
-| Catalog entries | 12,741 (17 extraction artifacts counted separately) |
+| Catalog entries | 12,749 (17 extraction artifacts counted separately) |
 | Transcribed characters | 847,585 (≈ 106,225 words) |
-| Entries translated | 12,741 (100 %) |
+| Entries translated | 12,749 (100 %) |
 | Entries reviewed by a human | 0 |
 | `l10n check` errors | 0 |
 | Entries that must be relocated (grow beyond their slot) | 8,195 |
@@ -69,8 +73,9 @@ number keeps rising: every step is one proven edit, not a rebuild.
 
 ### Graphics
 
-Text is not the whole game. The trainer card title and the title-screen text
-are bitmaps, not strings. Both are now German and proven on a native screen:
+Text is not the whole game. Thirteen graphics carry baked words instead of
+strings. Eight are translated, five are documented as not needing or not
+allowing an edit:
 
 | Graphic | Before | After | Proof |
 | --- | --- | --- | --- |
@@ -78,10 +83,26 @@ are bitmaps, not strings. Both are now German and proven on a native screen:
 | Trainer card badge label | `BADGES` | `ORDEN` | framebuffer pixels, BG-layer IoU 1.000, VRAM strip identical |
 | Title screen | `PRESS START` | `DRÜCKE START` | framebuffer + layer OCR + local vision check |
 | Summary labels | `PKMN` / `INFO` … | `POKéMON` / `DATEN` … | framebuffer + tile match against the sheet |
+| Summary field plaques | `ATTACK` / `DEFENSE` … | `ANGRIFF` / `VERT.` … | in-ROM replay: the German plaques re-render pixel-identically |
+| Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | self-check re-types the English line pixel for pixel before writing |
+| GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | OCR of the sheet decoded back out of the built ROM |
+| GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | OCR of the sheet decoded back out of the built ROM |
+| PC/box atlas | `CLOSE BOX` | `SCHLIESSEN` | harvested 4x7 letters replay the English label pixel for pixel; local vision check reads the German |
 
-Both edits stay **in place** (the regenerated streams are smaller than the
-originals) and a pixel diff shows the change is confined to the text strip.
-The method that made this safe is documented below.
+Five more are `skip` with a reason: the `PRESENTS` logo and a digit sheet need
+no German, the button diagram and the button glyph sheet only contain
+`A/B/L/R/START/SELECT`, which are identical in German, and one 64-tile block
+turned out to be a gradient bar with no text at all after two independent
+readings. The PC atlas' other four words (`PKMN DATA`, `PARTY POKéMON`,
+`CANCEL`, `CLOSE`) are drawn with gradient and dither ink that a per-pixel
+repaint cannot reproduce, so only its one flat plaque was changed and the rest
+is documented instead of forced.
+
+Most edits stay **in place** (the regenerated streams are smaller than the
+originals) and a pixel diff shows the change is confined to the text strip;
+where the German label is longer, the sheet moves into verified free space and
+the aligned pointer is rewritten while the old block stays. The method that
+made this safe is documented below.
 
 Two findings from the second pass are worth stating because they change how
 this should be reproduced:
@@ -289,13 +310,13 @@ It is removed. What can be measured is this:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Text drafted | 12,741 / 12,741 | build reproduces byte for byte |
-| Text human-reviewed | 0 / 12,741 | every entry is `review: "ai"` |
+| Text drafted | 12,749 / 12,749 | build reproduces byte for byte |
+| Text human-reviewed | 0 / 12,749 | every entry is `review: "ai"` |
 | Build | deterministic, 0 errors | two runs, same SHA-256; binary gates at zero |
 | Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
-| Graphics | 3 sheets / 4 labels proven; 9 candidates open | framebuffer + layer proof per label |
-| Bot playthrough | start → Viridian Forest, forced trainer beaten, level 11 | state chain, no savestate per action |
-| Text coverage seen in play | 364 / 12,741 entries (2.857 %) | 89 traces, union |
+| Graphics | 8 of 13 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 3 proven on a native screen | in-ROM sheet replay per asset, framebuffer proof where a screen was reachable |
+| Bot playthrough | start → Viridian Forest → **Pewter City**, forced forest trainer beaten, healed at two centres, no badge yet | state chain, no savestate per action |
+| Text coverage seen in play | 364 / 12,749 entries (2.855 %); measured against the 12,741 catalog of that trace set | 89 traces, union |
 | Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
 | Hardware test | none | — |
 
@@ -304,11 +325,11 @@ Read it as two independent statements:
 - **The mechanical pipeline is finished and reproducible.** Extraction,
   translation, build, audit, reflow and the proven graphics can be re-run on a
   fresh machine and give the same bytes.
-- **This is not a release.** Human review is zero, nine graphics are untouched,
-  and nobody has played the German build to the end. Those are three separate
-  projects, not three percentages.
+- **This is not a release.** Human review is zero, five graphics are documented
+  as not editable or not needing an edit, and nobody has played the German
+  build to the end. Those are three separate projects, not three percentages.
 
-The 12,741 translations being `review: "ai"` is not a formality: no German
+The 12,749 translations being `review: "ai"` is not a formality: no German
 player should see this build before a person has read it.
 
 ## Time: what was really saved

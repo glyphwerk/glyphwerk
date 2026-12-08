@@ -152,6 +152,22 @@ def test_cli_writes_catalog_and_manifest(tmp_path, synthetic_rom):
     assert data["pointer_targets"] > 0
 
 
+def test_cli_creates_missing_output_directories(tmp_path, synthetic_rom):
+    """A fresh --out directory must not fail after the ROM was parsed."""
+    rom_path = tmp_path / "synthetic.gba"
+    rom = bytearray(synthetic_rom.rom)
+    rom[0x2FFF] = 0xFF
+    rom_path.write_bytes(rom)
+    out = tmp_path / "fresh" / "nested" / "catalog.json"
+    manifest = tmp_path / "fresh" / "nested" / "manifest.json"
+
+    assert main(["extract", str(rom_path), "--out", str(out), "--manifest", str(manifest),
+                 "--min-offset", "0x3000"]) == 0
+
+    assert json.loads(out.read_text(encoding="utf-8"))["entries"]
+    assert json.loads(manifest.read_text(encoding="utf-8"))["pointer_targets"] > 0
+
+
 def test_slot_budget_claims_zero_padding_up_to_next_string():
     rom = bytearray(0x1000)
     rom[0x1FF] = 0xFF
@@ -226,3 +242,41 @@ def test_inner_starts_are_skipped_by_default():
     inner = extract.extract_rom(rom, allow_inner=True)
     assert {entry["source"] for entry in inner.catalog["entries"]} == {"Full line", "line"}
     assert inner.inner_starts == 1
+
+
+def test_a_plausible_string_over_max_bytes_is_counted_apart_from_noise():
+    """A long dialogue must not vanish inside ``rejected_invalid``.
+
+    The Radical Red Union Room tutorial is 543 bytes of clean PCS, so the
+    default 512-byte window cut it off and the summary lumped it in with real
+    binary noise. The counter says "there is text here, raise --max-bytes".
+    """
+    rom = bytearray(0x8000)
+    rom[0x2FFF] = 0xFF
+    text = "word " * 120
+    raw, bad = encode(text, terminate=True)
+    assert not bad and len(raw) > 512
+    rom[0x3000:0x3000 + len(raw)] = raw
+    _put_pointer(rom, 0x2000, 0x3000)
+    rom[0x3FFE] = 0xFF
+
+    short = extract.extract_rom(rom, max_bytes=512)
+    assert short.catalog["entries"] == []
+    assert short.rejected_too_long == 1
+    assert short.rejected_invalid == 1
+    assert short.summary()["rejected_too_long"] == 1
+
+    long = extract.extract_rom(rom, max_bytes=1024)
+    assert [entry["source"] for entry in long.catalog["entries"]] == [text]
+    assert long.rejected_too_long == 0
+
+
+def test_binary_noise_is_not_reported_as_too_long():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    rom[0x200] = 0x30  # unknown byte: real noise, not a truncated string
+    _put_pointer(rom, 0x400, 0x200)
+
+    result = extract.extract_rom(rom, max_bytes=64)
+    assert result.rejected_invalid == 1
+    assert result.rejected_too_long == 0

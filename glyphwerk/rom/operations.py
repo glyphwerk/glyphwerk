@@ -74,6 +74,11 @@ def apply_operations(base: bytes, spec: Mapping, *, header_end: int = 0x200) -> 
     return bytes(patched), tuple(operations)
 
 
+def pointer_words(rom: bytes | bytearray, rom_base: int = 0x08000000) -> Iterator[tuple[int, int]]:
+    """Yield ``(site, target_offset)`` for every word at any alignment whose high byte is a ROM bank."""
+    return _pointer_words(bytes(rom), rom_base)
+
+
 def _pointer_words(rom: bytes, rom_base: int) -> Iterator[tuple[int, int]]:
     # A GBA little-endian ROM address is identified by its high byte. Scan all
     # alignments because script operands can start at any byte.

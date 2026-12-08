@@ -109,9 +109,9 @@ def _cmd_dex_official(args: argparse.Namespace) -> int:
     out, report = dx.choose(catalog, source, source_language=args.source_lang, target_language=args.target_lang,
                             window=window, never_source=never, fonts=fonts, overwrite=args.overwrite)
     if args.out:
-        Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _out(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if args.report:
-        rp = Path(args.report)
+        rp = _out(args.report)
         rp.write_text(dx.report_markdown(report), encoding="utf-8")
         rp.with_suffix(".json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(dx.report_markdown(report))
@@ -166,7 +166,7 @@ def _cmd_release(args: argparse.Namespace) -> int:
         )
         if args.release_json:
             fragment = release.release_json_fragment(entry, release_url=args.release_url or "")
-            Path(args.release_json).write_text(
+            _out(args.release_json).write_text(
                 json.dumps(fragment, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8", newline="\n",
             )
@@ -216,10 +216,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         budget=args.budget,
         slot_cap=args.slot_cap,
     )
-    Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n",
+    _out(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n",
                               encoding="utf-8", newline="\n")
     if args.manifest:
-        Path(args.manifest).write_text(json.dumps(result.manifest, ensure_ascii=False, indent=2) + "\n",
+        _out(args.manifest).write_text(json.dumps(result.manifest, ensure_ascii=False, indent=2) + "\n",
                                        encoding="utf-8", newline="\n")
     summary = result.summary()
     summary.update({"out": args.out, "manifest": args.manifest})
@@ -227,8 +227,22 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _out(path: str | Path) -> Path:
+    """Return an output path whose parent directory exists.
+
+    A command can spend minutes parsing a ROM and then fail on the last line
+    only because ``reports/`` or a fresh ``--out`` directory was not created
+    yet. ``--out`` is a location the caller chooses, not an input contract, so
+    creating its parent is the helpful behaviour.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def _write_new_text(path: Path, text: str, *, force: bool) -> None:
     mode = "w" if force else "x"
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open(mode, encoding="utf-8", newline="\n") as handle:
         handle.write(text)
 
@@ -287,7 +301,7 @@ def _cmd_bot(args: argparse.Namespace) -> int:
                                         player_pointer=args.player_pointer)
         print(bot_live.format_map(loaded))
         if args.json:
-            Path(args.json).write_text(
+            _out(args.json).write_text(
                 json.dumps(loaded.to_dict(), ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
@@ -312,7 +326,7 @@ def _cmd_bot(args: argparse.Namespace) -> int:
             "issues": loaded.issues,
         }
         if args.out:
-            Path(args.out).write_text(
+            _out(args.out).write_text(
                 json.dumps(loaded.to_dict(), ensure_ascii=False, indent=1) + "\n",
                 encoding="utf-8",
             )
@@ -344,7 +358,7 @@ def _cmd_bot(args: argparse.Namespace) -> int:
         )
         payload = report.as_dict()
         if args.json:
-            Path(args.json).write_text(
+            _out(args.json).write_text(
                 json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                 encoding="utf-8",
             )
@@ -406,7 +420,7 @@ def _cmd_operations(args: argparse.Namespace) -> int:
     print(json.dumps({"ok": ok, "operations": len(operations), "output_sha256": sha256(patched),
                       "interior_references": [asdict(hit) for hit in hits]}))
     if ok and args.out:
-        with Path(args.out).open("xb") as output:
+        with _out(args.out).open("xb") as output:
             output.write(patched)
     return 0 if ok else 1
 
@@ -432,8 +446,8 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
                                           pin=pin)
         if args.write_pin:
             made = glossary.make_pin(built["pokeapi_snapshot"]["files"], ref=args.pokeapi_ref)
-            Path(args.write_pin).write_text(json.dumps(made, indent=2) + "\n", encoding="utf-8", newline="\n")
-        Path(args.out).write_text(json.dumps(built, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+            _out(args.write_pin).write_text(json.dumps(made, indent=2) + "\n", encoding="utf-8", newline="\n")
+        _out(args.out).write_text(json.dumps(built, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
         print(json.dumps({"ok": True, "terms": len(built["terms"]), "kinds": built["kinds"],
                           "snapshot_sha256": built["pokeapi_snapshot"]["snapshot_sha256"],
@@ -468,7 +482,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             worst=args.worst,
         )
         if args.out:
-            Path(args.out).write_text(
+            _out(args.out).write_text(
                 json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
             )
         print(json.dumps({
@@ -487,7 +501,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
     if args.action == "fill":
         merged, filled = l10n.fill_from_glossary(catalog, glossary.load_glossary(args.glossary),
                                                  overwrite=args.overwrite)
-        Path(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        _out(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
         print(json.dumps({"ok": True, "coverage": l10n.coverage(merged), **filled, "out": args.out},
                          ensure_ascii=False))
@@ -495,15 +509,21 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
     if args.action == "build":
         if not args.rom or not args.manifest or not args.out:
             raise SystemExit("l10n build needs --rom, --manifest and --out")
+        decisions = _read_json(args.pointer_review)["references"] if args.pointer_review else []
+        pointer_review = {(offset(row["source"]), offset(row["target"])): row["classification"] for row in decisions}
+        if len(pointer_review) != len(decisions):
+            raise ValueError("Duplicate pointer review decisions")
         result = l10n_build.build_rom(
             Path(args.rom).read_bytes(),
             catalog,
             json.loads(Path(args.manifest).read_text(encoding="utf-8")),
+            pointer_review=pointer_review,
+            strict_relocations=args.strict_relocations,
         )
         report = dict(result.report)
         report["dry_run"] = bool(args.dry_run)
         if args.report:
-            Path(args.report).write_text(
+            _out(args.report).write_text(
                 json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
             )
         if not args.dry_run and not result.problems:
@@ -514,6 +534,9 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             "counts": report["counts"],
             "allocator": report["allocator"],
             "gates": report["gates"],
+            "no_space_entries": len(report["no_space_entries"]),
+            "interior_references": len(report["interior_references"]),
+            "missing_relocations": len(report["missing_relocations"]),
             "problems": len(result.problems),
             "output_sha256": report["output_sha256"],
         }, ensure_ascii=False))
@@ -522,14 +545,14 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         return int(bool(result.problems))
     if args.action == "export":
         writer = l10n.export_xliff if _is_xliff(args.out) else l10n.export_po
-        Path(args.out).write_text(writer(catalog), encoding="utf-8", newline="\n")
+        _out(args.out).write_text(writer(catalog), encoding="utf-8", newline="\n")
         print(json.dumps({"ok": True, "entries": len(catalog["entries"]), "out": args.out}))
         return 0
     if args.action == "import":
         reader = l10n.import_xliff if _is_xliff(args.po) else l10n.import_po
         merged, findings = reader(catalog, Path(args.po).read_text(encoding="utf-8"),
                                           keep_fuzzy=args.keep_fuzzy)
-        Path(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        _out(args.out).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
         errors = [f for f in findings if f.severity == "error"]
         print(json.dumps({"ok": not errors, "coverage": l10n.coverage(merged),
@@ -551,7 +574,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
                                      previous=previous)
         stats.write_outputs(result, html_path=args.html, badge_path=args.badge, title=args.title)
         if args.out:
-            Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+            _out(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                       newline="\n")
         print(json.dumps(result, ensure_ascii=False))
         return 0
@@ -605,7 +628,7 @@ def _cmd_language(args: argparse.Namespace) -> int:
     plan = language.plan_single_byte_remap(profile, reserved_bytes=reserved)
     data = plan.as_dict()
     if args.out:
-        Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        _out(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                                   encoding="utf-8", newline="\n")
     print(json.dumps(data, ensure_ascii=False))
     return 0 if data["ok"] else 1
@@ -633,7 +656,7 @@ def _cmd_ai(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": False, "stopped": str(exc), "calls": budget.calls}), file=sys.stderr)
         return 3
     if not args.dry_run:
-        Path(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        _out(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
                                   newline="\n")
     by_provider: dict[str, int] = {}
     for provider in result.provenance.values():
@@ -696,6 +719,44 @@ def _cmd_atlas(args: argparse.Namespace) -> int:
 
 
 def _cmd_gfx(args: argparse.Namespace) -> int:
+    if args.action == "font-lint":
+        from glyphwerk.gfx.font_lint import lint_2bpp_font_table
+
+        def _parse_int_list(raw: str | None) -> tuple[int, ...]:
+            if not raw:
+                return ()
+            return tuple(int(part.strip(), 0) for part in raw.split(",") if part.strip())
+
+        rom_bytes = Path(args.rom).read_bytes()
+        table_offset = int(str(args.table_offset), 0)
+        codepoints = _parse_int_list(args.codepoints)
+        if not codepoints:
+            raise ValueError("gfx font-lint needs at least one codepoint in --codepoints")
+        top_rows = _parse_int_list(args.forbidden_top_rows)
+        bottom_rows = _parse_int_list(args.forbidden_bottom_rows)
+        findings = lint_2bpp_font_table(
+            rom_bytes,
+            table_offset,
+            codepoints=codepoints,
+            glyph_stride=args.glyph_stride,
+            forbidden_top_rows=top_rows,
+            forbidden_bottom_rows=bottom_rows,
+        )
+        payload = {
+            "ok": not findings,
+            "table_offset": f"0x{table_offset:X}",
+            "checked_codepoints": len(codepoints),
+            "findings": [asdict(f) for f in findings],
+        }
+        if args.report:
+            Path(args.report).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if not findings else 1
+
     from glyphwerk.gfx import asset as gfx_asset
     from glyphwerk.gfx.png import IndexedImage, read_png, write_png
 
@@ -737,7 +798,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         data = labelbatch.report(results)
         data["dry_run"] = bool(args.dry_run)
         if args.report:
-            Path(args.report).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+            _out(args.report).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
                                          encoding="utf-8")
         print(json.dumps(data))
         return 0
@@ -768,7 +829,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             ],
         }
         if args.report:
-            Path(args.report).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+            _out(args.report).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
                                          encoding="utf-8")
         print(json.dumps(data))
         return 0
@@ -809,7 +870,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": True, "asset": item.name, "ops": 0, "note": "no change"}))
         return 0
     spec = gfx_asset.operations_file(rom, ops)
-    Path(args.out).write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    _out(args.out).write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({"ok": True, "asset": item.name, "ops": len(ops), "out": args.out,
                       "output_sha256": spec["output_sha256"]}))
     return 0
@@ -990,6 +1051,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--manifest", help="build: pointer-site manifest from glyphwerk extract")
     pl.add_argument("--report", help="build: build report JSON to write")
     pl.add_argument("--dry-run", action="store_true", help="build: analyse and verify, write no ROM")
+    pl.add_argument("--pointer-review", help="build: JSON with reviewed interior references "
+                                             "(same format as operations --review); only 'data' passes")
+    pl.add_argument("--strict-relocations", action="store_true",
+                    help="build: fail when a skipped reader site (header, table base) keeps the source text")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; "
                                    "stats: stats JSON; width: audit report JSON; build: patched ROM")
     pl.add_argument("--po", "--in", dest="po", help="import: translated .po or .xlf/.xliff file")
@@ -1024,8 +1089,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "stripfont",
-                                       "stripfont-batch", "stripfont-scan"])
-    pg.add_argument("--rom", help="describe/export/import: the ROM the manifest was made for")
+                                       "stripfont-batch", "stripfont-scan", "font-lint"])
+    pg.add_argument("--rom", help="describe/export/import/font-lint: the ROM file")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -1058,6 +1123,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="stripfont-scan: blank rows still counted inside one band (default 1)")
     pg.add_argument("--auto-background", action="store_true",
                     help="stripfont-scan: use the most common palette index as background")
+    pg.add_argument("--table-offset", help="font-lint: ROM offset of the 2bpp font table (hex or dec)")
+    pg.add_argument("--codepoints", help="font-lint: comma-separated codepoints to inspect (hex or dec)")
+    pg.add_argument("--glyph-stride", type=int, default=64,
+                    help="font-lint: bytes per 16x16 glyph entry (default: 64)")
+    pg.add_argument("--forbidden-top-rows", default="0",
+                    help="font-lint: comma-separated top rows that must stay empty (default: 0)")
+    pg.add_argument("--forbidden-bottom-rows", default="",
+                    help="font-lint: comma-separated bottom rows that must stay empty (default: none)")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -1156,7 +1229,8 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"],
                   "stripfont": ["png", "text", "box", "out"],
                   "stripfont-batch": ["manifest"],
-                  "stripfont-scan": ["png"]}[args.action]
+                  "stripfont-scan": ["png"],
+                  "font-lint": ["rom", "table_offset", "codepoints"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
