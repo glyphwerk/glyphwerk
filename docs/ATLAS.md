@@ -150,8 +150,9 @@ CREATE TABLE pointer (
   site   INTEGER NOT NULL,                     -- file offset of the pointer word or script operand
   target INTEGER NOT NULL,                     -- file offset it points to
   kind   TEXT NOT NULL,                        -- 'aligned', 'loadpointer', 'msgbox', 'bufferstring', 'trainerbattle', 'literal'
-  class  TEXT NOT NULL DEFAULT 'unknown'
-         CHECK (class IN ('text', 'text_interior', 'table', 'script', 'graphic', 'sound', 'code', 'dead', 'unknown')),
+  class  TEXT NOT NULL DEFAULT 'unknown'       -- reviewed classes of the guarded-operations gates included
+         CHECK (class IN ('text', 'text_interior', 'table', 'script', 'literal', 'data', 'entry',
+                          'graphic', 'sound', 'code', 'dead', 'unknown')),
   UNIQUE (rom_id, site)
 );
 
