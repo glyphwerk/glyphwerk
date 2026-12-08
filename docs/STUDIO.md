@@ -106,6 +106,9 @@ The same file in both directions. It is agreed with the online workshop concept 
 - `source_sha256` and `target_sha256` are SHA-256 of the text in Glyphwerk notation (UTF-8). For "no target", the hash is that of the empty string.
 - `base.target_sha256` is the target the first unexported edit was made against. A receiver whose current target has that hash gets a clean update. Any other hash is a conflict and is shown as one.
 - A row whose `source_sha256` differs from the receiver's source is rejected and counted, for example after a new ROM version.
+- A `text` row without `base.source_sha256` is refused and counted as `no_base`: nothing would show that it translates today's source. `suggestion` rows have no `base` in v1 yet, so for them the hash is checked only if it is there. Adding it to `suggestion` rows is proposed for the format.
+- The exporter marks rows as exported only after the package file has been written. A failed write leaves them unexported, so the next package carries the same base.
+- `machine` on an incoming row is the sender's claim. The studio keeps it as given; every incoming row lands in the inbox anyway.
 - The studio reads `text` and `suggestion` rows and counts other tables as ignored. Votes stay online.
 - Operation files travel only as a name and hash. The file stays in the private project repository.
 

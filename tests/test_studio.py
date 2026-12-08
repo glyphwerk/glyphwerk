@@ -154,6 +154,45 @@ def test_package_for_another_source_or_project_is_rejected(tmp_path):
         studio.import_exchange({**package, "project": "other"})
 
 
+def test_text_row_without_source_hash_is_refused(tmp_path):
+    studio = Studio(make_atlas(tmp_path), rom="EN 1.0", user="me")
+    rows = [{"table": "text", "address": "0x220", "target": "Hm"},
+            {"table": "text", "address": "0x200", "target": "Hm", "base": {"target_sha256": text_hash(None)}}]
+    package = {"format": "glyphwerk-exchange", "version": 1, "project": "demo-de", "rom": {"label": "EN 1.0"},
+               "author": "x", "rows": rows}
+    counts = studio.import_exchange(package)
+    assert counts["no_base"] == 2 and counts["inbox"] == 0
+    assert studio.inbox() == []
+
+
+def test_a_failed_package_write_does_not_count_as_exported(tmp_path, monkeypatch):
+    from glyphwerk.studio import server
+
+    studio = Studio(make_atlas(tmp_path), rom="EN 1.0", user="lead")
+    bye = text_id(studio, "bye")
+    studio.save(bye, "Tschau!", base="Tschüss!")
+    studio.share([bye])
+
+    def broken(path, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(server, "_write_new", broken)
+    with pytest.raises(OSError):
+        Exports(tmp_path / "out").write(studio, "exchange")
+    assert studio.stats()["shared_not_exported"] == 1
+    assert studio.export_exchange(mark=False)["rows"][0]["base"]["target_sha256"] == text_hash("Tschüss!")
+
+    monkeypatch.undo()
+    Exports(tmp_path / "out").write(studio, "exchange")
+    assert studio.stats()["shared_not_exported"] == 0
+
+
+def test_page_json_cannot_close_the_script_block():
+    from glyphwerk.studio.server import _script_json
+
+    assert "</" not in _script_json("a</script><b>")
+
+
 def test_export_operations_builds_with_gates_and_pins_the_result(tmp_path):
     synthetic = build_synthetic_rom()
     path = tmp_path / "s.atlas"

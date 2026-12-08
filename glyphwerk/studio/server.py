@@ -38,9 +38,10 @@ class Exports:
         if kind == "exchange":
             if not studio.stats()["shared"]:
                 raise StudioError("nothing shared yet: share texts before exporting a package")
-            package = studio.export_exchange()
+            package = studio.export_exchange(mark=False)
             path = self._new(f"exchange_{studio.project}", ".json")
             _write_new(path, package)
+            studio.mark_exported(package)  # only once the file exists
             return {"kind": kind, "path": str(path), "rows": len(package["rows"])}
         if kind == "catalog":
             catalog, manifest = studio.export_catalog(scope)
@@ -179,8 +180,13 @@ def serve(studio: Studio, exports: Exports, *, port: int = 8766, open_browser: b
 def page(token: str, studio: Studio) -> str:
     title = f"Studio · {studio.project} · {studio.rom_label}"
     return (_PAGE.replace("__TITLE__", html.escape(title))
-            .replace("__TOKEN__", json.dumps(token))
-            .replace("__USER__", json.dumps(studio.user)))
+            .replace("__TOKEN__", _script_json(token))
+            .replace("__USER__", _script_json(studio.user)))
+
+
+def _script_json(value: object) -> str:
+    """JSON that is safe inside a <script> block: ``</`` cannot close the element."""
+    return json.dumps(value).replace("</", "<\\/")
 
 
 _PAGE = """<!DOCTYPE html>

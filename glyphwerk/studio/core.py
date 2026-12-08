@@ -382,7 +382,10 @@ class Studio:
     def export_exchange(self, *, author: str | None = None, mark: bool = True) -> dict:
         """The owner's shared texts as a ``glyphwerk-exchange`` v1 package (format agreed with the online
         workshop). ``base`` carries the hashes of the source and of the target the first unexported edit
-        was made against, so the receiver can tell a clean update from a conflict."""
+        was made against, so the receiver can tell a clean update from a conflict.
+
+        Callers that write the package to a file pass ``mark=False`` and call ``mark_exported`` only after
+        the file exists, so a failed write does not count as an export."""
         rows = []
         shared = self.conn.execute(
             "SELECT t.*, s.exported_at FROM studio.share s JOIN text t ON t.id = s.text_id "
@@ -399,17 +402,27 @@ class Studio:
         package = {"format": EXCHANGE_FORMAT, "version": EXCHANGE_VERSION, "project": self.project,
                    "rom": {"label": self.rom_label, "sha256": self.rom_sha256}, "created_at": now(),
                    "author": author or self.user, "rows": rows, "operations": []}
-        if mark and rows:
-            with self.conn:
-                self.conn.execute("UPDATE studio.share SET exported_at = ? WHERE text_id IN "
-                                  "(SELECT s.text_id FROM studio.share s JOIN text t ON t.id = s.text_id "
-                                  "WHERE t.rom_id = ?)", (package["created_at"], self.rom_id))
+        if mark:
+            self.mark_exported(package)
         return package
+
+    def mark_exported(self, package: Mapping) -> int:
+        """Record that ``package`` left the machine: its rows count as exported at its ``created_at``."""
+        addresses = [atlas.to_offset(row["address"]) for row in package.get("rows", []) if row.get("table") == "text"]
+        if not addresses:
+            return 0
+        with self.conn:
+            cur = self.conn.execute(
+                f"UPDATE studio.share SET exported_at = ? WHERE text_id IN (SELECT id FROM text WHERE rom_id = ? "
+                f"AND address IN ({','.join('?' * len(addresses))}))",
+                (package["created_at"], self.rom_id, *addresses))
+        return cur.rowcount
 
     def import_exchange(self, package: Mapping, *, name: str = "package") -> dict:
         """Rows of a package become open suggestions in the owner's inbox; nothing is applied directly.
 
-        Rows for another project or ROM, or whose source hash differs, are rejected and counted."""
+        Rows for another project or ROM, ``text`` rows without ``base.source_sha256`` and rows whose source
+        hash differs are rejected and counted. ``machine`` is the sender's claim and is kept as given."""
         if package.get("format") != EXCHANGE_FORMAT or package.get("version") != EXCHANGE_VERSION:
             raise StudioError(f"{name}: not a {EXCHANGE_FORMAT} v{EXCHANGE_VERSION} package")
         if package.get("project") != self.project:
@@ -417,7 +430,7 @@ class Studio:
         rom = package.get("rom") or {}
         if rom.get("sha256") and rom["sha256"] != self.rom_sha256:
             raise StudioError(f"{name}: package is for another ROM ({rom.get('label')!r})")
-        counts = {"inbox": 0, "unchanged": 0, "rejected_source": 0, "unknown_text": 0, "ignored": 0}
+        counts = {"inbox": 0, "unchanged": 0, "rejected_source": 0, "no_base": 0, "unknown_text": 0, "ignored": 0}
         author = str(package.get("author") or "exchange")
         with self.conn:
             for item in package.get("rows", []):
@@ -436,6 +449,10 @@ class Studio:
                     raise StudioError(f"{name}: row for 0x{address:X} has no target")
                 target = _clean_target(target)
                 base = item.get("base") or {}
+                if table == "text" and not base.get("source_sha256"):
+                    # Without the source hash nothing proves the row translates today's source text.
+                    counts["no_base"] += 1
+                    continue
                 if base.get("source_sha256") and base["source_sha256"] != text_hash(row["source"]):
                     counts["rejected_source"] += 1
                     continue
