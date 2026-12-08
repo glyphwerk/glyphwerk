@@ -34,6 +34,8 @@ The translation ships patches only, never ROMs.
 
 **New here?** Issues labeled [`good first issue`](https://github.com/glyphwerk/glyphwerk/labels/good%20first%20issue) are small, need no ROM, and say which file to touch. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+**Where it is going:** [ROADMAP.md](ROADMAP.md) lists the five building blocks for Glyphwerk 1.0: Atlas, hosted workshop, Studio, bot and decompiler tooling.
+
 ---
 
 ## Core Architecture
