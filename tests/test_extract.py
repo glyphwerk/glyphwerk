@@ -83,6 +83,15 @@ def test_strict_pcs_rejects_binary_and_incomplete_runs():
         "[#FC0104]ABC", 3 + len(letters) + 1)
 
 
+def test_strict_pcs_accepts_the_pkmn_ligature_but_not_a_lone_0x53():
+    sentence, _ = encode("Do what with this \\pk\\mn?", terminate=True)
+    assert extract.read_strict_pcs(sentence, 0) == ("Do what with this \\pk\\mn?", len(sentence))
+    letters, _ = encode("ABC")
+    # A lone 0x53 outside the ligature stays an unknown byte and is rejected.
+    assert extract.read_strict_pcs(b"\x53" + letters + b"\xFF", 0) is None
+    assert extract.read_strict_pcs(letters[:1] + b"\x53" + letters + b"\xFF", 0) is None
+
+
 def test_boundary_check_skips_targets_inside_another_string():
     rom = bytearray(0x1000)
     rom[0x1FF] = 0xFF

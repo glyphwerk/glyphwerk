@@ -167,6 +167,12 @@ def decode(raw: bytes | bytearray | memoryview) -> str:
             chunk = data[i : min(i + length, n)]
             out.append(f"[#{chunk.hex().upper()}]")
             i += len(chunk)
+        elif b == 0x53 and i + 1 < n and data[i + 1] == 0x54:
+            # The two-byte \pk\mn ligature renders as the compressed "PKMN".
+            # It is not two unknown characters; decode it as the notation that
+            # ``encode()`` already understands.
+            out.append("\\pk\\mn")
+            i += 2
         elif b in _SPECIAL_SINGLE:
             out.append(_SPECIAL_SINGLE[b])
             i += 1

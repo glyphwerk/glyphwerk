@@ -22,10 +22,27 @@ def test_page_break_p_not_confused_with_pkmn():
     assert raw_pn_word[5] == 0xFB
     assert decode(raw_pn_word) == "Hallo\\pnicht"
 
-    # Exact \pk\mn ligature encodes to 0x53 0x54
+    # Exact \pk\mn ligature encodes to 0x53 0x54 and decodes back to it
     raw_lig, bad3 = encode("\\pk\\mn")
     assert bad3 == []
     assert raw_lig == b"\x53\x54"
+    assert decode(raw_lig) == "\\pk\\mn"
+
+
+def test_pkmn_ligature_inside_a_sentence_roundtrips():
+    text = "Do what with this \\pk\\mn?"
+    raw, bad = encode(text)
+    assert bad == []
+    assert raw == b"\xbe\xe3\x00\xeb\xdc\xd5\xe8\x00\xeb\xdd\xe8\xdc\x00\xe8\xdc\xdd\xe7\x00\x53\x54\xac"
+    assert decode(raw) == text
+
+
+def test_lone_0x53_is_still_an_unknown_byte():
+    # Only the pair is the ligature; a stray 0x53 must stay a raw-byte escape
+    # so no arbitrary binary is mistaken for text.
+    assert decode(b"\x53") == "[#53]"
+    assert decode(b"\x53\xbb") == "[#53]A"
+    assert encode(decode(b"\x53\xbb"))[0] == b"\x53\xbb"
 
 
 def test_control_codes_fc_fd_raw_roundtrip():
