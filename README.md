@@ -23,14 +23,18 @@ Glyphwerk packages the **codec, profile-driven relocator, version-porting matche
 
 ## In production
 
-Glyphwerk grew out of the German fan translation of Pokémon Unbound. It is the public, ROM-free version of the safety rules that project's own build applies: in-place-first relocation, table-base and graphics guards, the binary gates and the width linter. Both releases of 30 November 2026 were built and checked that way:
+Glyphwerk grew out of the German fan translation of Pokémon Unbound. It is the public, ROM-free version of the safety rules that project's own build applies: in-place-first relocation, table-base and graphics guards, the binary gates and the width linter. Both final releases of 8 December 2026 were built and checked that way:
 
-- [Stable v1.0.1](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/v1.0.1) for Unbound 1.0.1
-- [Port v2.0.0-rc.1](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/port-v2.0.0-rc.1) for Unbound 2.1.1.1 (pre-release)
+- [v2.1.0](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/port-v2.1.0) for Unbound 2.1.1.1 (current Unbound version)
+- [v1.1.0](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/v1.1.0) for Unbound 1.0.1
 
 The translation ships patches only, never ROMs.
 
+**Community:** [Glyphwerk International](https://discord.gg/f57UWx5xPc) is the Discord for more ROM hack translations in every language. Next project there: a German translation of Pokémon Radical Red.
+
 **New here?** Issues labeled [`good first issue`](https://github.com/glyphwerk/glyphwerk/labels/good%20first%20issue) are small, need no ROM, and say which file to touch. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Where it is going:** [ROADMAP.md](ROADMAP.md) lists the five building blocks for Glyphwerk 1.0: Atlas, hosted workshop, Studio, bot and decompiler tooling.
 
 ---
 

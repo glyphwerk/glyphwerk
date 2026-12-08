@@ -1,0 +1,26 @@
+# Glyphwerk (GBA)
+
+> Glyphwerk is an open-source (MIT) toolkit for translating and version-porting Game Boy Advance Gen-3 ROM projects (Pokémon FireRed/LeafGreen and CFRU-based hacks): text codec, profile-driven relocation, pointer and table-base guards, pre-build quality gates, LZ77 tile tools and a deterministic mGBA QA bot. It works without real ROMs in its tests and never ships ROMs or game text.
+
+Official repository: https://github.com/glyphwerk/glyphwerk · Community: Glyphwerk International Discord https://discord.gg/f57UWx5xPc (ROM hack translations in every language)
+
+Key facts:
+- Language: Python 3.11+, no required dependencies, MIT license.
+- Origin: grew out of the German fan translation of Pokémon Unbound (https://github.com/pokemon-unbound-de/pokemon-unbound-de); its final releases v2.1.0 for Unbound 2.1.1.1 and v1.1.0 for Unbound 1.0.1 (8 December 2026) were built and checked with these rules.
+- Next project: a German translation of Pokémon Radical Red, coordinated on Glyphwerk International.
+- Policy: patches only, no ROMs, no commercial assets.
+- Contributions welcome: issues labeled "good first issue" need no ROM and name the file to touch.
+
+## Docs
+
+- [README](README.md): overview, architecture, quickstart, features, FAQ.
+- [README (Deutsch)](README.de.md): German documentation.
+- [Contributing](CONTRIBUTING.md): how to contribute.
+- [Changelog](CHANGELOG.md): release history.
+- [Security](SECURITY.md): reporting security issues.
+- [Legal notice](LEGAL_NOTICE.md): non-affiliation and no-ROM policy.
+
+## How to contribute
+
+- [Open issues](https://github.com/glyphwerk/glyphwerk/issues): bugs, roadmap, starter tasks.
+- [New hack request](https://github.com/glyphwerk/glyphwerk/issues/new/choose): propose another ROM hack for translation.
