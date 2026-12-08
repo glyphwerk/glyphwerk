@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `l10n build` pool gates (#87)
+- A full free-space pool no longer crashes the build with `MemoryError`. Each entry that does not fit becomes a problem, is listed in `no_space_entries`, and the build goes on, so one run shows every entry that needs space. No ROM is written; the report is.
+- New gate `glyphwerk.gates.pool_targets`: every retargeted pointer must land inside a declared pool and on bytes that were free (`0xFF`) in the base ROM. `l10n build` runs it on its own relocations (`gates.pool_targets`); other build tools can pass their changed sites and pools. Reviewed exceptions must still match.
+
 ### `l10n build` pointer gates (#86, #88, #42)
 - Interior references: before writing, the build lists every ROM word that points *into* a changed string (in-place copies and copies left behind by a relocation). Each one is a problem unless `--pointer-review` classifies it as incidental `data`; real readers and stale reviews keep blocking (#86).
 - Skipped pointer sites are listed per entry with their reason (`header`, `table_base`, `gfx`, `stale`). Skipped sites that the game still reads are reported as `missing_relocations`; `--strict-relocations` turns them into problems for release builds (#88).
