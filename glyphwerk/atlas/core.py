@@ -46,6 +46,24 @@ class AtlasError(ValueError):
     """Raised for rows or files that do not fit the atlas schema."""
 
 
+# Foreign keys a JSON line may not set directly: they could name a row of another project. Lines use the
+# readable references instead ("rom", "text_address", "map_key", ...), which are resolved inside the project.
+RAW_KEYS = {"project_id", "rom_id", "text_id", "map_id", "script_id", "flagvar_id", "run_id", "from_id", "to_id",
+            "suggestion_id", "evidence_id", "set_id", "parent_id", "input_rom_id", "output_rom_id"}
+_IMPORT_ERRORS = (ValueError, TypeError, KeyError, sqlite3.IntegrityError)
+
+
+def _atomic(conn: sqlite3.Connection, what: str, work):
+    """Run one importer as a single transaction: any error rolls everything back and becomes an AtlasError."""
+    try:
+        return work()
+    except _IMPORT_ERRORS as exc:
+        conn.rollback()
+        if isinstance(exc, AtlasError):
+            raise
+        raise AtlasError(f"{what}: {type(exc).__name__}: {exc}") from exc
+
+
 def now() -> str:
     return _dt.datetime.now(_dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -179,11 +197,17 @@ def _upsert_text(conn: sqlite3.Connection, row: Mapping, counts: dict) -> int:
         counts["text_new"] = counts.get("text_new", 0) + 1
         return cur.lastrowid
     target = row.get("target")
-    if target is not None and old["status"] in PROTECTED and target != old["target"]:
+    machine = max(int(row.get("machine") or 0), old["machine"])
+    if target is not None and old["target"] and target != old["target"] and row.get("machine") and not old["machine"]:
+        # An AI draft never replaces a human target: it waits as an open suggestion for a person to decide.
+        conn.execute("INSERT INTO suggestion (text_id, target, author, machine, state, created_at) "
+                     "VALUES (?, ?, ?, 1, 'open', ?)", (old["id"], target, row.get("origin") or "import", now()))
+        counts["kept_human"] = counts.get("kept_human", 0) + 1
+        target, machine, status = old["target"], old["machine"], old["status"]
+    elif target is not None and old["status"] in PROTECTED and target != old["target"]:
         counts["text_conflict"] = counts.get("text_conflict", 0) + 1
         target = old["target"]
     new_status = max(status, old["status"], key=STATUS_RANK.__getitem__)
-    machine = max(int(row.get("machine") or 0), old["machine"])
     keep = {k: v for k, v in row.items() if v is not None and k not in ("rom_id", "address", "target", "status",
                                                                         "machine")}
     keep.update(status=new_status, machine=machine)
@@ -211,7 +235,14 @@ def import_catalog(conn: sqlite3.Connection, project: str, rom: str, catalog: Ma
                    manifest: Mapping | None = None, *, origin: str = "catalog") -> dict:
     """Texts from a Glyphwerk catalog; offsets and pointer sites from its extract manifest.
 
-    Entries without an offset (no manifest, no ``offset`` field) are skipped and counted."""
+    Entries without an offset (no manifest, no ``offset`` field) are skipped and counted. A reviewed pointer
+    class survives a re-import; only ``unknown`` rows take the class ``text``. All or nothing."""
+    return _atomic(conn, "catalog import",
+                   lambda: _import_catalog(conn, project, rom, catalog, manifest, origin=origin))
+
+
+def _import_catalog(conn: sqlite3.Connection, project: str, rom: str, catalog: Mapping,
+                    manifest: Mapping | None, *, origin: str) -> dict:
     rid = rom_id(conn, project, rom)
     where = {}
     for item in (manifest or {}).get("entries", []):
@@ -233,9 +264,13 @@ def import_catalog(conn: sqlite3.Connection, project: str, rom: str, catalog: Ma
             "byte_length": info.get("byte_length"), "max_bytes": entry.get("max_bytes", info.get("inplace_budget")),
         }, counts)
         for site in info.get("sites", []):
-            kind = site.get("kind", "aligned")
-            _upsert(conn, "pointer", {"rom_id": rid, "site": to_offset(site["offset"]), "target": address,
-                                      "kind": kind, "class": "text"})
+            # A merged duplicate keeps one entry offset, but each site points at its own copy.
+            conn.execute(
+                "INSERT INTO pointer (rom_id, site, target, kind, class) VALUES (?, ?, ?, ?, 'text') "
+                "ON CONFLICT (rom_id, site) DO UPDATE SET target = excluded.target, kind = excluded.kind, "
+                "class = CASE WHEN pointer.class = 'unknown' THEN excluded.class ELSE pointer.class END",
+                (rid, to_offset(site["offset"]), to_offset(site.get("target", address)),
+                 site.get("kind", "aligned")))
             counts["pointer"] += 1
     _evidence(conn, project, "catalog import: " + json.dumps(counts, sort_keys=True), rom=rid)
     conn.commit()
@@ -247,6 +282,12 @@ def import_catalog(conn: sqlite3.Connection, project: str, rom: str, catalog: Ma
 def import_operations(conn: sqlite3.Connection, project: str, raw: bytes, *, name: str,
                       position: int | None = None) -> dict:
     """One SHA-pinned operation file. Input and output ROMs are linked when their hashes are registered."""
+    return _atomic(conn, f"operation file {name}",
+                   lambda: _import_operations(conn, project, raw, name=name, position=position))
+
+
+def _import_operations(conn: sqlite3.Connection, project: str, raw: bytes, *, name: str,
+                       position: int | None) -> dict:
     spec = json.loads(raw)
     rows = spec.get("ops")
     if not isinstance(rows, list):
@@ -309,6 +350,9 @@ def _text_ref(conn: sqlite3.Connection, project: str, ref: Mapping) -> int:
 def _resolve(conn: sqlite3.Connection, project: str, table: str, row: dict) -> dict:
     """Turn the readable references of a JSON line into foreign keys."""
     row = dict(row)
+    if raw := sorted(RAW_KEYS & row.keys()):
+        raise AtlasError(f"{table}: set {', '.join(raw)} through a readable reference such as 'rom' or "
+                         f"'text_address', not directly")
     rid = None
     if "rom" in row:
         rid = rom_id(conn, project, row.pop("rom"))
@@ -340,7 +384,9 @@ def _resolve(conn: sqlite3.Connection, project: str, table: str, row: dict) -> d
     if table == "coverage" and "run" in row:
         row["run_id"] = _lookup(conn, "SELECT id FROM run WHERE rom_id = ? AND label = ?", (rid, row.pop("run")), "run")
     if table == "vote" and "suggestion" in row:
-        row["suggestion_id"] = int(row.pop("suggestion"))
+        row["suggestion_id"] = _lookup(
+            conn, "SELECT s.id FROM suggestion s JOIN text t ON t.id = s.text_id JOIN rom r ON r.id = t.rom_id "
+                  "WHERE r.project_id = ? AND s.id = ?", (project, int(row.pop("suggestion"))), "suggestion")
     if table == "text_link":
         row["from_id"] = _text_ref(conn, project, row.pop("from"))
         row["to_id"] = _text_ref(conn, project, row.pop("to"))
@@ -389,9 +435,10 @@ def import_jsonl(conn: sqlite3.Connection, project: str, lines: Iterable[str], *
                     for link in links:
                         _link(conn, project, cur.lastrowid, link)
             counts[table] = counts.get(table, 0) + 1
-    except (AtlasError, sqlite3.IntegrityError, KeyError, json.JSONDecodeError) as exc:
+    except _IMPORT_ERRORS as exc:
         conn.rollback()
-        raise AtlasError(f"{source_name}: {exc}") from exc
+        kind = "" if isinstance(exc, AtlasError) else f"{type(exc).__name__}: "
+        raise AtlasError(f"{source_name}: {kind}{exc}") from exc
     _evidence(conn, project, f"jsonl import {Path(source_name).name}: " + json.dumps(counts, sort_keys=True))
     conn.commit()
     return counts

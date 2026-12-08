@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from glyphwerk.codec.pcs import FC_ARGS, PCS_BYTE_TO_CHAR, decode
@@ -42,9 +42,13 @@ class PointerSite:
     offset: int
     kind: str
     aligned: bool
+    target: int | None = None  # set when duplicates are merged: the copy this site really points at
 
     def as_dict(self) -> dict:
-        return {"offset": self.offset, "kind": self.kind, "aligned": self.aligned}
+        data = {"offset": self.offset, "kind": self.kind, "aligned": self.aligned}
+        if self.target is not None:
+            data["target"] = self.target
+        return data
 
 
 @dataclass(frozen=True)
@@ -319,7 +323,9 @@ def _merge_duplicates(strings: list[ExtractedString]) -> list[ExtractedString]:
         grouped.setdefault(string.text, []).append(string)
     merged = []
     for text, group in grouped.items():
-        sites = tuple(sorted({site for string in group for site in string.sites},
+        # A merged entry keeps the lowest offset; each site remembers the copy it points at.
+        sites = tuple(sorted({replace(site, target=string.offset) if len(group) > 1 else site
+                              for string in group for site in string.sites},
                              key=lambda site: (site.offset, site.kind)))
         merged.append(ExtractedString(
             offset=min(string.offset for string in group),

@@ -150,8 +150,9 @@ CREATE TABLE pointer (
   site   INTEGER NOT NULL,                     -- file offset of the pointer word or script operand
   target INTEGER NOT NULL,                     -- file offset it points to
   kind   TEXT NOT NULL,                        -- 'aligned', 'loadpointer', 'msgbox', 'bufferstring', 'trainerbattle', 'literal'
-  class  TEXT NOT NULL DEFAULT 'unknown'
-         CHECK (class IN ('text', 'text_interior', 'table', 'script', 'graphic', 'sound', 'code', 'dead', 'unknown')),
+  class  TEXT NOT NULL DEFAULT 'unknown'       -- reviewed classes of the guarded-operations gates included
+         CHECK (class IN ('text', 'text_interior', 'table', 'script', 'literal', 'data', 'entry',
+                          'graphic', 'sound', 'code', 'dead', 'unknown')),
   UNIQUE (rom_id, site)
 );
 
@@ -291,13 +292,13 @@ glyphwerk atlas query  ATLAS "SELECT status, count(*) FROM text GROUP BY status"
 glyphwerk atlas check  ATLAS [--gendered-words words_de.txt]                      # rules 7 and 8, exit 1 on findings
 ```
 
-- `import catalog` takes the catalog and manifest written by `glyphwerk extract`: one `text` row per entry, one `pointer` row per site.
+- `import catalog` takes the catalog and manifest written by `glyphwerk extract`: one `text` row per entry, one `pointer` row per site. When extract merged identical texts, each site keeps the copy its word points at (`target` in the manifest site). A re-import only sets the class of `unknown` pointers; a reviewed class stays.
 - `import operations` takes any SHA-pinned operation file (see [Guarded release](GUARDED_RELEASE.md)). The input and output ROMs are linked when their hashes are registered.
-- `import jsonl` is the adapter for everything project-specific: a private script turns your own databases into JSON lines, and the atlas checks every row against the schema. A row names its ROM by `rom` (label or sha256) and its table by `table`.
+- `import jsonl` is the adapter for everything project-specific: a private script turns your own databases into JSON lines, and the atlas checks every row against the schema. A row names its ROM by `rom` (label or sha256) and its table by `table`. Raw foreign keys (`rom_id`, `text_id`, ...) are refused: references are resolved inside the named project only.
 - `query` opens the file read-only. `--stats` prints counts per table, text status per ROM, coverage per run and the last ten evidence rows.
 - `check` opens the file read-only. It lists reviewed or final spoken lines without speaker, speaker gender or tone (rule 7). With `init --player-gender-choice` and a word list for the target language, it also lists lines that address the player with a gendered word (rule 8). The word list is project data, one word per line; Glyphwerk ships none.
 
-Imports protect decisions: they never lower a text's status, never clear an AI mark, and never replace the target of a reviewed or final text (that is counted as a conflict). A JSON-lines file is imported as one transaction: one bad row and nothing is written.
+Imports protect decisions: they never lower a text's status, never clear an AI mark, and never replace the target of a reviewed or final text (that is counted as a conflict). An AI target (`machine = 1`) never replaces a human target at all: it is filed as an open `suggestion` with `machine = 1` and counted as `kept_human`, so a batch run cannot overwrite people's work. Every import is one transaction: one bad row and nothing is written.
 
 ### A query that pays off at once
 
