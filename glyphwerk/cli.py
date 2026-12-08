@@ -760,6 +760,37 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
     from glyphwerk.gfx import asset as gfx_asset
     from glyphwerk.gfx.png import IndexedImage, read_png, write_png
 
+    if args.action == "inventory":
+        import hashlib
+
+        from glyphwerk.gfx.inventory import SizeWindow, scan, summarize
+
+        data_bytes = Path(args.rom).read_bytes()
+        window = None
+        if args.window:
+            low, high = (int(v, 0) for v in re.split("[:,]", args.window))
+            window = SizeWindow(low, high)
+        data = summarize(
+            scan(data_bytes),
+            window=window,
+            min_tiles_for_word=args.min_tiles,
+            top=args.top,
+        )
+        data["rom_sha256"] = hashlib.sha256(data_bytes).hexdigest()
+        data["rom_size"] = len(data_bytes)
+        if args.out:
+            Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+                                      encoding="utf-8")
+        printed = {k: data[k] for k in ("ok", "referenced_lz77_assets", "pointer_sites",
+                                        "size_buckets")}
+        if "window" in data:
+            printed["window"] = {k: v for k, v in data["window"].items()
+                                 if k != "outside_offsets"}
+        if args.out:
+            printed["out"] = args.out
+        print(json.dumps(printed))
+        return 0
+
     if args.action == "stripfont":
         from glyphwerk.gfx.stripfont import Strip, build_font, render
 
@@ -1089,8 +1120,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "stripfont",
-                                       "stripfont-batch", "stripfont-scan", "font-lint"])
-    pg.add_argument("--rom", help="describe/export/import/font-lint: the ROM file")
+                                       "stripfont-batch", "stripfont-scan", "font-lint",
+                                       "inventory"])
+    pg.add_argument("--rom", help="describe/export/import/font-lint/inventory: the ROM the manifest or report is made for")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -1131,6 +1163,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="font-lint: comma-separated top rows that must stay empty (default: 0)")
     pg.add_argument("--forbidden-bottom-rows", default="",
                     help="font-lint: comma-separated bottom rows that must stay empty (default: none)")
+    pg.add_argument("--window", help="inventory: MIN:MAX unpacked size a renderer looked at (default: all)")
+    pg.add_argument("--min-tiles", type=int, default=3,
+                    help="inventory: tiles a missed stream needs to hold a word (default: 3)")
+    pg.add_argument("--top", type=int, default=10,
+                    help="inventory: busiest streams to list (default: 10)")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -1230,7 +1267,8 @@ def main(argv: list[str] | None = None) -> int:
                   "stripfont": ["png", "text", "box", "out"],
                   "stripfont-batch": ["manifest"],
                   "stripfont-scan": ["png"],
-                  "font-lint": ["rom", "table_offset", "codepoints"]}[args.action]
+                  "font-lint": ["rom", "table_offset", "codepoints"],
+                  "inventory": ["rom"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
