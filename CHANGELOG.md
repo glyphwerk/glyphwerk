@@ -123,6 +123,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 ### Safety, bot and project
 - Guarded in-place ROM operations with interior-reference checks, plus native print evidence (#37).
 - `glyphwerk bot header` builds the mGBA harness header from a profile; `wram_bpre` values now reach the Lua script (#64, Maria).
+- `glyphwerk.bot.bag` reads a bag pocket out of an EWRAM dump: the Items pocket is a run of `u16 item id / u16 quantity` slots ending at a zero id, reached through the `SaveBlock1` pointer rather than a fixed address, and every check that fails is reported instead of read as garbage. Measured against a live dump where the bag showed a single item and the reader returned exactly that one slot.
 - Issue forms for language requests, game and ROM-hack profiles and starter tasks (#39).
 - CI checks relative Markdown links (#54, thanks @NginxL).
 - Tests: CLI smoke tests, Western romance letters, LZ77 and 4bpp edge cases (#32, #33, #34, thanks @zzheng0823-lgtm); a one-line error for invalid hex in `glyphwerk decode` (#36, thanks @Iamgs05); LZ77, byte scanning, repository scan, BPS wrapper and table errors (#61, Maria).
