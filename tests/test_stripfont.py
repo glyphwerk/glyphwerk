@@ -486,3 +486,68 @@ def test_fit_pitch_needs_a_known_text_that_matches() -> None:
     strip = _tight_strip("ABCA", {c: 4 for c in "ABC"})
     with pytest.raises(ValueError, match="no monospaced pitch"):
         fit_pitch(strip, "ABCAB")
+
+
+def _proportional_strip(text: str, *, advances: dict[str, int] | None = None,
+                        override: dict[int, int] | None = None,
+                        space: int = 3, start: int = 4) -> Strip:
+    """A strip rendered from a known proportional font, for the fitter to recover."""
+    art = {
+        "a": (".#", "##"),
+        "b": ("#.", "##"),
+        "c": ("##", "#."),
+        ",": (".#", ".."),
+    }
+    adv = advances or {"a": 3, "b": 3, "c": 3, ",": 2}
+    glyphs = {char: Glyph(rows, adv[char]) for char, rows in art.items()}
+    font = StripFont(glyphs, 2, 3, (SHADES[0], SHADES[1], SHADES[2]),
+                     BACKGROUND, space, start)
+    if not override:
+        return Strip(render(font, text, width=64, height=8), BACKGROUND)
+
+    columns = [[BACKGROUND] * 8 for _ in range(64)]
+    x = start
+    index = 0
+    for char in text:
+        if char == " ":
+            x += space
+            continue
+        glyph = glyphs[char]
+        y0 = font.top + font.height - len(glyph.rows)
+        for gy, row in enumerate(glyph.rows):
+            for gx, cell in enumerate(row):
+                if cell == "#":
+                    columns[x + gx][y0 + gy] = SHADES[gy]
+        x += override.get(index, glyph.advance)
+        index += 1
+    return Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+
+def test_fit_proportional_recovers_a_spaced_line() -> None:
+    from glyphwerk.gfx.stripfont import fit_proportional
+
+    strip = _proportional_strip("ab, ba")
+    font = fit_proportional(strip, "ab, ba", insets={",": 1})
+    assert font.start == 4 and font.space == 3
+    assert font.glyphs["a"].advance == 3
+    assert font.glyphs[","].advance == 2
+    assert render(font, "ab, ba", width=strip.width, height=strip.height) == strip.columns
+    with pytest.raises(ValueError, match="differs between occurrences|advances"):
+        build_font(strip, "ab, ba")
+
+
+def test_fit_proportional_refuses_kerning() -> None:
+    from glyphwerk.gfx.stripfont import fit_proportional
+
+    # The first 'a' advances one pixel more than the second: kerning.
+    strip = _proportional_strip("ab, ab", override={0: 4})
+    with pytest.raises(ValueError, match="kerning"):
+        fit_proportional(strip, "ab, ab", insets={",": 1})
+
+
+def test_fit_proportional_needs_the_advance_of_the_last_letter() -> None:
+    from glyphwerk.gfx.stripfont import fit_proportional
+
+    strip = _proportional_strip("ab, ac")
+    with pytest.raises(ValueError, match="final 'c'"):
+        fit_proportional(strip, "ab, ac", insets={",": 1})

@@ -391,6 +391,91 @@ def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
                      space, starts[0])
 
 
+def fit_proportional(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
+                     space: int = 3,
+                     insets: dict[str, int] | None = None) -> StripFont:
+    """Recover a proportional baked line that has one ink run per letter.
+
+    :func:`build_font` measures the advance of a letter from the next ink run,
+    which is only right when the text between the two runs is empty. A
+    proportional line mixes letter gaps and word gaps, so the same gap means
+    different things -- and in the Radical Red copyright ribbon one letter
+    starts one pixel inside its cell, which shifts its left edge.
+
+    This fitter separates the two: a gap with a space in the text loses
+    ``space`` pixels before it becomes an advance, a gap without one is the
+    advance itself, and ``insets`` says how far a character's cell starts left
+    of its ink (the comma of the copyright line is one pixel). Every occurrence
+    of a letter then has to agree on one art *and* one advance, otherwise the
+    line has kerning and the fit is refused rather than approximated.
+
+    The final letter has no neighbour to measure against, so its advance is
+    taken from another occurrence of the same letter; a text whose last letter
+    appears only once cannot be fitted and raises.
+
+    ``rows`` narrows the scan to the text band, exactly like :func:`build_font`.
+    """
+    band = rows or (0, strip.height)
+    if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
+        raise ValueError(f"row band {band[0]}:{band[1]} outside a {strip.height}-row strip")
+    insets = dict(insets or {})
+    letters = [char for char in text if char != " "]
+    if not letters:
+        raise ValueError("text has no letters")
+
+    runs = strip.ink_runs(rows=band)
+    if len(runs) != len(letters):
+        raise ValueError(f"{len(runs)} ink runs for {len(letters)} letters in {text!r}")
+
+    # spaced[i] is True when a word space sits between letters[i] and letters[i+1].
+    spaced: list[bool] = []
+    pending = False
+    seen = 0
+    for char in text:
+        if char == " ":
+            pending = True
+            continue
+        if seen:
+            spaced.append(pending)
+        seen += 1
+        pending = False
+    if len(spaced) != len(letters) - 1:
+        raise ValueError("text layout does not explain the letters")
+
+    cells = [start - insets.get(letter, 0) for letter, (start, _end) in zip(letters, runs, strict=True)]
+    widths = [end - cell for (cell, (_start, end)) in zip(cells, runs, strict=True)]
+    if any(width < 1 for width in widths):
+        raise ValueError("a cell would start after its ink")
+
+    advance: dict[str, int] = {}
+    bearing: dict[str, int] = {}
+    for i in range(len(letters) - 1):
+        step = cells[i + 1] - cells[i] - (space if spaced[i] else 0)
+        if step < 1:
+            raise ValueError(f"{letters[i]!r} would advance {step} px")
+        previous = advance.get(letters[i])
+        if previous is not None and previous != step:
+            raise ValueError(f"{letters[i]!r} advances {previous} and {step} px; "
+                             "kerning is not modelled")
+        advance[letters[i]] = step
+        bearing.setdefault(letters[i], step - widths[i])
+
+    last = letters[-1]
+    if last not in advance:
+        if last not in bearing:
+            raise ValueError(f"advance of the final {last!r} is unknown; it occurs once")
+        advance[last] = widths[-1] + bearing[last]
+
+    top, height, shades = _shape(strip, band)
+    cells_with_advance = [(letters[i], cells[i], advance[letters[i]], widths[i])
+                          for i in range(len(letters))]
+    glyphs = _harvest(strip, (top, top + height), cells_with_advance, top, height, shades)
+    font = StripFont(glyphs, top, height, tuple(shades), strip.background, space, cells[0])
+    if not _reproduces(strip, font, text, band):
+        raise ValueError(f"fitting {text!r} does not reproduce the strip")
+    return font
+
+
 def fit_pitch(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
               max_pitch: int = 8) -> StripFont:
     """Fit a monospaced baked line: try every pitch until the pixels match.
