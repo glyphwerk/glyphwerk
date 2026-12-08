@@ -288,12 +288,14 @@ glyphwerk atlas import ATLAS operations ops.json [--position N]
 glyphwerk atlas import ATLAS jsonl      rows.jsonl                               # one {"table": ..., ...} per line
 glyphwerk atlas query  ATLAS --stats
 glyphwerk atlas query  ATLAS "SELECT status, count(*) FROM text GROUP BY status"   # read-only connection
+glyphwerk atlas check  ATLAS [--gendered-words words_de.txt]                      # rules 7 and 8, exit 1 on findings
 ```
 
 - `import catalog` takes the catalog and manifest written by `glyphwerk extract`: one `text` row per entry, one `pointer` row per site.
 - `import operations` takes any SHA-pinned operation file (see [Guarded release](GUARDED_RELEASE.md)). The input and output ROMs are linked when their hashes are registered.
 - `import jsonl` is the adapter for everything project-specific: a private script turns your own databases into JSON lines, and the atlas checks every row against the schema. A row names its ROM by `rom` (label or sha256) and its table by `table`.
 - `query` opens the file read-only. `--stats` prints counts per table, text status per ROM, coverage per run and the last ten evidence rows.
+- `check` opens the file read-only. It lists reviewed or final spoken lines without speaker, speaker gender or tone (rule 7). With `init --player-gender-choice` and a word list for the target language, it also lists lines that address the player with a gendered word (rule 8). The word list is project data, one word per line; Glyphwerk ships none.
 
 Imports protect decisions: they never lower a text's status, never clear an AI mark, and never replace the target of a reviewed or final text (that is counted as a conflict). A JSON-lines file is imported as one transaction: one bad row and nothing is written.
 

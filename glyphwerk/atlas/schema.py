@@ -16,7 +16,9 @@ CREATE TABLE project (
   base_game       TEXT,                        -- game code of the base ROM, e.g. 'BPRE'
   source_language TEXT NOT NULL DEFAULT 'en',
   target_language TEXT NOT NULL,
-  profile         TEXT                         -- game profile id or path
+  profile         TEXT,                        -- game profile id or path
+  player_gender_choice INTEGER NOT NULL DEFAULT 0 CHECK (player_gender_choice IN (0, 1))
+                                               -- 1 = the player picks a gender; see rule 8
 );
 
 CREATE TABLE rom (
@@ -64,7 +66,10 @@ CREATE TABLE context (
   place   TEXT,                                -- human-readable place name
   event   TEXT,                                -- 'person', 'sign', 'trigger', 'battle', 'menu', ...
   speaker TEXT,
-  note    TEXT,                                -- tone, age, atmosphere: hints for translators
+  speaker_gender TEXT CHECK (speaker_gender IN ('female', 'male', 'neutral', 'unknown')),
+  tone    TEXT,                                -- register, e.g. 'friendly', 'formal', 'mysterious', 'menacing'
+  addresses_player INTEGER CHECK (addresses_player IN (0, 1)),
+  note    TEXT,                                -- age, role, atmosphere: further hints for translators
   origin  TEXT NOT NULL                        -- 'script', 'manual', 'index'
 );
 

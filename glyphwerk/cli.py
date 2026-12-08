@@ -654,7 +654,8 @@ def _cmd_atlas(args: argparse.Namespace) -> int:
         if args.action == "init":
             atlas.init(args.atlas, project=args.project, name=args.name or args.project,
                        target_language=args.target_language, source_language=args.source_language,
-                       base_game=args.base_game, profile=args.profile).close()
+                       base_game=args.base_game, profile=args.profile,
+                       player_gender_choice=args.player_gender_choice).close()
             print(f"[atlas] created {args.atlas} (schema {atlas.SCHEMA_VERSION}, project {args.project})")
             return 0
         if args.action == "query":
@@ -662,6 +663,15 @@ def _cmd_atlas(args: argparse.Namespace) -> int:
             result = atlas.stats(conn) if args.stats or not args.sql else atlas.query(conn, args.sql)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+        if args.action == "check":
+            conn = atlas.connect(args.atlas, readonly=True)
+            words = Path(args.gendered_words).read_text(encoding="utf-8").splitlines() if args.gendered_words else ()
+            result = atlas.check(conn, atlas.project_id(conn, args.project_ref), words)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            if result["player_gender_choice"] and not result["pronoun_lock_checked"]:
+                print("[atlas] WARNING: the player picks a gender but no --gendered-words list was given",
+                      file=sys.stderr)
+            return 1 if result["missing_context"] or result["pronoun_lock"] else 0
         conn = atlas.connect(args.atlas)
         project = atlas.project_id(conn, args.project_ref)
         kind, path = args.kind, Path(args.file)
@@ -1104,6 +1114,12 @@ def build_parser() -> argparse.ArgumentParser:
     paq.add_argument("atlas")
     paq.add_argument("sql", nargs="?", help="SQL to run on a read-only connection")
     paq.add_argument("--stats", action="store_true", help="counts, text status per ROM, coverage, last evidence")
+    pac = pat_sub.add_parser("check", help="Read-only: required context and pronoun lock (rules 7 and 8); exit 1 on findings")
+    pac.add_argument("atlas")
+    pac.add_argument("--project", dest="project_ref", help="project slug (default: the only project)")
+    pac.add_argument("--gendered-words", help="file with one gendered word per line for the pronoun lock")
+    pai.add_argument("--player-gender-choice", action="store_true",
+                     help="the player picks a gender: lines that address the player get the pronoun lock")
     pat.set_defaults(func=_cmd_atlas)
 
     return p

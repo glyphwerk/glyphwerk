@@ -2,6 +2,7 @@
 
 from glyphwerk.atlas.core import (
     AtlasError,
+    check,
     connect,
     import_catalog,
     import_jsonl,
@@ -17,6 +18,6 @@ from glyphwerk.atlas.core import (
 from glyphwerk.atlas.schema import SCHEMA_SQL, SCHEMA_VERSION
 
 __all__ = [
-    "SCHEMA_SQL", "SCHEMA_VERSION", "AtlasError", "connect", "import_catalog", "import_jsonl", "import_operations",
+    "SCHEMA_SQL", "SCHEMA_VERSION", "AtlasError", "check", "connect", "import_catalog", "import_jsonl", "import_operations",
     "import_rom", "init", "project_id", "query", "rom_id", "stats", "to_offset",
 ]

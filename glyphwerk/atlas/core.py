@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -83,7 +84,8 @@ def connect(path: str | Path, *, readonly: bool = False) -> sqlite3.Connection:
 
 
 def init(path: str | Path, *, project: str, name: str, target_language: str, source_language: str = "en",
-         base_game: str | None = None, profile: str | None = None) -> sqlite3.Connection:
+         base_game: str | None = None, profile: str | None = None,
+         player_gender_choice: bool = False) -> sqlite3.Connection:
     """Create a new atlas file with one project. Refuses to touch an existing file."""
     path = Path(path)
     if path.exists():
@@ -94,8 +96,9 @@ def init(path: str | Path, *, project: str, name: str, target_language: str, sou
     conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", [
         ("schema_version", SCHEMA_VERSION), ("created_by", f"glyphwerk {__version__}"), ("created_at", now())])
     conn.execute(
-        "INSERT INTO project (id, name, base_game, source_language, target_language, profile) VALUES (?, ?, ?, ?, ?, ?)",
-        (project, name, base_game, source_language, target_language, profile))
+        "INSERT INTO project (id, name, base_game, source_language, target_language, profile, player_gender_choice) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (project, name, base_game, source_language, target_language, profile, int(player_gender_choice)))
     conn.commit()
     return conn
 
@@ -430,6 +433,48 @@ def stats(conn: sqlite3.Connection) -> dict:
     out["evidence"] = [dict(r) for r in conn.execute(
         "SELECT kind, result, summary, created_at FROM evidence ORDER BY id DESC LIMIT 10")]
     return out
+
+
+SPOKEN_EXCLUDED = ("sign", "menu")
+REQUIRED_CONTEXT = ("speaker", "speaker_gender", "tone")
+
+
+def check(conn: sqlite3.Connection, project: str, gendered_words: Iterable[str] = ()) -> dict:
+    """Rules 7 and 8 of docs/ATLAS.md for one project.
+
+    ``missing_context``: reviewed or final lines that are spoken but lack speaker, speaker gender or tone.
+    ``pronoun_lock``: lines that address the player and use one of ``gendered_words`` while the player picks
+    a gender. The word list belongs to the target language and comes from the project, not from Glyphwerk.
+    """
+    choice = conn.execute("SELECT player_gender_choice FROM project WHERE id = ?", (project,)).fetchone()
+    if choice is None:
+        raise AtlasError(f"unknown project {project!r}")
+    missing = []
+    rows = conn.execute(
+        "SELECT r.label, t.address, t.status, c.event, c.speaker, c.speaker_gender, c.tone "
+        "FROM text t JOIN rom r ON r.id = t.rom_id JOIN context c ON c.text_id = t.id "
+        "WHERE r.project_id = ? AND t.status IN ('reviewed', 'final') "
+        f"AND coalesce(c.event, '') NOT IN ({', '.join('?' * len(SPOKEN_EXCLUDED))}) "
+        "ORDER BY r.id, t.address", (project, *SPOKEN_EXCLUDED))
+    for row in rows:
+        absent = [name for name in REQUIRED_CONTEXT if not row[name]]
+        if absent:
+            missing.append({"rom": row["label"], "address": f"0x{row['address']:07X}", "status": row["status"],
+                            "missing": absent})
+    words = sorted({w.strip().lower() for w in gendered_words if w.strip()})
+    locked = []
+    if choice[0] and words:
+        pattern = re.compile(r"(?<!\w)(" + "|".join(re.escape(w) for w in words) + r")(?!\w)", re.I)
+        for row in conn.execute(
+                "SELECT DISTINCT r.label, t.address, t.target FROM text t JOIN rom r ON r.id = t.rom_id "
+                "JOIN context c ON c.text_id = t.id WHERE r.project_id = ? AND c.addresses_player = 1 "
+                "AND t.target IS NOT NULL ORDER BY r.id, t.address", (project,)):
+            hits = sorted({m.group(1).lower() for m in pattern.finditer(row["target"])})
+            if hits:
+                locked.append({"rom": row["label"], "address": f"0x{row['address']:07X}", "words": hits})
+    return {"project": project, "player_gender_choice": bool(choice[0]),
+            "pronoun_lock_checked": bool(choice[0] and words),
+            "missing_context": missing, "pronoun_lock": locked}
 
 
 def query(conn: sqlite3.Connection, sql: str, params: Iterable = ()) -> list[dict]:

@@ -192,3 +192,35 @@ def test_cli_round_trip_and_read_only_query(tmp_path, capsys):
     assert main(["atlas", "query", str(path), "DELETE FROM text"]) == 1
     assert "readonly" in capsys.readouterr().err
     assert main(["atlas", "import", str(path), "rom", str(rom), "--label", "again"]) == 1
+
+
+def test_check_required_context_and_pronoun_lock(tmp_path, capsys):
+    path = tmp_path / "gender.atlas"
+    conn = atlas.init(path, project="demo-de", name="Demo DE", target_language="de", player_gender_choice=True)
+    atlas.import_rom(conn, "demo-de", rom_bytes(), label="EN 1.0", role="base")
+    rows = [
+        {"table": "text", "rom": "EN 1.0", "address": 0x10, "source": "Hi!", "target": "Hallo, mein Junge!",
+         "status": "reviewed"},
+        {"table": "text", "rom": "EN 1.0", "address": 0x20, "source": "Hi!", "target": "Hallo, {PLAYER}!",
+         "status": "reviewed"},
+        {"table": "text", "rom": "EN 1.0", "address": 0x30, "source": "Shop", "target": "Laden", "status": "final"},
+        {"table": "context", "rom": "EN 1.0", "text_address": "0x10", "event": "person", "origin": "manual",
+         "speaker": "Mother", "speaker_gender": "female", "tone": "warm", "addresses_player": 1},
+        {"table": "context", "rom": "EN 1.0", "text_address": "0x20", "event": "person", "origin": "manual",
+         "speaker": "Rival", "addresses_player": 1},
+        {"table": "context", "rom": "EN 1.0", "text_address": "0x30", "event": "sign", "origin": "manual"},
+    ]
+    atlas.import_jsonl(conn, "demo-de", [json.dumps(r) for r in rows])
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO context (text_id, speaker_gender, origin) VALUES (1, 'x', 'manual')")
+    result = atlas.check(conn, "demo-de", ["junge", "Mädchen"])
+    assert result["missing_context"] == [
+        {"rom": "EN 1.0", "address": "0x0000020", "status": "reviewed", "missing": ["speaker_gender", "tone"]}]
+    assert result["pronoun_lock"] == [{"rom": "EN 1.0", "address": "0x0000010", "words": ["junge"]}]
+    conn.close()
+    words = tmp_path / "words.txt"
+    words.write_text("Junge\nMädchen\n", encoding="utf-8")
+    assert main(["atlas", "check", str(path), "--gendered-words", str(words)]) == 1
+    assert json.loads(capsys.readouterr().out)["pronoun_lock_checked"] is True
+    assert main(["atlas", "check", str(path)]) == 1
+    assert "no --gendered-words" in capsys.readouterr().err
