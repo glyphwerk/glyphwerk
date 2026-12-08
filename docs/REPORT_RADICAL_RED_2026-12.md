@@ -10,15 +10,19 @@ taught the toolchain.
 
 ## The short version
 
-- **Text:** 12,740 of 12,740 entries translated into German — **100 % drafted,
-  0 % human-reviewed**.
+- **Text:** 12,741 of 12,741 entries translated into German — **100 % drafted,
+  0 % human-reviewed**. 17 of them are extraction artifacts, listed separately.
 - **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB, two
   builds give the same SHA-256.
-- **Graphics:** 2 text graphics translated and proven on screen, out of at
-  least 13 known candidates; tilesets and sprite fonts are not assessed yet.
-- **Overall:** roughly **45–50 %** of a release-quality German version, with
-  the remaining half almost entirely human review, graphics and native QA.
-  See [How far is it?](#how-far-is-it) for the weighting.
+- **Graphics:** 3 text graphics translated and proven on screen (4 labels,
+  because the trainer-pass sheet carries two), out of at least 13 known
+  candidates; tilesets and sprite fonts are not assessed yet.
+- **Bot:** plays, fights, heals and levels without a savestate per action; it
+  beats the forced forest trainer, but has not reached the end of the game.
+  Text coverage measured by the bot is **364 of 12,741 entries (2.857 %)**.
+- **Overall:** no single percentage. The measurable parts are listed below;
+  the rest is human review, unassessed graphics and an unfinished playthrough,
+  and inventing weights for those would only hide that.
 
 ## What was actually done
 
@@ -26,9 +30,9 @@ taught the toolchain.
 
 | Metric | Value |
 | --- | --- |
-| Catalog entries | 12,740 |
+| Catalog entries | 12,741 (17 extraction artifacts counted separately) |
 | Transcribed characters | 847,585 (≈ 106,225 words) |
-| Entries translated | 12,740 (100 %) |
+| Entries translated | 12,741 (100 %) |
 | Entries reviewed by a human | 0 |
 | `l10n check` errors | 0 |
 | Entries that must be relocated (grow beyond their slot) | 8,195 |
@@ -57,10 +61,11 @@ relocator and on retargeting pointers correctly.
 - byte-for-byte read-back of every changed entry,
 - deterministic output: two runs → `caefb7d2…5ece`.
 
-The text-only build is `pokemonradicalred_v41_de.gba`; the two graphic edits are
-applied on top of it to `pokemonradicalred_v41_de_gfx5.gba`
-(`3c20b8c2…75a5`). Both edited sheets are byte-identical to the previous
-graphic build, so the graphic work is unchanged and only text moved.
+The text-only build is `pokemonradicalred_v41_de.gba`; the graphic edits are
+applied on top of it. Each graphic build adds one sheet; the newest is
+`pokemonradicalred_v41_de_gfx14.gba`. A sheet that has to grow (the badge
+label did) is relocated and its pointer rewritten, which is why the build
+number keeps rising: every step is one proven edit, not a rebuild.
 
 ### Graphics
 
@@ -70,7 +75,9 @@ are bitmaps, not strings. Both are now German and proven on a native screen:
 | Graphic | Before | After | Proof |
 | --- | --- | --- | --- |
 | Trainer card title | `TRAINER CARD` | `TRAINERPASS` | framebuffer + decoded layer OCR, from a state taken before the screen |
+| Trainer card badge label | `BADGES` | `ORDEN` | framebuffer pixels, BG-layer IoU 1.000, VRAM strip identical |
 | Title screen | `PRESS START` | `DRÜCKE START` | framebuffer + layer OCR + local vision check |
+| Summary labels | `PKMN` / `INFO` … | `POKéMON` / `DATEN` … | framebuffer + tile match against the sheet |
 
 Both edits stay **in place** (the regenerated streams are smaller than the
 originals) and a pixel diff shows the change is confined to the text strip.
@@ -122,10 +129,10 @@ a ROM.
 ### Automated text coverage: what the bot can and cannot prove
 
 The bot instruments record every terminated PCS string that passes through
-RAM. On 99 early-game savestates (intro, naming, menus, options, bag, help,
-trainer card) with an A-button autoplay the scanner saw **930 distinct strings**;
-the strict matcher credited **29 catalog entries (0.23 %)** because those states only contain the
-first minutes of the game. The number is deliberately strict:
+RAM. The current union covers **89 traces**: **364 of 12,741 catalog entries
+(2.857 %)** are matched, 76 of them as a whole buffer. That is page-level
+coverage — an upper bound, because a short page such as “Danke!” can match
+several entries at once. The number is deliberately strict:
 
 - a page counts only as a whole line, never as a fragment inside a longer word;
 - short labels (“Ja”, “Nein”) must be the whole line;
@@ -134,10 +141,10 @@ first minutes of the game. The number is deliberately strict:
 - menu labels drawn as tile graphics never appear in a text trace and are not
   credited.
 
-That makes 0.23 % an honest **infrastructure** result, not a translation
+That makes 2.857 % an honest **infrastructure** result, not a translation
 metric: the pipeline can observe what the game actually displayed and can name
-the strings it did not find in the catalog. Reaching a meaningful coverage
-percentage needs a scripted playthrough, not a bigger scanner.
+the strings it did not find in the catalog. The number only grows by playing
+the game — every new map, trainer and item is a few more pages.
 
 ## What Glyphwerk did — and what it did not
 
@@ -175,7 +182,9 @@ upstream PRs that exist **because** of this project:
 | #80 | This honest progress report |
 | #81 | Verified BPS releases and a dependency-free browser patcher |
 | #82 | Runtime trace parser + `glyphwerk bot coverage` |
-| #76 | `l10n build`: catalog + manifest → ROM, in-place first (open and green at the time of writing; it reproduces this project's build byte for byte) |
+| #76 | `l10n build`: catalog + manifest → ROM, in-place first (reproduces this project's build byte for byte) |
+| #101–#106 | Official Pokédex texts from PokeAPI, party reader for the bot, docs pass, link fixes |
+| #108 | Battle move choice (power, type, PP) and the cursor probe that tells the battle menus apart |
 
 Three failure classes were discovered here and are now guarded:
 
@@ -195,8 +204,8 @@ What improves is the **corpus of measured behaviour**: 208 px boxes, three-line
 pages that do not scroll, umlaut coverage, relocation budgets, palette-correct
 layer probes. Each one is now a number or a test that the next hack inherits.
 The honest formulation: Radical Red did not train Glyphwerk; it *audited* it,
-and the audit was turned into code and tests (327 tests with the graphics
-reuse, more with the bot and release branches; `ruff` clean).
+and the audit was turned into code and tests (454 tests, plus
+`ruff`, green on every branch).
 
 ## The window was narrower than the audit assumed
 
@@ -273,27 +282,33 @@ reviewer.
 
 ## How far is it?
 
-Weights are a judgement call, stated openly so they can be argued with.
+An earlier draft of this section weighted the areas and produced "≈ 45 %". That
+number was a guess dressed as arithmetic: the weights were invented, the
+graphics total ("≥ 13") is unknown, and the playthrough has no known length.
+It is removed. What can be measured is this:
 
-| Area | Done | Weight | Contribution |
-| --- | --- | --- | --- |
-| Text drafted | 12,740 / 12,740 | 30 % | 30 |
-| Text human-reviewed | 0 / 12,740 | 20 % | 0 |
-| Line width / reflow | every dialogue page that fits the standard box is now ≤ 208 px; 1,592 entries in other windows still clip, 816 of them move descriptions (see below) | 10 % | 7 |
-| Graphics | 2 of ≥13 known; tilesets/sprite fonts unassessed | 15 % | ~2 |
-| Native QA / playthrough | intro, menus, card, bag, help — a small slice of the game | 20 % | ~2 |
-| Packaging (patch, release notes, hardware test) | deterministic build, BPS patch verified, index written; no hardware test | 5 % | 4 |
-| **Total** | | | **≈ 45 %** |
+| Area | State | Evidence |
+| --- | --- | --- |
+| Text drafted | 12,741 / 12,741 | build reproduces byte for byte |
+| Text human-reviewed | 0 / 12,741 | every entry is `review: "ai"` |
+| Build | deterministic, 0 errors | two runs, same SHA-256; binary gates at zero |
+| Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
+| Graphics | 3 sheets / 4 labels proven; 9 candidates open | framebuffer + layer proof per label |
+| Bot playthrough | start → Viridian Forest, forced trainer beaten, level 11 | state chain, no savestate per action |
+| Text coverage seen in play | 364 / 12,741 entries (2.857 %) | 89 traces, union |
+| Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
+| Hardware test | none | — |
 
-Read it two ways:
+Read it as two independent statements:
 
-- **Machine-doable work: ~94 % done.** Extraction, translation, build, audit,
-  reflow and the two proven graphics are finished and reproducible.
-- **Release-quality German version: ~45 % done.** The missing half is human
-  review (the largest single block), graphics beyond the two proven ones, and
-  playing the game.
+- **The mechanical pipeline is finished and reproducible.** Extraction,
+  translation, build, audit, reflow and the proven graphics can be re-run on a
+  fresh machine and give the same bytes.
+- **This is not a release.** Human review is zero, nine graphics are untouched,
+  and nobody has played the German build to the end. Those are three separate
+  projects, not three percentages.
 
-The 12,740 translations being `review: "ai"` is not a formality: no German
+The 12,741 translations being `review: "ai"` is not a formality: no German
 player should see this build before a person has read it.
 
 ## Time: what was really saved
