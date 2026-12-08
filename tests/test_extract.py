@@ -67,6 +67,9 @@ def test_dedupes_identical_text_and_keeps_every_site():
     assert manifest["offset"] == 0x200
     assert len(manifest["sites"]) == 3
     assert {site["offset"] for site in manifest["sites"]} == {0x400, 0x404, 0x502}
+    # Each site names the copy its word points at, not the merged entry offset.
+    assert {site["offset"]: site["target"] for site in manifest["sites"]} == {0x400: 0x200, 0x404: 0x300,
+                                                                            0x502: 0x300}
 
 
 def test_strict_pcs_rejects_binary_and_incomplete_runs():

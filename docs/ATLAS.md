@@ -1,6 +1,6 @@
 # Atlas: one database for the whole pipeline (schema v0, draft)
 
-Status: **draft for review**, roadmap issue #112. Nothing in this document is implemented yet; the CLI and the importers follow in separate pull requests once the schema is agreed.
+Status: **schema v0, under review** (roadmap issue #112). Implemented in `glyphwerk.atlas` with the CLI `glyphwerk atlas init | import | query`; the open questions at the end are still open.
 
 ## Why
 
@@ -279,7 +279,7 @@ CREATE INDEX coverage_text ON coverage (text_id);
 CREATE INDEX operation_address ON operation (set_id, address);
 ```
 
-## Commands (next pull request)
+## Commands
 
 ```
 glyphwerk atlas init  ATLAS --project my-hack-de --name "My Hack DE" --target-language de [--base-game BPRE]
@@ -289,12 +289,36 @@ glyphwerk atlas import ATLAS operations ops.json [--position N]
 glyphwerk atlas import ATLAS jsonl      rows.jsonl                               # one {"table": ..., ...} per line
 glyphwerk atlas query  ATLAS --stats
 glyphwerk atlas query  ATLAS "SELECT status, count(*) FROM text GROUP BY status"   # read-only connection
+glyphwerk atlas check  ATLAS [--gendered-words words_de.txt]                      # rules 7 and 8, exit 1 on findings
 ```
 
-- `import catalog` takes the catalog and manifest written by `glyphwerk extract`: one `text` row per entry, one `pointer` row per site.
+- `import catalog` takes the catalog and manifest written by `glyphwerk extract`: one `text` row per entry, one `pointer` row per site. When extract merged identical texts, each site keeps the copy its word points at (`target` in the manifest site). A re-import only sets the class of `unknown` pointers; a reviewed class stays.
 - `import operations` takes any SHA-pinned operation file (see [Guarded release](GUARDED_RELEASE.md)). The input and output ROMs are linked when their hashes are registered.
-- `import jsonl` is the adapter for everything project-specific: a private script turns your own databases into JSON lines, and the atlas checks every row against the schema. A row names its ROM by `rom` (label or sha256) and its table by `table`.
+- `import jsonl` is the adapter for everything project-specific: a private script turns your own databases into JSON lines, and the atlas checks every row against the schema. A row names its ROM by `rom` (label or sha256) and its table by `table`. Raw foreign keys (`rom_id`, `text_id`, ...) are refused: references are resolved inside the named project only.
 - `query` opens the file read-only. `--stats` prints counts per table, text status per ROM, coverage per run and the last ten evidence rows.
+- `check` opens the file read-only. It lists reviewed or final spoken lines without speaker, speaker gender or tone (rule 7). With `init --player-gender-choice` and a word list for the target language, it also lists lines that address the player with a gendered word (rule 8). The word list is project data, one word per line; Glyphwerk ships none.
+
+Imports protect decisions: they never lower a text's status, never clear an AI mark, and never replace the target of a reviewed or final text (that is counted as a conflict). An AI target (`machine = 1`) never replaces a human target at all: it is filed as an open `suggestion` with `machine = 1` and counted as `kept_human`, so a batch run cannot overwrite people's work. Every import is one transaction: one bad row and nothing is written.
+
+### A query that pays off at once
+
+With the base game and the hack in one atlas, one statement shows how much of a hack still uses base-game text, and so how much an existing official translation could prefill:
+
+```sql
+SELECT count(*) AS hack_texts,
+       sum(EXISTS (SELECT 1 FROM text b WHERE b.rom_id = 1 AND b.source = h.source)) AS same_as_base
+FROM text h WHERE h.rom_id = 2;
+```
+
+On a 16 MB FireRed hack this gave 4,161 of 10,678 texts (39 %) word for word as in FireRed. On a 32 MB hack ported from one version to the next, 72 % of the new version's texts already had a translation in the old one.
+
+### Probes (no data in this repository)
+
+| ROM | Texts | Pointer sites | Time |
+|---|---|---|---|
+| FireRed (USA) 1.0 | 7,909 | 10,923 | under 2 s |
+| a FireRed hack, 16 MB | 10,678 | 16,166 | under 2 s |
+| a 32 MB hack, two versions, plus build chain, context, maps and symbols | 33,717 | 30,000+ | 14 s |
 
 ## What this replaces
 
