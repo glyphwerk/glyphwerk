@@ -46,6 +46,10 @@ body:
         - porter (tables, anchors, BPS wrapper, dex wrap)
         - gfx (LZ77, tiles)
         - bot
+        - atlas (shared database)
+        - workshop (hosted review)
+        - studio (local workshop)
+        - decompiler tooling
         - CLI
         - docs / profiles
         - not sure

@@ -16,6 +16,20 @@ body:
       description: What should Glyphwerk do? Command, function or gate behavior.
     validations:
       required: true
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Part of the pipeline
+      description: Helps us route it to the right lane of the roadmap.
+      options:
+        - Atlas (shared database)
+        - Workshop (hosted review)
+        - Studio (local workshop)
+        - Bot
+        - Decompiler tooling
+        - Community and onboarding
+        - Core tools (codec, ROM, gates, porter, graphics)
+        - Not sure
   - type: textarea
     id: test
     attributes:
