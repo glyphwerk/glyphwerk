@@ -43,7 +43,10 @@ class AtlasRunRecord:
 
 @dataclass(frozen=True)
 class CoverageSighting:
-    """Maps 1:1 to Atlas v0 ``coverage`` table (first sighting per ``(run, address)``)."""
+    """Maps 1:1 to Atlas v0 ``coverage`` table (first sighting per ``(run, address)``).
+
+    ``text_key`` stays on the bot side (logs, metrics); the atlas links the sighting to its text through
+    the address, so it is not written into the JSON line."""
 
     address: int
     seen_at: str
@@ -96,17 +99,16 @@ def build_atlas_jsonl_rows(
 
     for addr in sorted(seen_addrs):
         s = seen_addrs[addr]
-        cov_row: dict[str, Any] = {
+        # Readable references as ``atlas import jsonl`` resolves them: ``run`` is the run label and
+        # ``text_address`` links the sighting to the text at that address (``text_id``) when one exists.
+        rows.append({
             "table": "coverage",
             "rom": run.rom_sha256,
-            "run_label": run.label,
-            "address": addr,
+            "run": run.label,
+            "text_address": f"0x{addr:X}",
             "seen_at": s.seen_at,
             "map_key": s.map_key or None,
-        }
-        if s.text_key is not None:
-            cov_row["text_key"] = s.text_key
-        rows.append(cov_row)
+        })
 
     unique_seen = len(seen_addrs)
     pct = round(100.0 * unique_seen / catalog_total, 2) if (catalog_total and catalog_total > 0) else None

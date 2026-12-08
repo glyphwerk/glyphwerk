@@ -310,6 +310,36 @@ class TestBotLaneD(unittest.TestCase):
                 self.assertEqual(len(cov_rows), len(set(addrs)))
                 self.assertEqual(lines[-1]["table"], "evidence")
                 self.assertEqual(lines[-1]["result"], "green")
+                self.assertTrue(all(r["run"] == run.label and r["text_address"].startswith("0x") for r in cov_rows))
+
+    def test_atlas_bridge_rows_import_into_the_atlas(self) -> None:
+        try:
+            from glyphwerk.atlas import core as atlas
+        except ImportError:
+            self.skipTest("glyphwerk.atlas is not on this branch yet (#120)")
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as td:
+            rom = bytes(0x10000)
+            conn = atlas.init(Path(td) / "p.atlas", project="demo", name="Demo", target_language="de")
+            atlas.import_rom(conn, "demo", rom, label="EN 1.0", role="base")
+            conn.execute(
+                "INSERT INTO text (rom_id, address, key, source, status, machine, origin) "
+                "VALUES (1, 512, 'hello', 'Hello', 'untranslated', 0, 'manual')")
+            conn.commit()
+            run = AtlasRunRecord(rom_sha256=hashlib.sha256(rom).hexdigest(), label="bot-1", profile_id="demo",
+                                 started_at="2026-12-08T22:00:00Z", finished_at="2026-12-08T22:10:00Z")
+            metrics = JsonlAtlasSink(Path(td) / "out").write_run(
+                run, [CoverageSighting(address=0x200, seen_at="2026-12-08T22:01:00Z", map_key="1.2", text_key="hello"),
+                      CoverageSighting(address=0x220, seen_at="2026-12-08T22:02:00Z")], catalog_total=1)
+            lines = Path(metrics["output_path"]).read_text(encoding="utf-8").splitlines()
+            try:
+                counts = atlas.import_jsonl(conn, "demo", lines, source_name="bot-1")
+                rows = conn.execute("SELECT address, text_id FROM coverage ORDER BY address").fetchall()
+            finally:
+                conn.close()  # Windows cannot remove an open database file
+            self.assertEqual((counts["run"], counts["coverage"], counts["evidence"]), (1, 2, 1))
+            self.assertEqual([tuple(r) for r in rows], [(0x200, 1), (0x220, None)])
 
 
 if __name__ == "__main__":
