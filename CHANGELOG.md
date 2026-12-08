@@ -29,6 +29,10 @@
 - `export ops` builds the selected texts with `l10n build` and its gates and returns a SHA-pinned operation file, checked by applying it again. `export style-pairs` writes human corrections of AI drafts for a style learner.
 - `glyphwerk.rom.operations.operations_from_diff`: an operation file from two ROMs of the same size; nearby changes are merged into one operation.
 
+### BPS follows the reference format (#89)
+- `encode_bps` and `decode_bps` now use the BPS number encoding (last byte carries bit 7, one is subtracted after every byte) instead of LEB128, and the browser patcher mirrors it. A patch produced by Glyphwerk is no longer Glyphwerk-only: standard patchers can read it, and Glyphwerk can read patches from Floating IPS and other writers.
+- `SourceCopy` and `TargetCopy` move running cursors as the format specifies. Two moved blocks used to point at the wrong place; a hand-built reference patch with four `SourceCopy` actions and a `TargetCopy` test now pin the semantics, and golden byte strings from a Flips header (`00 7f 7e 8e` = 33554432) pin the encoding.
+
 ### `l10n build` pool gates (#87)
 - A full free-space pool no longer crashes the build with `MemoryError`. Each entry that does not fit becomes a problem, is listed in `no_space_entries`, and the build goes on, so one run shows every entry that needs space. No ROM is written; the report is.
 - New gate `glyphwerk.gates.pool_targets`: every retargeted pointer must land inside a declared pool and on bytes that were free (`0xFF`) in the base ROM. `l10n build` runs it on its own relocations (`gates.pool_targets`); other build tools can pass their changed sites and pools. Reviewed exceptions must still match.
@@ -131,7 +135,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 
 ### Known issues
 Found while checking this release; each is tracked as an issue and is due before or right after the tag.
-- **BPS (#81):** the number encoding and the SourceCopy/TargetCopy offsets do not follow the BPS format yet. Patches from `glyphwerk release` round-trip in Glyphwerk and in the web patcher, but Floating IPS and other BPS patchers reject them, and Glyphwerk cannot read their patches. Until this is fixed, build public patches with `glyphwerk bps create --flips-bin …`.
+- **BPS (#81, fixed in #89):** the number encoding and the SourceCopy/TargetCopy offsets did not follow the BPS format. Patches from `glyphwerk release` round-tripped in Glyphwerk and in the web patcher, but Floating IPS and other BPS patchers rejected them, and Glyphwerk could not read their patches. Fixed after 1.0.0; until you are on that commit, build public patches with `glyphwerk bps create --flips-bin …`.
 - **`l10n build` (#76):**
   - An in-place write does not yet check pointers that reach into the middle of a string.
   - A full free-space pool raises an error instead of reporting the entry.

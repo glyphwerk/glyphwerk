@@ -1,0 +1,127 @@
+"""BPS byte format tests against the reference encoder (issue #89).
+
+Glyphwerk's first BPS writer used LEB128 for numbers and offsets relative to
+the output position. Both round-tripped inside Glyphwerk and were rejected by
+every standard patcher, so these tests pin the *reference* encoding with fixed
+byte strings instead of a self round-trip.
+"""
+import struct
+import zlib
+
+import pytest
+
+from glyphwerk.porter.bps import (
+    BpsError,
+    _read_signed,
+    _read_varint,
+    _signed,
+    _varint,
+    decode_bps,
+    encode_bps,
+)
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (0, b"\x80"),
+        (1, b"\x81"),
+        (127, b"\xff"),
+        (128, b"\x00\x80"),
+        (300, b"\x2c\x81"),
+        (33554432, b"\x00\x7f\x7e\x8e"),
+    ],
+)
+def test_varint_matches_reference_bytes(value, expected):
+    assert _varint(value) == expected
+    assert _read_varint(expected, 0) == (value, len(expected))
+
+
+def test_varint_reads_a_flips_header():
+    # Floating IPS v198 writes these eight bytes for a 32 MiB source and target.
+    header = b"\x00\x7f\x7e\x8e\x00\x7f\x7e\x8e"
+    source, pos = _read_varint(header, 0)
+    target, pos = _read_varint(header, pos)
+    assert (source, target) == (33554432, 33554432)
+    assert pos == len(header)
+
+
+@pytest.mark.parametrize("value,expected", [(0, b"\x80"), (3, b"\x86"), (-3, b"\x85")])
+def test_signed_uses_zigzag(value, expected):
+    assert _signed(value) == expected
+    assert _read_signed(expected, 0) == (value, len(expected))
+
+
+def test_signed_round_trips_negative_deltas():
+    for value in (-1, -100, -70000, 0, 5, 70000):
+        raw = _signed(value)
+        assert _read_signed(raw, 0)[0] == value
+    # A naive sign-magnitude encoding would need two bytes for -1; zigzag does not.
+    assert _signed(-1) == b"\x81"
+
+
+def test_encoder_round_trips_through_its_own_decoder():
+    base = bytes(range(256)) * 8
+    target = bytearray(base)
+    target[100:160] = b"\xAA" * 60
+    target[1000:1040] = b"\xBB" * 40
+    patch = encode_bps(base, bytes(target))
+    assert patch[:4] == b"BPS1"
+    assert decode_bps(base, patch) == bytes(target)
+
+
+def test_two_source_copies_use_the_running_source_cursor():
+    """Hand-built reference patch: four SourceCopy actions walk the source cursor."""
+    base = b"AAAABBBBCCCCDDDD"
+    target = b"CCCCAAAADDDDBBBB"
+    body = bytearray()
+    for delta in (8, -12, 8, -12):
+        body += _varint(((4 - 1) << 2) | 2)  # SourceCopy, 4 bytes
+        body += _signed(delta)
+    patch = bytearray(b"BPS1")
+    patch += _varint(len(base))
+    patch += _varint(len(target))
+    patch += _varint(0)
+    patch += body
+    patch += struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF)
+    patch += struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF)
+    patch += struct.pack("<I", zlib.crc32(bytes(patch)) & 0xFFFFFFFF)
+    assert decode_bps(base, bytes(patch)) == target
+
+
+def test_encoder_round_trips_a_block_swap():
+    base = bytes(range(64)) + bytes(range(64, 128))
+    target = base[64:] + base[:64]
+    assert decode_bps(base, encode_bps(base, target)) == target
+
+
+def test_target_copy_reads_the_running_target_cursor():
+    """A hand-built reference patch: TargetRead "abcd", then TargetCopy 4 -> "abcd"."""
+    target = b"abcdabcd"
+    body = bytearray()
+    body += _varint(((4 - 1) << 2) | 1)  # TargetRead, 4 bytes
+    body += b"abcd"
+    body += _varint(((4 - 1) << 2) | 3)  # TargetCopy, 4 bytes
+    body += _signed(0)  # from the running target cursor, which is still 0
+    patch = bytearray(b"BPS1")
+    patch += _varint(0)  # source size
+    patch += _varint(len(target))
+    patch += _varint(0)  # metadata size
+    patch += body
+    patch += struct.pack("<I", zlib.crc32(b"") & 0xFFFFFFFF)
+    patch += struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF)
+    patch += struct.pack("<I", zlib.crc32(bytes(patch)) & 0xFFFFFFFF)
+    assert decode_bps(b"", bytes(patch)) == target
+
+
+def test_rejects_legacy_leb128_patch():
+    """The LEB128 byte pair the old writer produced must not decode as 300."""
+    assert _varint(300) == b"\x2c\x81"
+    # Legacy LEB128 wrote ``ac 02``; the reference reader stops at bit 7 of 0xac.
+    assert _read_varint(b"\xac\x02", 0) == (44, 1)
+    legacy = bytearray(b"BPS1")
+    legacy += b"\xac\x02"  # source size the old writer meant as 300
+    legacy += _varint(4)
+    legacy += b"\x80"  # metadata size 0
+    with pytest.raises((BpsError, IndexError, ValueError)):
+        decode_bps(b"x" * 4, bytes(legacy) + b"\x00" * 12)

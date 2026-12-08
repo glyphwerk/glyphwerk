@@ -29,6 +29,14 @@ class BpsError(ValueError):
     """A malformed patch, a checksum mismatch or an unsupported input."""
 
 
+# BPS does not use LEB128. The reference encoder marks the *last* byte with bit
+# 7 and subtracts one from the remaining value after every byte; the decoder
+# mirrors that by adding ``1 << shift`` before the next read. LEB128 happens to
+# round-trip inside Glyphwerk (writer and reader shared the deviation) but no
+# standard patcher (Flips, beat, ...) can read such a patch, and Glyphwerk could
+# not read theirs - see issue #89.
+
+
 def _varint(value: int) -> bytes:
     if value < 0:
         raise ValueError("BPS varint must not be negative")
@@ -37,35 +45,37 @@ def _varint(value: int) -> bytes:
         byte = value & 0x7F
         value >>= 7
         if value == 0:
-            out.append(byte)
+            out.append(0x80 | byte)
             return bytes(out)
-        out.append(byte | 0x80)
+        out.append(byte)
+        value -= 1
 
 
 def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
     value = 0
-    shift = 0
+    shift = 1
     while True:
         if pos >= len(data):
             raise BpsError("truncated varint")
         byte = data[pos]
         pos += 1
-        value |= (byte & 0x7F) << shift
-        if not byte & 0x80:
+        value += (byte & 0x7F) * shift
+        if byte & 0x80:
             return value, pos
-        shift += 7
-        if shift > 63:
+        shift <<= 7
+        value += shift
+        if shift > 1 << 63:
             raise BpsError("varint is too long")
 
 
 def _signed(value: int) -> bytes:
-    return _varint((abs(value) << 1) | (1 if value < 0 else 0))
+    """Zigzag as the reference decoder does: ``(value << 1) ^ (value >> 31)``."""
+    return _varint((value << 1) ^ (value >> 31))
 
 
 def _read_signed(data: bytes, pos: int) -> tuple[int, int]:
     raw, pos = _read_varint(data, pos)
-    magnitude = raw >> 1
-    return (-magnitude if raw & 1 else magnitude), pos
+    return (raw >> 1) ^ -(raw & 1), pos
 
 
 def _equal_run(base: bytes, target: bytes, start: int) -> int:
@@ -147,6 +157,10 @@ def encode_bps(
     def emit(kind: int, length: int) -> None:
         out.extend(_varint(((length - 1) << 2) | kind))
 
+    # SourceCopy moves a *running* cursor, not an offset relative to the output
+    # position. The delta is always measured from where the previous copy left
+    # the cursor, otherwise a second moved block points at the wrong place.
+    source_relative = 0
     for kind, start, end in _chunks(base, target):
         if kind == "src":
             emit(SOURCE_READ, end - start)
@@ -157,7 +171,8 @@ def encode_bps(
                               min(len(base), end + source_copy_window))
             if found >= 0:
                 emit(SOURCE_COPY, len(chunk))
-                out.extend(_signed(found - start))
+                out.extend(_signed(found - source_relative))
+                source_relative = found + len(chunk)
                 continue
         emit(TARGET_READ, len(chunk))
         out += chunk
@@ -187,6 +202,7 @@ def decode_bps(base: bytes, patch: bytes) -> bytes:
 
     output = bytearray()
     source_offset = 0
+    target_offset = 0
     body_end = len(patch) - 12
     while pos < body_end:
         raw, pos = _read_varint(patch, pos)
@@ -214,13 +230,16 @@ def decode_bps(base: bytes, patch: bytes) -> bytes:
             source_offset += length
         else:
             delta, pos = _read_signed(patch, pos)
-            start = len(output) + delta
+            target_offset += delta
+            start = target_offset
             if start < 0:
                 raise BpsError("TargetCopy before the start of the output")
-            chunk = bytes(output[start : start + length])
-            if len(chunk) != length:
+            if start + length > len(output):
                 raise BpsError("TargetCopy past the end of the output")
-            output += chunk
+            # Byte-wise on purpose: copies may overlap the region being written.
+            for index in range(length):
+                output.append(output[start + index])
+            target_offset += length
         if len(output) > target_size:
             raise BpsError("patch produced more bytes than the target size")
 

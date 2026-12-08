@@ -27,15 +27,18 @@ export function crc32(bytes) {
 }
 
 function readVarint(data, pos) {
+  // BPS marks the last byte with bit 7 and adds 1 << shift after every
+  // non-final byte. This is not LEB128; see issue #89.
   let value = 0;
-  let shift = 0;
+  let shift = 1;
   for (;;) {
     if (pos >= data.length) throw new Error("truncated BPS varint");
     const byte = data[pos++];
-    value += (byte & 0x7f) * 2 ** shift;
-    if ((byte & 0x80) === 0) return [value, pos];
-    shift += 7;
-    if (shift > 53) throw new Error("BPS varint is too long");
+    value += (byte & 0x7f) * shift;
+    if (byte & 0x80) return [value, pos];
+    shift *= 128;
+    value += shift;
+    if (shift > 2 ** 53) throw new Error("BPS varint is too long");
   }
 }
 
@@ -83,6 +86,7 @@ export function applyBps(base, patch) {
   let outPos = 0;
   let pos = header.bodyStart;
   let sourceOffset = 0;
+  let targetOffset = 0;
   const bodyEnd = patch.length - 12;
 
   while (pos < bodyEnd) {
@@ -110,9 +114,11 @@ export function applyBps(base, patch) {
       const [rawDelta, after] = readVarint(patch, pos);
       pos = after;
       const delta = rawDelta & 1 ? -(rawDelta >>> 1) : rawDelta >>> 1;
-      const start = outPos + delta;
+      targetOffset += delta;
+      const start = targetOffset;
       if (start < 0) throw new Error("TargetCopy vor dem Anfang der Ausgabe.");
       for (let i = 0; i < length; i++) output[outPos + i] = output[start + i];
+      targetOffset += length;
       outPos += length;
     }
   }
