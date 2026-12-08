@@ -16,6 +16,8 @@ The atlas is a single SQLite file per project. The workshop, the local studio, t
 4. **Every row belongs to exactly one ROM** (or one project, for evidence). The same line in two ROM versions is two rows, joined by `text_link`.
 5. **AI drafts stay marked.** `machine = 1` on a text or suggestion is cleared only by a human action (review or vote), never by an import.
 6. **Append, don't rewrite history.** Runs, coverage, evidence and votes are only added. Texts and pointers are updated in place, and each import run leaves an `evidence` row that says what it changed.
+7. **Speaker, speaker gender and tone are required before review.** Imports may leave them empty. A line that is spoken (`context.event` is not `sign` or `menu`) only moves to `reviewed` once its context names `speaker`, `speaker_gender` and `tone`. Translators need them for forms of address, gender agreement and register.
+8. **Pronoun lock.** When the player picks a gender (`project.player_gender_choice = 1`), a line that addresses or describes the player (`context.addresses_player = 1`) must not use a gendered word for the player; it uses the game's placeholder or a neutral wording. A gate reports every such line that does.
 
 ## Entities
 
@@ -36,7 +38,7 @@ project ─┬─ rom ─┬─ text ─┬─ context
 | `project` | a translation project (hack + target language) | `atlas init` | everyone |
 | `rom` | a ROM file, by hash: base, build, candidate or release | `atlas import rom` | everyone |
 | `text` | one string at one address, with source, target and status | catalog / operations import, workshop | workshop, studio, build, gates, bot |
-| `context` | where a string appears: map, place, event, speaker | script analysis, context index | workshop (shown next to the line), AI drafts |
+| `context` | where a string appears: map, place, event, speaker, speaker gender, tone, whether it addresses the player | script analysis, context index | workshop (shown next to the line), AI drafts |
 | `suggestion`, `vote` | a proposed target text and the votes on it | workshop online, studio | workshop, export |
 | `text_link` | the same string in another ROM version | porter (`anchor_match`) | workshop, port builds |
 | `pointer` | one pointer site and its target, with a class | `extract` manifest, pointer scan, decompile | gates, relocation, build |
@@ -64,7 +66,9 @@ CREATE TABLE project (
   base_game       TEXT,                        -- game code of the base ROM, e.g. 'BPRE'
   source_language TEXT NOT NULL DEFAULT 'en',
   target_language TEXT NOT NULL,
-  profile         TEXT                         -- game profile id or path
+  profile         TEXT,                        -- game profile id or path
+  player_gender_choice INTEGER NOT NULL DEFAULT 0 CHECK (player_gender_choice IN (0, 1))
+                                               -- 1 = the player picks a gender; see rule 8
 );
 
 CREATE TABLE rom (
@@ -112,7 +116,10 @@ CREATE TABLE context (
   place   TEXT,                                -- human-readable place name
   event   TEXT,                                -- 'person', 'sign', 'trigger', 'battle', 'menu', ...
   speaker TEXT,
-  note    TEXT,                                -- tone, age, atmosphere: hints for translators
+  speaker_gender TEXT CHECK (speaker_gender IN ('female', 'male', 'neutral', 'unknown')),
+  tone    TEXT,                                -- register, e.g. 'friendly', 'formal', 'mysterious', 'menacing'
+  addresses_player INTEGER CHECK (addresses_player IN (0, 1)),
+  note    TEXT,                                -- age, role, atmosphere: further hints for translators
   origin  TEXT NOT NULL                        -- 'script', 'manual', 'index'
 );
 
