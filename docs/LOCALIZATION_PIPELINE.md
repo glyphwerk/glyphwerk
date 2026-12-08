@@ -103,8 +103,10 @@ The policy is **in-place first, relocate only what grew**:
 | Target is longer | One shared stream per catalog entry is allocated in a free ROM region; every safe pointer site of every copy is retargeted to it. |
 | Copy bytes differ from the catalog `source` | The build stops with a problem instead of overwriting a neighbour. |
 | Pointer site is in the ROM header, a detected table-base literal or an LZ77 graphic block | The site is skipped and counted (`relocated_sites_skipped`); a grown entry with no safe site is an error. |
+| The free-space pool cannot fit a grown entry | The entry becomes a problem (`<id>: no free space for N bytes`) and is listed in `no_space_entries`. The build goes on with the other entries, so one run shows every entry that needs space; no ROM is written, the report is. |
+| A retargeted pointer lands outside the pools found at the start, or on bytes that were not `0xFF` in the base ROM | The `pool_targets` gate reports it (`outside_pool`, `not_free`). `glyphwerk.gates.pool_targets` can also check builds made with other tools: pass the changed sites (`changed_pointer_sites` finds aligned ones) and the declared pools; reviewed exceptions that no longer match are findings too. |
 
-Manifest budgets such as `max_bytes` or `inplace_budget` are **not** trusted for writes: for merged duplicate strings they can come from a larger copy and reach into the next string. Only the encoded source length is used. Every changed entry is read back byte for byte afterwards, and `gfx_pointers` and `rom_header` run as binary gates.
+Manifest budgets such as `max_bytes` or `inplace_budget` are **not** trusted for writes: for merged duplicate strings they can come from a larger copy and reach into the next string. Only the encoded source length is used. Every changed entry is read back byte for byte afterwards, and `gfx_pointers`, `rom_header` and `pool_targets` run as binary gates.
 
 The report is deterministic JSON: input/output SHA-256, per-category counts, allocator bytes, relocation destinations, skipped sites, table-base findings and the problem list. Two builds from the same input produce the same output hash.
 

@@ -514,6 +514,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             "counts": report["counts"],
             "allocator": report["allocator"],
             "gates": report["gates"],
+            "no_space_entries": len(report["no_space_entries"]),
             "problems": len(result.problems),
             "output_sha256": report["output_sha256"],
         }, ensure_ascii=False))

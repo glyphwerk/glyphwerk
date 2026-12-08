@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 from glyphwerk.codec.pcs import TERMINATOR, encode
 from glyphwerk.gates.gfx_pointers import check_gfx_pointers
+from glyphwerk.gates.pool_targets import check_pool_targets
 from glyphwerk.gates.rom_header import check_rom_header_pointers
 from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
 from glyphwerk.rom.table_guard import detect_table_base_literals
@@ -95,6 +96,7 @@ def build_rom(
         "relocated_sites_skipped": 0,
         "relocated_bytes": 0,
         "relocation_skipped_entries": 0,
+        "no_space_entries": 0,
     })
 
     if manifest_sha_check and manifest.get("rom_sha256") and manifest["rom_sha256"] != _sha256(base):
@@ -198,6 +200,8 @@ def build_rom(
     # 2. One shared relocated stream per grown entry; retarget safe sites only.
     allocator = PoolAllocator(base, min_run=min_run, reserved_ranges=gfx_locks)
     free_at_start = allocator.free_bytes
+    pools_at_start = [(start, end) for start, end in allocator.blocks]
+    no_space: list[dict] = []
     site_offsets = sorted(
         {
             site["offset"]
@@ -230,7 +234,14 @@ def build_rom(
             counts["relocation_skipped_entries"] += 1
             problems.append(f"{item['id']}: grew but has no mutable pointer site")
             continue
-        destination = allocator.alloc(len(item["target"]))
+        try:
+            destination = allocator.alloc(len(item["target"]))
+        except MemoryError:
+            # A full pool is a finding for this entry, not a crash: the run goes on so
+            # one build lists every entry that needs space (#87). No ROM is written.
+            no_space.append({"entry": item["id"], "bytes": len(item["target"])})
+            problems.append(f"{item['id']}: no free space for {len(item['target'])} bytes")
+            continue
         patched[destination : destination + len(item["target"])] = item["target"]
         new_word = ROM_BASE + destination
         for site_offset in mutable:
@@ -271,8 +282,18 @@ def build_rom(
                 problems.append(f"{item['id']}: site 0x{site_offset:X} not retargeted")
 
     # 4. Binary gates.
-    gate_counts: dict[str, int] = {"gfx_pointers": 0, "rom_header": 0}
+    counts["no_space_entries"] = len(no_space)
+    gate_counts: dict[str, int] = {"gfx_pointers": 0, "rom_header": 0, "pool_targets": 0}
     if gates:
+        pool_findings = check_pool_targets(
+            base,
+            patched,
+            [site for relocation in relocations.values() for site in relocation["sites_updated"]],
+            pools_at_start,
+        )
+        gate_counts["pool_targets"] = len(pool_findings)
+        for finding in pool_findings:
+            problems.append(f"pool target {finding.reason} at 0x{finding.site:X} -> 0x{finding.target:X}")
         gfx_findings = check_gfx_pointers(base, patched)
         header_findings = check_rom_header_pointers(base, patched)
         gate_counts["gfx_pointers"] = len(gfx_findings)
@@ -297,6 +318,7 @@ def build_rom(
         },
         "table_base_sites": {f"0x{offset:X}": reason for offset, reason in sorted(table_bases.items())},
         "skipped_entries": skipped_entries,
+        "no_space_entries": no_space,
         "gates": gate_counts,
         "problems": problems,
         "relocations": {
