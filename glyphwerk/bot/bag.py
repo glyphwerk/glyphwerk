@@ -1,23 +1,38 @@
-"""Read the bag pockets out of an EWRAM dump.
+"""Read the bag pockets and the wallet out of an EWRAM dump.
 
 The party reader (:mod:`glyphwerk.bot.party`) answers "what is in the team";
-the bot also has to answer "what can I use and what should I buy". Both live
-in ``SaveBlock1``. The party sits at a fixed EWRAM address, the bag does not:
-``SaveBlock1`` is allocated at runtime, so the pocket is reached through the
-pointer in IWRAM (``live.SAVE_BLOCK1_POINTER``) and an offset inside that
-block.
+the bot also has to answer "what can I use and what should I buy". The bag
+lives in ``SaveBlock1``. ``SaveBlock1`` is allocated at runtime, so a pocket is
+reached through the pointer in IWRAM (``live.SAVE_BLOCK1_POINTER``) plus a
+fixed struct offset.
 
-FireRed/CFRU store every pocket as a fixed array of ``4``-byte slots::
+Radical Red 4.1 (FireRed/CFRU) stores each pocket as a fixed array of ``4``
+byte slots::
 
     u16 itemId;   // 0 marks the end of the pocket
     u16 quantity;
 
-``SaveBlock1 + 0x298`` is the Items pocket with 30 slots. Measured on Radical
-Red 4.1: the bag screen showed exactly one item ("Big Nugget" x1) and the dump
-held exactly one populated slot (``id 13``, ``quantity 1``) followed by 29
-empty ones. Item *names* are not shipped with this module on purpose - the
-reader reports ids and quantities only, the same way the party reader reports
-species and move ids. The tests build small synthetic buffers.
+The offsets below were measured on the running game, not copied from a
+decompilation, and each was checked against what the bag screen shows:
+
+====================  ========  =========================================
+pocket                offset    screen check
+====================  ========  =========================================
+PC items (not bag)    ``0x298`` Big Nugget x1 (the PC box, *not* the bag)
+key items             ``0x16CFC`` Teachy TV, Berry Pouch, Exp. Share,
+                                 Stat Scanner - all x1
+Poké Balls            ``0x16E28`` Poké Ball x29, Premier Ball x1
+money                 ``0x290``  u32, matched every purchase and sale
+====================  ========  =========================================
+
+``0x298`` is the trap this module used to fall into: it *looks* like a bag
+pocket because it holds one item, but the bag screen is empty for that tab and
+the slot belongs to the PC. Reading it would have told the bot it owned an item
+it could not use in battle.
+
+Item *names* are not shipped with this module on purpose - the reader reports
+ids and quantities only, the same way the party reader reports species and move
+ids. The tests build small synthetic buffers.
 """
 from __future__ import annotations
 
@@ -33,7 +48,13 @@ from glyphwerk.bot.live import (
 )
 
 #: Measured on Radical Red 4.1 (FireRed/CFRU), relative to ``SaveBlock1``.
-ITEMS_POCKET_OFFSET = 0x298
+PC_ITEMS_OFFSET = 0x0298
+KEY_ITEMS_OFFSET = 0x16CFC
+POKE_BALLS_OFFSET = 0x16E28
+MONEY_OFFSET = 0x0290
+
+#: Pockets are read with the bag's maximum slot count; the ``0`` id still ends
+#: the list early, so a smaller pocket costs nothing.
 POCKET_SLOTS = 30
 SLOT_SIZE = 4
 
@@ -50,17 +71,17 @@ class ItemSlot:
     quantity: int
 
 
-def read_items(
+def read_pocket(
     ewram: bytes,
     *,
     save_block1: int,
-    offset: int = ITEMS_POCKET_OFFSET,
+    offset: int,
     slots: int = POCKET_SLOTS,
 ) -> list[ItemSlot]:
-    """Return every populated slot of the Items pocket in ``ewram``.
+    """Return every populated slot of one pocket in ``ewram``.
 
     ``save_block1`` is the runtime address of ``SaveBlock1`` (read it from
-    IWRAM, or pass :func:`read_items_from_dump` a whole dump). An empty pocket
+    IWRAM, or pass :func:`read_pocket_from_dump` a whole dump). An empty pocket
     is not an error: its first slot has a zero id.
     """
     if slots < 1:
@@ -86,23 +107,36 @@ def read_items(
     return items
 
 
-def read_items_from_dump(
-    dump: MemoryDump,
+def read_items(
+    ewram: bytes,
     *,
-    save_block1_pointer: int = SAVE_BLOCK1_POINTER,
-    offset: int = ITEMS_POCKET_OFFSET,
+    save_block1: int,
+    offset: int = KEY_ITEMS_OFFSET,
     slots: int = POCKET_SLOTS,
 ) -> list[ItemSlot]:
-    """Return the Items pocket of a three-buffer dump.
+    """Return the key-items pocket (bag tab "Basisitems")."""
+    return read_pocket(
+        ewram, save_block1=save_block1, offset=offset, slots=slots
+    )
 
-    The IWRAM slot is validated first: a null slot means the overworld has not
-    been loaded yet, and a non-EWRAM value means the game moved
-    ``SaveBlock1``. Both are reported instead of being read as garbage.
-    """
-    slot = save_block1_pointer - IWRAM_BASE
+
+def read_pokeballs(
+    ewram: bytes,
+    *,
+    save_block1: int,
+    slots: int = POCKET_SLOTS,
+) -> list[ItemSlot]:
+    """Return the Poké Balls pocket (bag tab "Pokébälle")."""
+    return read_pocket(
+        ewram, save_block1=save_block1, offset=POKE_BALLS_OFFSET, slots=slots
+    )
+
+
+def _save_block1(dump: MemoryDump, pointer_slot: int) -> int:
+    slot = pointer_slot - IWRAM_BASE
     if slot < 0 or slot + 4 > len(dump.iwram):
         raise DumpError(
-            f"SaveBlock1 pointer {save_block1_pointer:#010X} is outside IWRAM"
+            f"SaveBlock1 pointer {pointer_slot:#010X} is outside IWRAM"
         )
     save_block1 = struct.unpack_from("<I", dump.iwram, slot)[0]
     if save_block1 == 0:
@@ -111,6 +145,68 @@ def read_items_from_dump(
         raise DumpError(
             f"SaveBlock1 {save_block1:#010X} is outside the EWRAM dump"
         )
-    return read_items(
-        dump.ewram, save_block1=save_block1, offset=offset, slots=slots
+    return save_block1
+
+
+def read_pocket_from_dump(
+    dump: MemoryDump,
+    *,
+    offset: int,
+    slots: int = POCKET_SLOTS,
+    save_block1_pointer: int = SAVE_BLOCK1_POINTER,
+) -> list[ItemSlot]:
+    """Return one pocket from a three-buffer dump."""
+    return read_pocket(
+        dump.ewram,
+        save_block1=_save_block1(dump, save_block1_pointer),
+        offset=offset,
+        slots=slots,
+    )
+
+
+def read_items_from_dump(
+    dump: MemoryDump,
+    *,
+    save_block1_pointer: int = SAVE_BLOCK1_POINTER,
+) -> list[ItemSlot]:
+    """Return the key-items pocket of a three-buffer dump."""
+    return read_pocket_from_dump(
+        dump, offset=KEY_ITEMS_OFFSET, save_block1_pointer=save_block1_pointer
+    )
+
+
+def read_pokeballs_from_dump(
+    dump: MemoryDump,
+    *,
+    save_block1_pointer: int = SAVE_BLOCK1_POINTER,
+) -> list[ItemSlot]:
+    """Return the Poké Balls pocket of a three-buffer dump."""
+    return read_pocket_from_dump(
+        dump, offset=POKE_BALLS_OFFSET, save_block1_pointer=save_block1_pointer
+    )
+
+
+def read_money(
+    ewram: bytes,
+    *,
+    save_block1: int,
+) -> int:
+    """Return the wallet (``SaveBlock1 + 0x290``) as an unsigned 32-bit value."""
+    start = save_block1 + MONEY_OFFSET - EWRAM_BASE
+    if start < 0 or start + 4 > len(ewram):
+        raise DumpError(
+            f"money slot 0x{save_block1 + MONEY_OFFSET:08X} is outside the "
+            f"{len(ewram)}-byte EWRAM dump"
+        )
+    return struct.unpack_from("<I", ewram, start)[0]
+
+
+def read_money_from_dump(
+    dump: MemoryDump,
+    *,
+    save_block1_pointer: int = SAVE_BLOCK1_POINTER,
+) -> int:
+    """Return the wallet from a three-buffer dump."""
+    return read_money(
+        dump.ewram, save_block1=_save_block1(dump, save_block1_pointer)
     )
