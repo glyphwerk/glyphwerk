@@ -2,8 +2,10 @@
 
 from glyphwerk.rom.byte_scan import find_free_runs, read_pcs_at, scan_bytes
 from glyphwerk.rom.pointers import (
+    AlignedPointerIndex,
     PointerBlocklist,
     find_aligned_pointers,
+    find_aligned_pointers_bulk,
     find_all_pointers,
     find_unaligned_xse_pointers,
 )
@@ -17,17 +19,19 @@ from glyphwerk.rom.relocate import (
 from glyphwerk.rom.table_guard import detect_table_base_literals
 
 __all__ = [
-    "find_free_runs",
-    "read_pcs_at",
-    "scan_bytes",
+    "AlignedPointerIndex",
     "PointerBlocklist",
-    "find_aligned_pointers",
-    "find_unaligned_xse_pointers",
-    "find_all_pointers",
     "PoolAllocator",
-    "lz77_stream_length",
-    "graphic_lock_ranges",
-    "write_inplace",
-    "relocate_string",
     "detect_table_base_literals",
+    "find_aligned_pointers",
+    "find_aligned_pointers_bulk",
+    "find_all_pointers",
+    "find_free_runs",
+    "find_unaligned_xse_pointers",
+    "graphic_lock_ranges",
+    "lz77_stream_length",
+    "read_pcs_at",
+    "relocate_string",
+    "scan_bytes",
+    "write_inplace",
 ]
