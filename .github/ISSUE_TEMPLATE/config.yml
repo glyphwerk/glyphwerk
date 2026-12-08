@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Questions and chat (English or German)
-    url: https://discord.gg/fSkhHppgcv
-    about: Ask about using Glyphwerk in your own translation project.
+  - name: Questions and chat (Glyphwerk International on Discord)
+    url: https://discord.gg/f57UWx5xPc
+    about: Ask about using Glyphwerk in your own translation project, in any language.
   - name: Security issue
     url: https://github.com/glyphwerk/glyphwerk/blob/main/SECURITY.md
     about: Please report security problems privately as described in SECURITY.md.

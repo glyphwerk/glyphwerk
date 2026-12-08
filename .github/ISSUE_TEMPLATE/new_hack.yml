@@ -1,0 +1,76 @@
+name: New hack translation project
+description: Bring a ROM hack translation project into Glyphwerk (workshop slot, Discord area, team)
+labels: ["community", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Glyphwerk hosts translation projects for GBA ROM hacks: a slot in the review workshop, an area on the
+        Glyphwerk International Discord and the shared tooling. Every project needs the original authors' blessing
+        and a lead who answers for it. **Please do not attach ROMs, patches, save files or game text dumps.**
+        For a purely technical game profile, use the "Game or ROM hack profile" form instead.
+  - type: input
+    id: hack
+    attributes:
+      label: ROM hack and version
+      placeholder: "e.g. a FireRed-based hack 2.1"
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Public project page
+      description: Where the hack itself is published (forum thread, website or repository).
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Target language(s)
+      placeholder: "e.g. German, French"
+    validations:
+      required: true
+  - type: dropdown
+    id: permission
+    attributes:
+      label: Permission from the hack's authors
+      options:
+        - Yes, in writing (link or screenshot below)
+        - Asked, no answer yet
+        - Not asked yet
+    validations:
+      required: true
+  - type: textarea
+    id: team
+    attributes:
+      label: Lead and team
+      description: Who leads the project and who already helps (Discord or GitHub names). Which roles are still missing?
+    validations:
+      required: true
+  - type: dropdown
+    id: state
+    attributes:
+      label: Current state
+      options:
+        - Idea, nothing translated yet
+        - Started with other tools
+        - Large parts translated, needs review and checks
+    validations:
+      required: true
+  - type: checkboxes
+    id: needs
+    attributes:
+      label: What do you need from Glyphwerk?
+      options:
+        - label: Workshop slot for human review
+        - label: Discord area on Glyphwerk International
+        - label: Game profile and automated checks
+        - label: Graphics with text
+        - label: Bot runs for coverage
+  - type: checkboxes
+    id: data
+    attributes:
+      label: Game data
+      options:
+        - label: This issue contains no ROMs, patches, saves or game text dumps
+          required: true
