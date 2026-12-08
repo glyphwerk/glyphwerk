@@ -130,13 +130,16 @@ CREATE TABLE suggestion (
   author     TEXT NOT NULL,                    -- handle, never an e-mail address
   machine    INTEGER NOT NULL DEFAULT 0 CHECK (machine IN (0, 1)),
   state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'accepted', 'rejected', 'withdrawn')),
-  created_at TEXT NOT NULL                     -- ISO 8601, UTC
+  created_at TEXT NOT NULL,                    -- ISO 8601, UTC
+  decided_by TEXT,                             -- handle that accepted or rejected it (vote result or editor)
+  decided_at TEXT
 );
 
 CREATE TABLE vote (
   suggestion_id INTEGER NOT NULL REFERENCES suggestion(id),
   voter         TEXT NOT NULL,
   value         INTEGER NOT NULL CHECK (value IN (-1, 1)),
+  weight        INTEGER NOT NULL DEFAULT 1 CHECK (weight IN (1, 2)),  -- 2 = reviewer role at voting time
   created_at    TEXT NOT NULL,
   PRIMARY KEY (suggestion_id, voter)
 );
