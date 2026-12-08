@@ -140,6 +140,22 @@ def test_cli_writes_catalog_and_manifest(tmp_path, synthetic_rom):
     assert data["pointer_targets"] > 0
 
 
+def test_cli_creates_missing_output_directories(tmp_path, synthetic_rom):
+    """A fresh --out directory must not fail after the ROM was parsed."""
+    rom_path = tmp_path / "synthetic.gba"
+    rom = bytearray(synthetic_rom.rom)
+    rom[0x2FFF] = 0xFF
+    rom_path.write_bytes(rom)
+    out = tmp_path / "fresh" / "nested" / "catalog.json"
+    manifest = tmp_path / "fresh" / "nested" / "manifest.json"
+
+    assert main(["extract", str(rom_path), "--out", str(out), "--manifest", str(manifest),
+                 "--min-offset", "0x3000"]) == 0
+
+    assert json.loads(out.read_text(encoding="utf-8"))["entries"]
+    assert json.loads(manifest.read_text(encoding="utf-8"))["pointer_targets"] > 0
+
+
 def test_slot_budget_claims_zero_padding_up_to_next_string():
     rom = bytearray(0x1000)
     rom[0x1FF] = 0xFF
