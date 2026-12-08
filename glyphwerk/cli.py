@@ -645,6 +645,46 @@ def _cmd_ai(args: argparse.Namespace) -> int:
     return int(bool(result.rejected))
 
 
+def _cmd_atlas(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from glyphwerk import atlas
+
+    try:
+        if args.action == "init":
+            atlas.init(args.atlas, project=args.project, name=args.name or args.project,
+                       target_language=args.target_language, source_language=args.source_language,
+                       base_game=args.base_game, profile=args.profile).close()
+            print(f"[atlas] created {args.atlas} (schema {atlas.SCHEMA_VERSION}, project {args.project})")
+            return 0
+        if args.action == "query":
+            conn = atlas.connect(args.atlas, readonly=True)
+            result = atlas.stats(conn) if args.stats or not args.sql else atlas.query(conn, args.sql)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        conn = atlas.connect(args.atlas)
+        project = atlas.project_id(conn, args.project_ref)
+        kind, path = args.kind, Path(args.file)
+        if kind == "rom":
+            rid = atlas.import_rom(conn, project, path.read_bytes(), label=args.label, role=args.role,
+                                   parent=args.parent, source_name=path.name)
+            result = {"rom_id": rid, "label": args.label}
+        elif kind == "catalog":
+            manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8")) if args.manifest else None
+            result = atlas.import_catalog(conn, project, args.rom, json.loads(path.read_text(encoding="utf-8")),
+                                          manifest, origin=args.origin)
+        elif kind == "operations":
+            result = atlas.import_operations(conn, project, path.read_bytes(), name=path.name, position=args.position)
+        else:
+            with path.open(encoding="utf-8") as handle:
+                result = atlas.import_jsonl(conn, project, handle, source_name=path.name)
+        print(f"[atlas] import {kind} {path.name}: {json.dumps(result, sort_keys=True)}")
+        return 0
+    except (atlas.AtlasError, OSError, json.JSONDecodeError, sqlite3.Error) as exc:
+        print(f"[atlas] ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_gfx(args: argparse.Namespace) -> int:
     from glyphwerk.gfx import asset as gfx_asset
     from glyphwerk.gfx.png import IndexedImage, read_png, write_png
@@ -1037,6 +1077,35 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--style", help="suggest: team style rules JSON; in the prompt, and one redraft on style hints")
     pa.set_defaults(func=_cmd_ai)
 
+    pat = sub.add_parser("atlas", help="One SQLite database per project: init, import, query (docs/ATLAS.md)")
+    pat_sub = pat.add_subparsers(dest="action", required=True)
+    pai = pat_sub.add_parser("init", help="Create a new atlas file with one project")
+    pai.add_argument("atlas", help="atlas file to create (never overwritten)")
+    pai.add_argument("--project", required=True, help="project slug, e.g. my-hack-de")
+    pai.add_argument("--name", help="display name (default: the slug)")
+    pai.add_argument("--target-language", required=True, help="target language code, e.g. de")
+    pai.add_argument("--source-language", default="en", help="source language code (default en)")
+    pai.add_argument("--base-game", help="game code of the base ROM, e.g. BPRE")
+    pai.add_argument("--profile", help="game profile id or path")
+    paim = pat_sub.add_parser("import", help="Import a ROM (hash only), catalog, operation file or JSON lines")
+    paim.add_argument("atlas")
+    paim.add_argument("kind", choices=["rom", "catalog", "operations", "jsonl"])
+    paim.add_argument("file", help="ROM, catalog JSON, operation file JSON or JSONL file")
+    paim.add_argument("--project", dest="project_ref", help="project slug (default: the only project)")
+    paim.add_argument("--label", help="rom: label such as 'EN 1.0'")
+    paim.add_argument("--role", choices=["base", "build", "candidate", "release"], default="base",
+                      help="rom: role (default base)")
+    paim.add_argument("--parent", help="rom: label or hash of the ROM this one was built from")
+    paim.add_argument("--rom", help="catalog: label or hash of the ROM the catalog was extracted from")
+    paim.add_argument("--manifest", help="catalog: extract manifest with offsets and pointer sites")
+    paim.add_argument("--origin", default="catalog", help="catalog: origin written to each text (default catalog)")
+    paim.add_argument("--position", type=int, help="operations: position in the build chain")
+    paq = pat_sub.add_parser("query", help="Read-only: statistics or one SQL statement as JSON")
+    paq.add_argument("atlas")
+    paq.add_argument("sql", nargs="?", help="SQL to run on a read-only connection")
+    paq.add_argument("--stats", action="store_true", help="counts, text status per ROM, coverage, last evidence")
+    pat.set_defaults(func=_cmd_atlas)
+
     return p
 
 
@@ -1051,6 +1120,10 @@ def main(argv: list[str] | None = None) -> int:
                   "build": ["catalog", "rom", "manifest", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"l10n {args.action} needs --{' --'.join(missing).replace('_', '-')}")
+    if args.cmd == "atlas" and args.action == "import":
+        needed = {"rom": ["label"], "catalog": ["rom"]}.get(args.kind, [])
+        if missing := [name for name in needed if not getattr(args, name)]:
+            parser.error(f"atlas import {args.kind} needs --{' --'.join(missing)}")
     if args.cmd == "extract":
         needed = ["rom", "out"]
         if missing := [name for name in needed if not getattr(args, name)]:
