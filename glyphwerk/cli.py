@@ -685,6 +685,43 @@ def _cmd_atlas(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_studio(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from glyphwerk import glossary as glossary_mod
+    from glyphwerk import review, studio
+    from glyphwerk.atlas import AtlasError
+    from glyphwerk.studio import server
+
+    try:
+        if args.action == "import":
+            result = studio.core.import_rom_texts(
+                args.atlas, Path(args.rom).read_bytes(), label=args.label, role=args.role, parent=args.parent,
+                project=args.project, name=args.name, target_language=args.target_language,
+                source_language=args.source_language, profile=args.project_profile, source_name=Path(args.rom).name)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        profile = load_profile(args.profile) if getattr(args, "profile", None) else None
+        work = studio.Studio(
+            args.atlas, rom=args.rom_label, user=args.user, project=args.project, profile=profile,
+            fonts=FontWidths.load(args.font_widths) if getattr(args, "font_widths", None) else None,
+            glossary=glossary_mod.load_glossary(args.glossary) if getattr(args, "glossary", None) else None,
+            style=review.StyleRules.load(getattr(args, "style", None)),
+            default_window=getattr(args, "default_window", None))
+        if args.action == "receive":
+            print(json.dumps(work.import_exchange(studio.load_package(args.package), name=Path(args.package).name)))
+            return 0
+        exports = server.Exports(args.exports, getattr(args, "rom", None))
+        if args.action == "export":
+            print(json.dumps(exports.write(work, args.kind, args.scope), ensure_ascii=False))
+            return 0
+        server.serve(work, exports, port=args.port, open_browser=args.open)
+        return 0
+    except (studio.StudioError, AtlasError, OSError, json.JSONDecodeError, sqlite3.Error) as exc:
+        print(f"[studio] ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_gfx(args: argparse.Namespace) -> int:
     from glyphwerk.gfx import asset as gfx_asset
     from glyphwerk.gfx.png import IndexedImage, read_png, write_png
@@ -1105,6 +1142,52 @@ def build_parser() -> argparse.ArgumentParser:
     paq.add_argument("sql", nargs="?", help="SQL to run on a read-only connection")
     paq.add_argument("--stats", action="store_true", help="counts, text status per ROM, coverage, last evidence")
     pat.set_defaults(func=_cmd_atlas)
+
+    pst = sub.add_parser("studio", help="Local workshop on one atlas: import, open in the browser, export (docs/STUDIO.md)")
+    pst_sub = pst.add_subparsers(dest="action", required=True)
+    psi = pst_sub.add_parser("import", help="Create the atlas if needed, register a ROM by hash, extract and import "
+                                            "its texts")
+    psi.add_argument("atlas")
+    psi.add_argument("rom", help="ROM file; only read, never copied or stored")
+    psi.add_argument("--label", required=True, help="ROM label such as 'EN 1.0'")
+    psi.add_argument("--role", choices=["base", "build", "candidate", "release"], default="base")
+    psi.add_argument("--parent", help="label or hash of the ROM this one was built from")
+    psi.add_argument("--project", help="project slug (required for a new atlas)")
+    psi.add_argument("--name", help="display name of a new project")
+    psi.add_argument("--target-language", help="target language of a new project, e.g. de")
+    psi.add_argument("--source-language", default="en")
+    psi.add_argument("--profile", dest="project_profile", help="game profile id or path stored with a new project")
+    pso = pst_sub.add_parser("open", help="Serve the studio on 127.0.0.1 for one ROM of the atlas")
+    pso.add_argument("atlas")
+    pso.add_argument("--rom-label", required=True, help="label or hash of the ROM whose texts you edit")
+    pso.add_argument("--user", required=True, help="your handle; written to every edit (never an e-mail address)")
+    pso.add_argument("--project", help="project slug (default: the only project)")
+    pso.add_argument("--profile", help="game profile JSON for window, width and line checks")
+    pso.add_argument("--default-window", help="profile window for texts that do not name one")
+    pso.add_argument("--glossary", help="glossary JSON")
+    pso.add_argument("--style", help="team style rules JSON")
+    pso.add_argument("--font-widths", help="font width table JSON")
+    pso.add_argument("--rom", help="the ROM file of --rom-label; needed for 'Export ops'")
+    pso.add_argument("--exports", default="studio_exports", help="folder for exports (default studio_exports)")
+    pso.add_argument("--port", type=int, default=8766)
+    pso.add_argument("--open", action="store_true", help="open the browser")
+    pse = pst_sub.add_parser("export", help="Write an exchange package, a catalog, an operation file or style pairs")
+    pse.add_argument("atlas")
+    pse.add_argument("kind", choices=["exchange", "catalog", "ops", "style-pairs"])
+    pse.add_argument("--rom-label", required=True)
+    pse.add_argument("--user", required=True)
+    pse.add_argument("--project")
+    pse.add_argument("--scope", choices=["edited", "shared", "translated"], default="edited",
+                     help="catalog/ops: which texts (default edited)")
+    pse.add_argument("--rom", help="ops: the ROM file of --rom-label")
+    pse.add_argument("--exports", default="studio_exports")
+    psr = pst_sub.add_parser("receive", help="Put the rows of an exchange package into the owner's inbox")
+    psr.add_argument("atlas")
+    psr.add_argument("package")
+    psr.add_argument("--rom-label", required=True)
+    psr.add_argument("--user", required=True)
+    psr.add_argument("--project")
+    pst.set_defaults(func=_cmd_studio)
 
     return p
 
