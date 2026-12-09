@@ -5,11 +5,19 @@
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
+### Hosted workshop: work package and demo atlas (#113)
+- [docs/HOSTED_WORKSHOP.md](docs/HOSTED_WORKSHOP.md) maps the hosted review workshop: goal and limits, what already exists, the data model inside and outside the atlas, the consensus rule and 19 numbered tasks with acceptance criteria, including schema migrations and a concurrent-write load test for the atlas.
+- `glyphwerk atlas demo ATLAS [--texts N] [--seed S]` writes a synthetic atlas without a ROM: all text statuses, AI drafts, context with and without the required fields, open suggestions and weighted votes. Rows go through `import_jsonl`, the same seed gives the same rows.
+
 ### Zero-install review workshop
 - `web/review/` is a static page for community review: ten cards, two verdicts (`Passt` / `Ändern`), no account, no download, no Python. Escapes and the game's line/page layout are shown side by side, the source is revealed on request, and a comment field opens on `Ändern`.
 - The page holds no game text. It fetches `cards.json` built by `l10n review-pack` from the private catalog, and falls back to invented `demo-cards.json` when that file is missing. Verdicts stay in `localStorage`; the export is the same `catalog_sha256` + `decisions` shape the apply step already validates.
 - Card order is a stable pseudo-random spread keyed by the catalog hash; `--skip` drops ids a previous export decided and `--limit` bounds the shipment.
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
+
+### `gfx ribbon`: repaint a proportional baked ribbon
+- `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
+- Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
 
 ### `l10n width`: pages taller than the window
 - `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.

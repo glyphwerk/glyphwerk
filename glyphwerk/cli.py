@@ -705,6 +705,13 @@ def _cmd_atlas(args: argparse.Namespace) -> int:
                        player_gender_choice=args.player_gender_choice).close()
             print(f"[atlas] created {args.atlas} (schema {atlas.SCHEMA_VERSION}, project {args.project})")
             return 0
+        if args.action == "demo":
+            from glyphwerk.atlas.demo import build_demo_atlas
+
+            counts = build_demo_atlas(args.atlas, project=args.project, texts=args.texts, seed=args.seed,
+                                      target_language=args.target_language)
+            print(f"[atlas] demo {args.atlas} (synthetic, no game text): {json.dumps(counts, sort_keys=True)}")
+            return 0
         if args.action == "query":
             conn = atlas.connect(args.atlas, readonly=True)
             result = atlas.stats(conn) if args.stats or not args.sql else atlas.query(conn, args.sql)
@@ -1386,6 +1393,12 @@ def build_parser() -> argparse.ArgumentParser:
     pac.add_argument("--gendered-words", help="file with one gendered word per line for the pronoun lock")
     pai.add_argument("--player-gender-choice", action="store_true",
                      help="the player picks a gender: lines that address the player get the pronoun lock")
+    pad = pat_sub.add_parser("demo", help="Create a synthetic atlas (invented texts, no ROM) for workshop tests")
+    pad.add_argument("atlas", help="atlas file to create (never overwritten)")
+    pad.add_argument("--project", default="demo-quest-de", help="project slug (default demo-quest-de)")
+    pad.add_argument("--texts", type=int, default=300, help="number of texts (default 300)")
+    pad.add_argument("--seed", type=int, default=1, help="random seed; same seed, same rows (default 1)")
+    pad.add_argument("--target-language", default="de", help="target language code (default de)")
     pat.set_defaults(func=_cmd_atlas)
 
     pst = sub.add_parser("studio", help="Local workshop on one atlas: import, open in the browser, export (docs/STUDIO.md)")
