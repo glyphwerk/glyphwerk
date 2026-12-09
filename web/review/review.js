@@ -91,12 +91,36 @@ export function readCards(payload) {
     if (seen.has(card.id)) throw new Error(`duplicate card ${card.id}`);
     seen.add(card.id);
   }
+  if (payload.rom != null) {
+    const rom = payload.rom;
+    if (typeof rom.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(rom.sha256)) {
+      throw new Error("cards.json rom.sha256 is not a SHA-256 digest");
+    }
+    if (!Number.isInteger(rom.size) || rom.size < 1) {
+      throw new Error("cards.json rom.size is not a positive number of bytes");
+    }
+  }
   return {
     sha,
     cards: payload.cards,
     entries: Number(payload.entries) || payload.cards.length,
     translated: Number(payload.translated) || payload.cards.length,
+    rom: payload.rom || null,
   };
+}
+
+/**
+ * One line naming the game build the cards came from.
+ *
+ * A workshop that does not say which ROM it shows cannot be trusted with a
+ * verdict: the same id means a different line on another build. A payload
+ * without provenance is not hidden behind a blank line; it says so.
+ */
+export function romLabel(rom) {
+  if (!rom) return "Herkunft unbekannt: das Kartenpaket nennt keine ROM.";
+  const name = rom.name || "ROM ohne Dateinamen";
+  const mib = `${(rom.size / 1048576).toFixed(1).replace(".", ",")} MiB`;
+  return `Quelle: ${name} · ${mib} · SHA-256 ${rom.sha256.slice(0, 12)}…`;
 }
 
 /**
@@ -268,10 +292,17 @@ function main() {
   const banner = root.querySelector("[data-banner]");
   const progress = root.querySelector("[data-progress]");
   const summary = root.querySelector("[data-summary]");
+  const origin = root.querySelector("[data-rom]");
 
   load().then((data) => {
     const { state: adopted, stale } = adoptState(loadState(), data.sha);
     const state = adopted;
+    if (origin) {
+      origin.textContent = data.demo
+        ? "Quelle: Demodaten (erfundene Sätze, keine ROM)"
+        : romLabel(data.rom);
+      origin.classList.toggle("warn", !data.demo && !data.rom);
+    }
     if (data.demo) {
       banner.hidden = false;
       banner.textContent = "Demodaten: erfundene Sätze, kein Spieltext. "

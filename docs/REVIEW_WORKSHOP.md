@@ -34,8 +34,16 @@ inlined; `file://` then works because nothing is fetched. See "Serving it".
 ```sh
 python -m glyphwerk.cli l10n review-pack \
     --catalog l10n/radicalred_v41/catalog.de.json \
+    --rom rom/pokemonradicalred_v41.gba \
     --out /srv/review/cards.json
 ```
+
+`--rom` is the base ROM the catalog was extracted from. Its file name, size
+and SHA-256 travel in `cards.json`, and the page prints them above the cards
+(`Quelle: pokemonradicalred_v41.gba · 32,0 MiB · SHA-256 679d112cdfe6…`). A
+reviewer must know which build the string ids belong to. Without `--rom` the
+pack still builds, but the page then shows a warning that the origin is
+unknown, and the command warns on stderr.
 
 Only entries with a target become cards: a card without a translation has
 nothing to judge. The order is a stable pseudo-random spread keyed by the

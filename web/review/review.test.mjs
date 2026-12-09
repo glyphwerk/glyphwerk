@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  adoptState, exportPayload, paginate, readCards, readEmbedded, segments,
+  adoptState, exportPayload, paginate, readCards, readEmbedded, romLabel, segments,
   sliceSession, tally, tallyShipped,
 } from "./review.js";
 import { buildStandalone, escapeForInlineScript } from "./build-standalone.mjs";
@@ -64,9 +64,22 @@ for (const broken of [
   { catalog_sha256: SHA, cards: [{ id: "a", target: "x" }] },
   { catalog_sha256: SHA, cards: [{ id: "", target: "x", source: "y" }] },
   { catalog_sha256: SHA, cards: [card("a"), card("a")] },
+  // A ROM block must be complete: a half-rendered origin is worse than none.
+  { catalog_sha256: SHA, cards: [], rom: { sha256: "xyz", size: 1 } },
+  { catalog_sha256: SHA, cards: [], rom: { sha256: "a".repeat(64), size: 0 } },
+  { catalog_sha256: SHA, cards: [], rom: { sha256: "a".repeat(64), size: 1.5 } },
 ]) {
   assert.throws(() => readCards(broken), Error);
 }
+
+// --- ROM provenance ---------------------------------------------------------
+const ROM = { name: "base.gba", sha256: "a".repeat(64), size: 32 * 1024 * 1024 };
+assert.deepEqual(readCards({ ...payload, rom: ROM }).rom, ROM);
+assert.equal(readCards(payload).rom, null);
+assert.equal(romLabel(ROM), "Quelle: base.gba · 32,0 MiB · SHA-256 aaaaaaaaaaaa…");
+assert.match(romLabel(null), /^Herkunft unbekannt/);
+assert.equal(romLabel({ ...ROM, name: "" }), "Quelle: ROM ohne Dateinamen · 32,0 MiB · "
+  + "SHA-256 aaaaaaaaaaaa…");
 
 // --- sliceSession -----------------------------------------------------------
 const cards = Array.from({ length: 23 }, (_, index) => card(`c${index}`));
