@@ -92,13 +92,16 @@ Then `gfx import` as above. A caption change becomes three commands, with no dra
 
 ```
 glyphwerk gfx inventory --rom game.gba --window 256:32768 --out inventory.json
+
+# the same report plus every stream as an "assets" list (needed for ranking)
+glyphwerk gfx inventory --rom game.gba --assets --out inventory.json
 ```
 
 It scans every 4-byte aligned word, keeps the targets that validate as a GBA BIOS type-0x10 LZ77 stream, counts the pointer sites per stream and skips words inside a compressed payload (they are pixels, not pointers, even when they look like one).
 
 `--window MIN:MAX` takes the size range a renderer or OCR pass actually covered and reports the gap: how many streams fell outside it, and how many of those are at least `--min-tiles` 8x8 tiles large - the ones that could hold a word.
 
-The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report.
+The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report. It keeps the ten busiest streams under `top_by_pointer_sites`; `--assets` adds the full list under `assets` (one row per stream, sorted by offset). `gfx on-screen --inventory` needs that list and refuses a summary-only file: ranking ten rows while claiming to screen the whole ROM would be a false proof.
 
 ```
 {"referenced_lz77_assets": 10010, "pointer_sites": 12397,

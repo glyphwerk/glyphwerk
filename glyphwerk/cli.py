@@ -854,21 +854,26 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "inventory":
-        from glyphwerk.gfx.inventory import SizeWindow, scan, summarize
+        import hashlib
+
+        from glyphwerk.gfx.inventory import SizeWindow, asset_rows, scan, summarize
 
         data_bytes = Path(args.rom).read_bytes()
         window = None
         if args.window:
             low, high = (int(v, 0) for v in re.split("[:,]", args.window))
             window = SizeWindow(low, high)
+        streams = scan(data_bytes)
         data = summarize(
-            scan(data_bytes),
+            streams,
             window=window,
             min_tiles_for_word=args.min_tiles,
             top=args.top,
         )
         data["rom_sha256"] = hashlib.sha256(data_bytes).hexdigest()
         data["rom_size"] = len(data_bytes)
+        if args.assets:
+            data["assets"] = asset_rows(streams)
         if args.out:
             Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
                                       encoding="utf-8")
@@ -945,6 +950,11 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
 
         if args.inventory:
             inventory = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+            if "assets" not in inventory:
+                raise ValueError(
+                    f"{args.inventory} has no 'assets' list: it holds only the busiest streams, "
+                    "so a ranking would claim to screen the ROM while seeing a fraction of it. "
+                    "Write the report with 'gfx inventory --assets'")
             streams = [
                 Stream(offset=int(str(row["offset"]), 0), unpacked_bytes=row["unpacked_bytes"],
                        compressed_bytes=row.get("compressed_bytes", 0),
@@ -1415,6 +1425,9 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--min-frames", type=int, default=3,
                     help="obj-frames: entries a run needs to count as a table (default 3)")
     pg.add_argument("--window", help="inventory: MIN:MAX unpacked size a renderer looked at (default: all)")
+    pg.add_argument("--assets", action="store_true",
+                    help="inventory: write every referenced stream as an 'assets' list, not just "
+                         "the top ten; 'on-screen --inventory' ranks that list")
     pg.add_argument("--min-tiles", type=int, default=3,
                     help="inventory: tiles a missed stream needs to hold a word (default: 3)")
     pg.add_argument("--top", type=int, default=10,

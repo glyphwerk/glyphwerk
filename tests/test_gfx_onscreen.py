@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import struct
 
 import pytest
 
@@ -174,6 +175,49 @@ def test_cli_ranks_streams_from_an_inventory(tmp_path, capsys) -> None:
     assert payload["screened_streams"] == 2
     assert payload["top"][0]["hits"] == 2
     assert payload["top"][0]["offset"] == "0x0000200"
+
+
+def test_cli_inventory_writes_every_asset_on_request(tmp_path, capsys) -> None:
+    # A summary keeps only the busiest streams; --assets adds the full list the
+    # ranking has to see, and the summary itself stays unchanged.
+    rom = TinyRom({}).put(0x200, tile(seed=1)).put(0x300, tile(seed=2))
+    struct.pack_into("<I", rom.data, 0x10, 0x08000000 + 0x200)
+    struct.pack_into("<I", rom.data, 0x20, 0x08000000 + 0x300)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    report = tmp_path / "inventory.json"
+
+    assert main(["gfx", "inventory", "--rom", str(rom_path),
+                 "--top", "1", "--out", str(report)]) == 0
+    summary = json.loads(report.read_text(encoding="utf-8"))
+    assert "assets" not in summary
+    assert len(summary["top_by_pointer_sites"]) == 1
+
+    assert main(["gfx", "inventory", "--rom", str(rom_path),
+                 "--top", "1", "--assets", "--out", str(report)]) == 0
+    full = json.loads(report.read_text(encoding="utf-8"))
+    assert [row["offset"] for row in full["assets"]] == [0x200, 0x300]
+    assert len(full["top_by_pointer_sites"]) == 1
+    assert full["assets"][0]["tiles_4bpp"] == len(tile(seed=1)) // 32
+
+
+def test_cli_ranking_refuses_a_summary_only_inventory(tmp_path, capsys) -> None:
+    # The top-ten report of an older run is not a screen-wide screening; ranking
+    # it would quietly claim to have looked at the whole ROM.
+    rom = TinyRom({}).put(0x200, tile(seed=1))
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=1))
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"top_by_pointer_sites": [
+        {"offset": 0x200, "unpacked_bytes": 32, "compressed_bytes": 8,
+         "pointer_sites": 1},
+    ]}), encoding="utf-8")
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--inventory", str(inventory)]) == 2
+    assert "no 'assets' list" in capsys.readouterr().err
 
 
 def test_cli_ranking_without_a_match_exits_one(tmp_path, capsys) -> None:

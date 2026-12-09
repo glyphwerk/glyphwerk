@@ -45,6 +45,26 @@ class Stream:
     def tiles_4bpp(self) -> int:
         return self.unpacked_bytes // TILE_4BPP
 
+    def as_dict(self) -> dict:
+        return {
+            "offset": self.offset,
+            "unpacked_bytes": self.unpacked_bytes,
+            "compressed_bytes": self.compressed_bytes,
+            "pointer_sites": self.pointer_sites,
+            "tiles_4bpp": self.tiles_4bpp,
+        }
+
+
+def asset_rows(streams: list[Stream]) -> list[dict]:
+    """Every stream as a JSON row, sorted by ROM offset.
+
+    ``summarize`` deliberately keeps only the busiest streams: a report with
+    10,000 rows is not what a person reads. A consumer that needs all of them
+    (``gfx on-screen --inventory`` ranks every referenced stream, not the top
+    ten) has to ask for the full list separately, so the two shapes never mix.
+    """
+    return [stream.as_dict() for stream in sorted(streams, key=lambda s: s.offset)]
+
 
 @dataclass(frozen=True)
 class SizeWindow:
