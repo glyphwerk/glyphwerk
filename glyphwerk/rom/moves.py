@@ -10,7 +10,10 @@ published for the Radical Red 4.1 build):
 
 ===========  ====================================================
 byte 0       effect id
-byte 1       power in HP, ``0`` for a status move
+byte 1       power in HP; ``0`` for a status move, ``1`` for a move that
+             deals fixed or effect-driven damage (Sonic Boom, Seismic Toss,
+             Dragon Rage, Night Shade, Psywave, Counter, Bide, Super Fang,
+             Endeavor)
 byte 2       type id, see :data:`TYPE_NAMES`
 byte 3       accuracy in percent, ``0`` for "cannot miss"
 byte 4       PP
@@ -37,6 +40,15 @@ MOVE_SIZE = 12
 
 #: Highest move id the table holds in this build.
 MOVE_COUNT = 355
+
+#: Moves whose published numbers pin the table: id -> (power, type, accuracy, PP).
+#: Pound, Thunderbolt and Earthquake are far apart in the table, so a wrong
+#: offset cannot satisfy all three by accident.
+MOVE_ANCHORS: dict[int, tuple[int, int, int, int]] = {
+    1: (40, 0, 100, 35),    # Pound
+    85: (95, 13, 100, 15),  # Thunderbolt
+    89: (100, 4, 100, 10),  # Earthquake
+}
 
 #: Type id to name. CFRU keeps the unused Gen 3 slot 9 (the so-called "bird"
 #: type), so Fire stays at 10 and Water at 11 exactly as in plain Gen 3; Fairy
@@ -95,7 +107,14 @@ class MoveEntry:
 
     @property
     def is_status(self) -> bool:
-        """A move with no power does not attack, whatever its effect id says."""
+        """The table stores no power, so the move attacks nothing by itself.
+
+        Measured on this build: a true status move stores ``0`` (Growl, Leer,
+        Thunder Wave), while a move that deals fixed or effect-driven damage
+        stores ``1`` (Sonic Boom, Seismic Toss, Dragon Rage, Night Shade,
+        Psywave, Counter, Bide, Super Fang, Endeavor). So ``0`` is exactly the
+        non-attacking row and no move with damage potential hides behind it.
+        """
         return self.power == 0
 
 
@@ -123,16 +142,24 @@ def read_move(
     offset: int = MOVE_TABLE_OFFSET,
     count: int = MOVE_COUNT,
     size: int = MOVE_SIZE,
+    verify: bool = True,
 ) -> MoveEntry:
     """Return the battle numbers of one move.
 
     ``offset``, ``count`` and ``size`` exist so a test can use a synthetic
     buffer and so another build can be described without copying this module.
+    ``verify`` checks :data:`MOVE_ANCHORS` at the built-in offset first, so a
+    foreign image fails instead of answering with plausible numbers; a test
+    that builds its own table passes ``verify=False``.
     """
     if size < 8:
         # Checked first: a tiny entry size would otherwise turn every id into
         # the same offset and the bound error would blame the ROM image.
         raise MoveTableError(f"an entry needs at least 8 bytes, not {size}")
+    if verify and offset == MOVE_TABLE_OFFSET and count >= max(MOVE_ANCHORS):
+        # Only the built-in offset is checked: a caller who names another
+        # offset is describing another image on purpose.
+        check_table(rom, offset=offset, count=count, size=size)
     at = _entry_offset(move_id, offset=offset, count=count, size=size)
     if at < 0 or at + size > len(rom):
         raise MoveTableError(
@@ -161,3 +188,33 @@ def read_move(
         priority=priority,
         flags=flags,
     )
+
+
+def check_table(
+    rom: bytes,
+    *,
+    offset: int = MOVE_TABLE_OFFSET,
+    count: int = MOVE_COUNT,
+    size: int = MOVE_SIZE,
+) -> None:
+    """Raise unless the anchors of the move table hold at ``offset``.
+
+    The offset is a constant for one build. Without this check a different ROM
+    image would answer every id with plausible-looking numbers instead of
+    failing, which is the worst outcome for a bot: a wrong move, silently.
+    """
+    if size < 8:
+        raise MoveTableError(f"an entry needs at least 8 bytes, not {size}")
+    for move_id, expected in sorted(MOVE_ANCHORS.items()):
+        if move_id > count:
+            continue
+        at = offset + (move_id - 1) * size
+        if at < 0 or at + 5 > len(rom):
+            raise MoveTableError(
+                f"move {move_id} at 0x{at:X} is outside the {len(rom)}-byte image")
+        # power, type, accuracy, PP; the effect id in front is not pinned.
+        got = struct.unpack_from("<4B", rom, at + 1)
+        if got != expected:
+            raise MoveTableError(
+                f"move {move_id} reads {got} but the build has {expected}: "
+                f"0x{offset:X} is not this image's move table")
