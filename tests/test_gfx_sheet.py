@@ -227,6 +227,38 @@ def test_relocation_moves_the_block_and_rewrites_the_pointer():
     assert patched[SHEET:SHEET + 4] == bytes(rom[SHEET:SHEET + 4])   # old block stays
     raw, _ = decompress_lz77(patched, target)
     assert raw != b"" and len(raw) % 32 == 0
+    # The report names the site it rewrote, so a caller can check it.
+    assert reports[0].rewritten_pointers == (PTR,)
+    assert reports[0].row()["pointers_rewritten"] == [f"{PTR:#x}"]
+
+
+def _growing_job(**fields) -> sh.SheetLabel:
+    art = ("#..###.", ".##.#.#", "#.#..##", "..#####", "#######")
+    defaults = {"name": "move", "sheet": SHEET, "tiles": (0, 1, 2, 3), "cols": 4,
+                "new_text": "AAAA", "background": BG, "relocate": True,
+                "clear_rows": (0, 8),
+                "font": {"top": TOP, "height": 5, "shades": [15] * 5,
+                         "space": 4, "start": 0},
+                "glyphs": {"A": sh.Glyph(art, 8)}}
+    defaults.update(fields)
+    return sh.SheetLabel(**defaults)
+
+
+def test_relocation_without_listed_pointers_is_refused():
+    rom = bytearray(make_blank_rom())
+    rom.extend(b"\xff" * 0x800)
+    # The sheet is in the ROM and a word points at it, but the job does not
+    # list that pointer: moving the block would leave the reader on old bytes.
+    with pytest.raises(ValueError, match="relocation needs the sheet's pointers"):
+        sh.apply(bytes(rom), [_growing_job()])
+
+
+def test_relocation_refuses_a_decoy_word_equal_to_the_old_address():
+    rom = bytearray(make_blank_rom())
+    rom.extend(b"\xff" * 0x800)
+    rom[0x200:0x204] = (0x08000000 + SHEET).to_bytes(4, "little")  # unrelated table word
+    with pytest.raises(ValueError, match="unlisted aligned word"):
+        sh.apply(bytes(rom), [_growing_job(pointers=(PTR,))])
 
 
 def test_job_file_parsing():

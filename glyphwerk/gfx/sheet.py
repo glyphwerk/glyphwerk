@@ -197,13 +197,15 @@ class LabelReport:
     stored_after: int
     capacity: int | None = None
     relocated_to: int | None = None
+    rewritten_pointers: tuple[int, ...] = ()
 
     def row(self) -> dict:
         return {"name": self.name, "sheet": f"{self.sheet:#x}", "tiles": self.tiles,
                 "width_px": self.width_px, "needed_px": self.needed_px, "fits": self.fits,
                 "stored_before": self.stored_before, "stored_after": self.stored_after,
                 "capacity": self.capacity,
-                "relocated_to": f"{self.relocated_to:#x}" if self.relocated_to else None}
+                "relocated_to": f"{self.relocated_to:#x}" if self.relocated_to else None,
+                "pointers_rewritten": [f"{site:#x}" for site in self.rewritten_pointers]}
 
 
 def _centred(font: StripFont, label: SheetLabel, strip: Strip) -> StripFont:
@@ -360,16 +362,44 @@ def harvest(rom: bytes, labels: list[SheetLabel], letters: str) -> tuple[dict[st
     return fragment, reports
 
 
-def _rewrite_pointers(rom: bytearray, old: int, new: int) -> list[int]:
-    """Point every aligned word that addresses ``old`` at ``new``."""
+def _words_for(rom: bytes, target: int) -> list[int]:
+    """Every aligned word in the ROM that addresses ``target``."""
+    word = (0x08000000 + target).to_bytes(4, "little")
+    found: list[int] = []
+    position = rom.find(word)
+    while position != -1:
+        if position % 4 == 0:
+            found.append(position)
+        position = rom.find(word, position + 1)
+    return found
+
+
+def _rewrite_pointers(rom: bytearray, old: int, new: int,
+                      sites: tuple[int, ...], block: int) -> tuple[int, ...]:
+    """Point the listed ``sites`` at ``new`` and refuse to leave strays.
+
+    Only the job's pointers are rewritten: rewriting every aligned word equal
+    to the old address also hits data that merely looks like a pointer (an
+    unrelated table entry, a word inside a compressed payload). Any *other*
+    aligned word that still addresses the old block after the rewrite means
+    the job's pointer list is incomplete, so the sheet would be moved while a
+    reader kept the old bytes - that fails by name instead of being patched.
+    Words inside the freshly written block are the block's own data.
+    """
     old_word = (0x08000000 + old).to_bytes(4, "little")
     new_word = (0x08000000 + new).to_bytes(4, "little")
-    moved = []
-    for offset in range(0, len(rom) - 3, 4):
-        if rom[offset:offset + 4] == old_word:
-            rom[offset:offset + 4] = new_word
-            moved.append(offset)
-    return moved
+    for site in sites:
+        if rom[site:site + 4] != old_word:
+            raise ValueError(f"pointer at {site:#x} is "
+                             f"{int.from_bytes(rom[site:site + 4], 'little'):#010x}, "
+                             f"expected {0x08000000 + old:#010x}")
+        rom[site:site + 4] = new_word
+    strays = [site for site in _words_for(rom, old) if not new <= site < new + block]
+    if strays:
+        raise ValueError(f"sheet {old:#x}: relocation target {new:#x} would leave "
+                         f"{len(strays)} unlisted aligned word(s) on the old block: "
+                         f"{', '.join(f'{site:#x}' for site in strays)}")
+    return tuple(sites)
 
 
 def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport]]:
@@ -413,6 +443,9 @@ def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport
                 raise ValueError(f"{', '.join(missing)}: compressed sheet grows from "
                                  f"{sheet.stored} to {len(packed)} bytes and only "
                                  f"{sheet.room} are usable here; set relocate")
+            if not pointers:
+                raise ValueError(f"{', '.join(label.name for label in group)}: relocation "
+                                 f"needs the sheet's pointers in the job")
             allocator = PoolAllocator(patched, min_run=len(packed) + 64,
                                       reserved_ranges=graphic_lock_ranges(patched))
             placed = allocator.alloc(len(packed) + 32, align=4) + 16
@@ -420,9 +453,10 @@ def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport
                 raise ValueError(f"sheet {offset:#x}: relocation target {placed:#x} "
                                  f"is outside the ROM")
             patched[placed:placed + len(packed)] = packed
-            _rewrite_pointers(patched, offset, placed)
+            rewritten = _rewrite_pointers(patched, offset, placed, pointers, len(packed))
         else:
             patched[offset:offset + len(packed)] = packed
+            rewritten = ()
         for index, report in painted:
             if not report.fits:
                 raise ValueError(f"{labels[index].name}: text needs {report.needed_px}px, "
@@ -430,7 +464,8 @@ def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport
             rows[index] = LabelReport(report.name, offset, report.tiles, report.width_px,
                                       report.needed_px, report.fits, report.stored_before,
                                       len(packed), report.capacity,
-                                      placed if placed != offset else None)
+                                      placed if placed != offset else None,
+                                      rewritten)
     return bytes(patched), [row for row in rows if row is not None]
 
 
