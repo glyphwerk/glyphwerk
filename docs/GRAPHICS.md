@@ -302,9 +302,10 @@ glyphwerk gfx stripfont-probe --png ribbon.png --box 0,0,616,8
 The probe is a measurement, not a guess: when two indices both reach the
 coverage bar it refuses to pick one and asks for `--blank`, and lowering
 `--field-coverage` is the explicit way to say that a half-width band is a field.
-`--probe` on `stripfont-metrics` and `stripfont-fit` runs the same inference and
-refuses to be combined with `--ink`/`--blank`; `fit` reports what it assumed in
-`inferred`.
+`--field-coverage` applies wherever the probe runs: on `stripfont-probe` itself
+and on `--probe` for `stripfont-metrics` and `stripfont-fit`, which use the same
+inference and refuse to be combined with `--ink`/`--blank`; `fit` reports what
+it assumed in `inferred`.
 
 On the shipped German 616x8 copyright ribbon this needs no palette argument at
 all: 616 columns, field 1 over 608 of them, ink 9 and 15, and

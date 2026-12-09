@@ -761,9 +761,9 @@ def probe_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
         and len(rows_seen[value]) == height and column_counts[value] < need)
     ink = tuple(sorted(value for value in rows_seen if value not in (background, blank)))
     if not ink:
-        raise ValueError(
-            f"every pixel is background or field (indices {background} and {blank}); "
-            "nothing draws in this band")
+        painted = (f"background {background} and field {blank}" if blank is not None
+                   else f"background {background} only")
+        raise ValueError(f"nothing draws in this band (every pixel is {painted})")
     return StripProbe(
         background=background,
         blank=blank,
@@ -779,7 +779,8 @@ def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
                   ink: int | Iterable[int] | None = None,
                   blank: int | None = None,
                   normalise: Mapping[int, int] | None = None,
-                  probe: bool = False) -> StripMetrics:
+                  probe: bool = False,
+                  field_coverage: float = 0.9) -> StripMetrics:
     """Measure a baked line from pixels alone: runs, gaps, pitch, glyph box.
 
     The gap between two ink runs is the letter gap when it repeats and a word
@@ -792,7 +793,8 @@ def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
     palette index of a painted field. Pass them for a sheet that paints a field
     behind the letters; without them, every non-background pixel counts and
     such a line measures as one run. ``probe=True`` infers both from the pixels
-    (:func:`probe_strip`) instead, and refuses to mix inference with a hint.
+    (:func:`probe_strip`) instead, and refuses to mix inference with a hint;
+    ``field_coverage`` is that probe's bar for a painted field.
     """
     band = rows or (0, strip.height)
     if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
@@ -800,7 +802,8 @@ def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
     if probe:
         if ink is not None or blank is not None:
             raise ValueError("probe=True infers ink and blank; pass neither")
-        found = probe_strip(strip, rows=band, normalise=normalise)
+        found = probe_strip(strip, rows=band, normalise=normalise,
+                            field_coverage=field_coverage)
         ink, blank = found.ink, found.blank
     inked_indices = _ink_indices(ink, strip.background)
     blank = _blank_index(blank, strip.background, inked_indices)
@@ -856,7 +859,8 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
         ink: int | Iterable[int] | None = None,
         blank: int | None = None,
         normalise: Mapping[int, int] | None = None,
-        probe: bool = False) -> StripFit:
+        probe: bool = False,
+        field_coverage: float = 0.9) -> StripFit:
     """Fit a baked line without being told which layout model it uses.
 
     Three models exist because real strips differ: one run per letter with
@@ -875,14 +879,16 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
     ``probe=True`` additionally infers the drawing indices and the painted
     field from the pixels (:func:`probe_strip`), so a strip with a field behind
     its letters needs no palette knowledge either. The inference is kept in
-    :attr:`StripFit.inferred` so a caller can print what was assumed.
+    :attr:`StripFit.inferred` so a caller can print what was assumed;
+    ``field_coverage`` is that probe's bar for a painted field.
     """
     attempts: list[tuple[str, str]] = []
     inferred: StripProbe | None = None
     if probe:
         if ink is not None or blank is not None:
             raise ValueError("probe=True infers ink and blank; pass neither")
-        inferred = probe_strip(strip, rows=rows, normalise=normalise)
+        inferred = probe_strip(strip, rows=rows, normalise=normalise,
+                               field_coverage=field_coverage)
         ink, blank = inferred.ink, inferred.blank
 
     def attempt(label: str, run) -> StripFit | None:

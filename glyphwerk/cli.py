@@ -1020,7 +1020,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         ink = _ink_arg(args.ink)
         metrics = inspect_strip(strip, rows=rows, ink=ink, blank=args.blank,
                                 normalise=_palette_map(args.normalise),
-                                probe=args.probe)
+                                probe=args.probe,
+                                field_coverage=args.field_coverage)
         data = {"ok": True, "png": args.png, "box": args.box,
                 **{name: (list(value) if isinstance(value, tuple) else value)
                    for name, value in vars(metrics).items()}}
@@ -1043,7 +1044,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         result = fit(strip, args.text, rows=rows, positions=positions, spaces=spaces,
                      ink=_ink_arg(args.ink),
                      blank=args.blank, normalise=_palette_map(args.normalise),
-                     probe=args.probe)
+                     probe=args.probe, field_coverage=args.field_coverage)
         print(json.dumps({
             "ok": True, "png": args.png, "box": args.box, "text": args.text,
             **result.params,
@@ -1418,7 +1419,8 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--probe", action="store_true",
                     help="stripfont-metrics/fit: infer ink and field from the pixels (pass neither --ink nor --blank)")
     pg.add_argument("--field-coverage", type=float, default=0.9,
-                    help="stripfont-probe: column share a painted field must reach (default 0.9)")
+                    help="stripfont-probe, and --probe on stripfont-metrics/fit: "
+                         "column share a painted field must reach (default 0.9)")
     pg.add_argument("--report",
                     help="sheet-label/stripfont-batch/-scan/harvest-glyphs: JSON report to write")
     pg.add_argument("--dry-run", action="store_true",

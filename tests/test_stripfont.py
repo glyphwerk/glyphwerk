@@ -983,3 +983,73 @@ def test_stripfont_probe_cli_needs_no_palette_arguments(tmp_path, capsys) -> Non
                  "--text", "PRESS START", "--probe"]) == 0
     fitted = json.loads(capsys.readouterr().out)
     assert fitted["model"] == "runs" and fitted["inferred"]["blank"] == 1
+
+
+def test_probe_reads_the_field_inside_a_row_band() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    # A painted band in the upper six rows with two ink pixels in it. "Every
+    # row" has to mean every row *of the band*: the same strip has no field
+    # once the two background rows below it count too.
+    columns = [[1] * 6 + [BACKGROUND] * 2 for _ in range(WIDTH)]
+    columns[4][3] = columns[5][4] = 15
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    found = probe_strip(strip, rows=(0, 6))
+    assert (found.blank, found.field_columns, found.ink) == (1, WIDTH, (15,))
+
+    whole = probe_strip(strip)
+    assert whole.blank is None and 1 in whole.ink and whole.rejected == ()
+
+
+def test_probe_folds_field_aliases_before_counting_coverage() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    columns = [list(column) for column in make_fielded_strip("PRESS START").columns]
+    for x in range(WIDTH // 2, WIDTH):
+        for y in range(HEIGHT):
+            if columns[x][y] == 1:
+                columns[x][y] = 2
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    # Two halves of one field: neither reaches the bar alone, the alias does.
+    assert probe_strip(strip).blank is None
+    assert probe_strip(strip).ink == (1, 2, 15)
+    found = probe_strip(strip, normalise={2: 1})
+    assert (found.blank, found.field_columns, found.ink) == (1, WIDTH, (15,))
+
+
+def test_probe_does_not_call_a_partial_height_band_a_field() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    columns = [list(column) for column in make_fielded_strip("PRESS START").columns]
+    for column in columns:
+        for y in (HEIGHT - 2, HEIGHT - 1):
+            if column[y] == 1:
+                column[y] = BACKGROUND
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    found = probe_strip(strip)
+
+    # It spans the whole width but not the whole height, so it is painted
+    # content, not a field - and there is no honest "rejected" entry either.
+    assert found.blank is None and 1 in found.ink and found.rejected == ()
+
+
+def test_field_coverage_reaches_the_probe_from_inspect_and_fit() -> None:
+    from glyphwerk.gfx.stripfont import fit, inspect_strip
+
+    columns = [list(column) for column in make_fielded_strip("PRESS START").columns]
+    for x in range(66, WIDTH):  # the field stops at 69 % of the columns
+        for y in range(HEIGHT):
+            if columns[x][y] == 1:
+                columns[x][y] = BACKGROUND
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    # At the default the field reads as ink and the letters merge into four
+    # blocks; the relaxed bar is the only way to get the ten runs back.
+    assert inspect_strip(strip, probe=True).runs == 4
+    relaxed = inspect_strip(strip, probe=True, field_coverage=0.65)
+    assert (relaxed.runs, relaxed.start) == (10, 5)
+    with pytest.raises(ValueError):
+        fit(strip, "PRESS START", probe=True)
