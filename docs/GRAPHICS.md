@@ -282,6 +282,39 @@ first match in search order, reports the space and insets it used, and keeps
 every refusal in `attempts`; pass `--fit-spaces` when the measured `word_space`
 should win over the default `2,3,4,5`.
 
+### Infer ink and field instead of naming them
+
+`--ink` and `--blank` are knowledge about a sheet that a new ribbon does not
+come with. `probe_strip` reads them from the pixels: the field is the one
+non-background index that runs through *every* row of the band and covers at
+least `field_coverage` of the columns (default 0.9), the ink is everything else
+that appears. Indices that span the full height but too few columns are kept as
+`rejected` with their count, so a full-height shadow column explains itself
+instead of looking like a missing field.
+
+```bash
+glyphwerk gfx stripfont-probe --png ribbon.png --box 0,0,616,8
+{"blank": 1, "ink": [9, 15], "field_columns": 608, "columns": 616,
+ "rejected": [{"index": 9, "why": "every row but only 149 of 616 columns"}],
+ "runs": 110, "start": 17, "letter_gap": 1, "word_space": 3, "pitch": 5}
+```
+
+The probe is a measurement, not a guess: when two indices both reach the
+coverage bar it refuses to pick one and asks for `--blank`, and lowering
+`--field-coverage` is the explicit way to say that a half-width band is a field.
+`--probe` on `stripfont-metrics` and `stripfont-fit` runs the same inference and
+refuses to be combined with `--ink`/`--blank`; `fit` reports what it assumed in
+`inferred`.
+
+On the shipped German 616x8 copyright ribbon this needs no palette argument at
+all: 616 columns, field 1 over 608 of them, ink 9 and 15, and
+`fit --text "Alle Rechte an Spiel, …" --probe` returns the same proportional
+model, space 3 and comma inset the hand-measured recipe carried, with every
+pixel of the 348-column sentence reproduced. On the English ribbon the probe
+finds the same field and ink; `fit` still refuses it, because that line kerns
+(`t` is 6 and 5 px wide in different places) and no single advance per letter can
+reproduce it.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.

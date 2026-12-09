@@ -688,10 +688,98 @@ def _plurality(values: list[int]) -> int | None:
     return winners[0] if len(winners) == 1 else None
 
 
+@dataclass(frozen=True)
+class StripProbe:
+    """Which palette indices draw a strip, read from the pixels alone.
+
+    A caller who knows neither the ink nor the field of a baked line has to
+    guess both, and a wrong guess fails with a misleading message ("one run",
+    "cannot infer shade"). This is the missing half of the measurement: the
+    field is the one non-background index that runs through *every* row of the
+    band and covers nearly the whole width, the ink is everything else that
+    appears. ``rejected`` keeps the indices that span the full height but too
+    few columns, so a caller can see why they were not taken for a field.
+    """
+
+    background: int
+    blank: int | None
+    ink: tuple[int, ...]
+    columns: int
+    field_columns: int
+    ink_pixels: int
+    rejected: tuple[tuple[int, str], ...]
+
+
+def probe_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
+                normalise: Mapping[int, int] | None = None,
+                field_coverage: float = 0.9) -> StripProbe:
+    """Infer background, field and ink indices from a baked line's pixels.
+
+    ``field_coverage`` is the fraction of the strip's columns a painted field
+    has to reach. It is a *decision* and therefore a parameter: a field that
+    only covers part of the line is not a field but a second glyph row, and
+    two indices that both qualify are refused instead of guessed.
+    """
+    if not 0 < field_coverage <= 1:
+        raise ValueError(f"field_coverage must be inside (0, 1], got {field_coverage}")
+    band = rows or (0, strip.height)
+    if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
+        raise ValueError(f"row band {band[0]}:{band[1]} outside a {strip.height}-row strip")
+    table = _normalised(normalise)
+    background = table.get(strip.background, strip.background)
+    height = band[1] - band[0]
+
+    rows_seen: dict[int, set[int]] = {}
+    column_counts: dict[int, int] = {}
+    pixel_counts: dict[int, int] = {}
+    for column in strip.columns:
+        seen: set[int] = set()
+        for y in range(band[0], band[1]):
+            value = table.get(column[y], column[y])
+            rows_seen.setdefault(value, set()).add(y)
+            pixel_counts[value] = pixel_counts.get(value, 0) + 1
+            seen.add(value)
+        for value in seen:
+            column_counts[value] = column_counts.get(value, 0) + 1
+
+    need = field_coverage * strip.width
+    candidates = [value for value in sorted(rows_seen)
+                  if value != background
+                  and len(rows_seen[value]) == height
+                  and column_counts[value] >= need]
+    if len(candidates) > 1:
+        names = ", ".join(str(value) for value in candidates)
+        raise ValueError(
+            f"cannot tell the field from another full-height band (indices {names} "
+            f"both cover at least {field_coverage:.0%} of {strip.width} columns); "
+            "lower field_coverage or pass blank explicitly to inspect_strip/fit")
+    blank = candidates[0] if candidates else None
+    rejected = tuple(
+        (value, f"every row but only {column_counts[value]} of {strip.width} columns")
+        for value in sorted(rows_seen)
+        if value != background and value != blank
+        and len(rows_seen[value]) == height and column_counts[value] < need)
+    ink = tuple(sorted(value for value in rows_seen if value not in (background, blank)))
+    if not ink:
+        raise ValueError(
+            f"every pixel is background or field (indices {background} and {blank}); "
+            "nothing draws in this band")
+    return StripProbe(
+        background=background,
+        blank=blank,
+        ink=ink,
+        columns=strip.width,
+        field_columns=column_counts.get(blank, 0) if blank is not None else 0,
+        ink_pixels=sum(count for value, count in pixel_counts.items() if value in ink),
+        rejected=rejected,
+    )
+
+
 def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
                   ink: int | Iterable[int] | None = None,
                   blank: int | None = None,
-                  normalise: Mapping[int, int] | None = None) -> StripMetrics:
+                  normalise: Mapping[int, int] | None = None,
+                  probe: bool = False) -> StripMetrics:
     """Measure a baked line from pixels alone: runs, gaps, pitch, glyph box.
 
     The gap between two ink runs is the letter gap when it repeats and a word
@@ -703,11 +791,17 @@ def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
     ``ink`` names the palette indices that draw; ``blank`` names the one
     palette index of a painted field. Pass them for a sheet that paints a field
     behind the letters; without them, every non-background pixel counts and
-    such a line measures as one run.
+    such a line measures as one run. ``probe=True`` infers both from the pixels
+    (:func:`probe_strip`) instead, and refuses to mix inference with a hint.
     """
     band = rows or (0, strip.height)
     if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
         raise ValueError(f"row band {band[0]}:{band[1]} outside a {strip.height}-row strip")
+    if probe:
+        if ink is not None or blank is not None:
+            raise ValueError("probe=True infers ink and blank; pass neither")
+        found = probe_strip(strip, rows=band, normalise=normalise)
+        ink, blank = found.ink, found.blank
     inked_indices = _ink_indices(ink, strip.background)
     blank = _blank_index(blank, strip.background, inked_indices)
     table = _normalised(normalise)
@@ -747,6 +841,7 @@ class StripFit:
     space: int
     insets: tuple[tuple[str, int], ...]
     attempts: tuple[tuple[str, str], ...]
+    inferred: StripProbe | None = None
 
     @property
     def params(self) -> dict[str, object]:
@@ -760,7 +855,8 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
         models: tuple[str, ...] = ("runs", "pitch", "proportional"),
         ink: int | Iterable[int] | None = None,
         blank: int | None = None,
-        normalise: Mapping[int, int] | None = None) -> StripFit:
+        normalise: Mapping[int, int] | None = None,
+        probe: bool = False) -> StripFit:
     """Fit a baked line without being told which layout model it uses.
 
     Three models exist because real strips differ: one run per letter with
@@ -775,8 +871,19 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
     space and single-character insets of the proportional model are searched,
     so a new label needs a strip, a text and nothing else. When nothing fits,
     the error names what each model objected to instead of only the last one.
+
+    ``probe=True`` additionally infers the drawing indices and the painted
+    field from the pixels (:func:`probe_strip`), so a strip with a field behind
+    its letters needs no palette knowledge either. The inference is kept in
+    :attr:`StripFit.inferred` so a caller can print what was assumed.
     """
     attempts: list[tuple[str, str]] = []
+    inferred: StripProbe | None = None
+    if probe:
+        if ink is not None or blank is not None:
+            raise ValueError("probe=True infers ink and blank; pass neither")
+        inferred = probe_strip(strip, rows=rows, normalise=normalise)
+        ink, blank = inferred.ink, inferred.blank
 
     def attempt(label: str, run) -> StripFit | None:
         try:
@@ -785,7 +892,7 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
             attempts.append((label, str(exc)))
             return None
         return StripFit(font=font, model=label.split(" ")[0], space=font.space,
-                        insets=(), attempts=tuple(attempts))
+                        insets=(), attempts=tuple(attempts), inferred=inferred)
 
     if "runs" in models:
         found = attempt("runs", lambda: build_font(strip, text, rows=rows,
@@ -810,7 +917,7 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
                     return StripFit(font=found.font, model="proportional",
                                     space=found.space,
                                     insets=tuple(sorted(insets.items())),
-                                    attempts=tuple(attempts))
+                                    attempts=tuple(attempts), inferred=inferred)
 
     if "pitch" in models and positions is None:
         found = attempt("pitch", lambda: fit_pitch(strip, text, rows=rows,

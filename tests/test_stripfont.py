@@ -856,3 +856,130 @@ def test_normalise_folds_a_dimmed_shade_into_the_row_shade() -> None:
     assert reproduces(dimmed, font, "PRESS START", (0, HEIGHT), {13: SHADES[0]})
     with pytest.raises(ValueError, match="is not 4bpp"):
         build_font(dimmed, "PRESS START", normalise={13: 16})
+
+
+def test_probe_reads_the_field_and_the_ink_from_the_pixels() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    strip = make_fielded_strip("PRESS START")
+    found = probe_strip(strip)
+
+    assert (found.background, found.blank, found.ink) == (BACKGROUND, 1, (15,))
+    assert found.columns == WIDTH and found.field_columns == WIDTH
+    assert found.ink_pixels == sum(
+        1 for column in strip.columns for value in column if value == 15)
+    assert found.rejected == ()
+
+
+def test_probe_leaves_a_transparent_strip_without_a_field() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    found = probe_strip(make_strip("PRESS START"))
+
+    assert found.blank is None and found.field_columns == 0
+    # Every row shade draws; none of them spans the full height, so none can be
+    # mistaken for a field and nothing has to be rejected.
+    assert found.ink == tuple(sorted(SHADES))
+    assert found.rejected == ()
+
+
+def test_probe_names_the_full_height_index_it_did_not_take_for_a_field() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    columns = [list(column) for column in make_fielded_strip("PRESS START").columns]
+    # A shadow column like the copyright ribbon's index 9: it runs from the top
+    # row to the bottom row, but only in every eighth column.
+    for x in range(0, WIDTH, 16):
+        for y in range(HEIGHT):
+            columns[x][y] = 9
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    found = probe_strip(strip)
+
+    assert found.blank == 1 and found.ink == (9, 15)
+    assert found.rejected == ((9, f"every row but only {WIDTH // 16} of {WIDTH} columns"),)
+
+
+def test_probe_refuses_two_full_height_bands() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    columns = [[1 if x % 2 == 0 else 2 for _ in range(HEIGHT)] for x in range(WIDTH)]
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    # At the default coverage neither band qualifies, so the honest answer is
+    # "no field" instead of picking the more frequent half at random.
+    found = probe_strip(strip)
+    assert found.blank is None and found.ink == (1, 2)
+    # Lowering the bar makes both qualify; then the tool refuses to choose.
+    with pytest.raises(ValueError, match="cannot tell the field from another full-height band"):
+        probe_strip(strip, field_coverage=0.5)
+
+
+def test_probe_folds_aliases_before_counting_coverage() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    columns = [list(column) for column in make_fielded_strip("PRESS START").columns]
+    columns[20][TOP] = 13
+    strip = Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+    assert probe_strip(strip).ink == (13, 15)
+    assert probe_strip(strip, normalise={13: 15}).ink == (15,)
+
+
+def test_probe_validates_its_coverage_decision() -> None:
+    from glyphwerk.gfx.stripfont import probe_strip
+
+    strip = make_fielded_strip("PRESS START")
+    for bad in (0, -0.5, 1.5):
+        with pytest.raises(ValueError, match="field_coverage must be inside"):
+            probe_strip(strip, field_coverage=bad)
+    with pytest.raises(ValueError, match="row band 4:2"):
+        probe_strip(strip, rows=(4, 2))
+
+
+def test_inspect_measures_a_field_without_palette_hints() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    metrics = inspect_strip(make_fielded_strip("PRESS START"), probe=True)
+
+    assert metrics.runs == 10 and metrics.start == 5
+    assert metrics.shades == (15, 15, 15, 15, 15)
+    with pytest.raises(ValueError, match="pass neither"):
+        inspect_strip(make_fielded_strip("PRESS START"), probe=True, ink=15)
+
+
+def test_fit_needs_only_a_strip_and_a_text_with_a_field() -> None:
+    from glyphwerk.gfx.stripfont import fit
+
+    result = fit(make_fielded_strip("PRESS START"), "PRESS START", probe=True)
+
+    assert result.model == "runs" and result.font.fill == 1
+    assert (result.font.start, result.font.space) == (5, 3)
+    assert result.inferred is not None and result.inferred.blank == 1
+    assert result.inferred.ink == (15,)
+
+
+def test_stripfont_probe_cli_needs_no_palette_arguments(tmp_path, capsys) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import IndexedImage, write_png
+
+    strip = make_fielded_strip("PRESS START")
+    pixels = bytes(strip.pixel(x, y) for y in range(HEIGHT) for x in range(WIDTH))
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    source = tmp_path / "probe.png"
+    source.write_bytes(write_png(IndexedImage(WIDTH, HEIGHT, pixels, palette)))
+
+    assert main(["gfx", "stripfont-probe", "--png", str(source),
+                 "--box", f"0,0,{WIDTH},{HEIGHT}", "--background", "0"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data["blank"], data["ink"]) == (1, [15])
+    assert data["field_columns"] == WIDTH and data["runs"] == 10
+    # 7-px art on a 9-px pitch leaves a 2-px letter gap; the word space is the
+    # 3 px the bake adds on top of it.
+    assert (data["start"], data["letter_gap"], data["word_space"]) == (5, 2, 3)
+
+    assert main(["gfx", "stripfont-fit", "--png", str(source),
+                 "--box", f"0,0,{WIDTH},{HEIGHT}", "--background", "0",
+                 "--text", "PRESS START", "--probe"]) == 0
+    fitted = json.loads(capsys.readouterr().out)
+    assert fitted["model"] == "runs" and fitted["inferred"]["blank"] == 1

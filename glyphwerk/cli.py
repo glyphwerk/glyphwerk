@@ -981,6 +981,35 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "stripfont-probe":
+        from glyphwerk.gfx.stripfont import Strip, inspect_strip, probe_strip
+
+        image = read_png(Path(args.png).read_bytes())
+        x, y, width, height = (int(v) for v in args.box.split(","))
+        strip = Strip.from_image(image, x, y, width, height, background=args.background)
+        rows = tuple(int(v) for v in args.rows.split(":")) if args.rows else None
+        found = probe_strip(strip, rows=rows, normalise=_palette_map(args.normalise),
+                           field_coverage=args.field_coverage)
+        metrics = inspect_strip(strip, rows=rows, ink=found.ink, blank=found.blank,
+                                normalise=_palette_map(args.normalise))
+        print(json.dumps({
+            "ok": True, "png": args.png, "box": args.box,
+            "background": found.background,
+            "blank": found.blank,
+            "ink": list(found.ink),
+            "columns": found.columns,
+            "field_columns": found.field_columns,
+            "ink_pixels": found.ink_pixels,
+            "rejected": [{"index": index, "why": why} for index, why in found.rejected],
+            "runs": metrics.runs, "start": metrics.start, "end": metrics.end,
+            "letter_gap": metrics.letter_gap,
+            "word_space": (None if metrics.letter_gap is None or not metrics.word_gaps
+                           else metrics.word_gaps[0] - metrics.letter_gap),
+            "pitch": metrics.pitch,
+            "shades": list(metrics.shades),
+        }))
+        return 0
+
     if args.action == "stripfont-metrics":
         from glyphwerk.gfx.stripfont import Strip, inspect_strip
 
@@ -990,7 +1019,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         rows = tuple(int(v) for v in args.rows.split(":")) if args.rows else None
         ink = _ink_arg(args.ink)
         metrics = inspect_strip(strip, rows=rows, ink=ink, blank=args.blank,
-                                normalise=_palette_map(args.normalise))
+                                normalise=_palette_map(args.normalise),
+                                probe=args.probe)
         data = {"ok": True, "png": args.png, "box": args.box,
                 **{name: (list(value) if isinstance(value, tuple) else value)
                    for name, value in vars(metrics).items()}}
@@ -1012,7 +1042,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
                   if args.fit_spaces else (2, 3, 4, 5))
         result = fit(strip, args.text, rows=rows, positions=positions, spaces=spaces,
                      ink=_ink_arg(args.ink),
-                     blank=args.blank, normalise=_palette_map(args.normalise))
+                     blank=args.blank, normalise=_palette_map(args.normalise),
+                     probe=args.probe)
         print(json.dumps({
             "ok": True, "png": args.png, "box": args.box, "text": args.text,
             **result.params,
@@ -1020,6 +1051,12 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             "top": result.font.top, "height": result.font.height,
             "shades": list(result.font.shades), "fill": result.font.fill,
             "advance_px": result.font.measure(args.text), "strip_px": strip.width,
+            "inferred": (None if result.inferred is None else {
+                "background": result.inferred.background,
+                "blank": result.inferred.blank,
+                "ink": list(result.inferred.ink),
+                "field_columns": result.inferred.field_columns,
+            }),
             "failed": [label for label, _error in result.attempts],
         }))
         return 0
@@ -1345,6 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
                                        "stripfont", "stripfont-batch", "stripfont-scan",
                                        "stripfont-metrics", "stripfont-fit",
+                                       "stripfont-probe",
                                        "harvest-glyphs", "font-lint", "obj-frames",
                                        "inventory"])
     pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
@@ -1377,6 +1415,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="stripfont*: palette index of a painted field behind the letters")
     pg.add_argument("--normalise",
                     help="stripfont*: palette aliases source:target,... (e.g. 13:15 for dimmed white)")
+    pg.add_argument("--probe", action="store_true",
+                    help="stripfont-metrics/fit: infer ink and field from the pixels (pass neither --ink nor --blank)")
+    pg.add_argument("--field-coverage", type=float, default=0.9,
+                    help="stripfont-probe: column share a painted field must reach (default 0.9)")
     pg.add_argument("--report",
                     help="sheet-label/stripfont-batch/-scan/harvest-glyphs: JSON report to write")
     pg.add_argument("--dry-run", action="store_true",
@@ -1560,6 +1602,7 @@ def main(argv: list[str] | None = None) -> int:
                   "stripfont-batch": ["manifest"],
                   "stripfont-scan": ["png"],
                   "stripfont-metrics": ["png", "box"],
+                  "stripfont-probe": ["png", "box"],
                   "stripfont-fit": ["png", "text", "box"],
                   "harvest-glyphs": ["rom", "job", "letters"],
                   "font-lint": ["rom", "table_offset", "codepoints"],
