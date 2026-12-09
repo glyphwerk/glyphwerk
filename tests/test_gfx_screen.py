@@ -465,3 +465,17 @@ def test_a_shadow_difference_inside_the_art_is_still_refused() -> None:
     with pytest.raises(ValueError, match="two arts"):
         harvest([Line(8, "A", "A", GREY, GREY_SHADOW),
                  Line(24, "A", "A", GREY, GREY_SHADOW)], pixels, field=BACKGROUND)
+
+
+def test_a_title_font_twenty_rows_tall_is_a_legal_band() -> None:
+    """The ending screen's title is 20 rows, so 16 is not the ceiling."""
+    base = {"background": BACKGROUND, "space": 19, "start": 42, "box": [40, 238],
+            "jobs": [{"name": "end", "sheet": "0x0410B20", "map": "0x0410B94",
+                      "lines": [{"top": 66, "core": RED, "edge": RED_SHADOW,
+                                 "text": "THE END", "new_text": "ENDE"}]}]}
+    base["height"] = 20
+    _data, jobs = load_jobs_from_dict(base, "title.json")
+    assert jobs[0].height == 20
+    base["height"] = 33
+    with pytest.raises(ValueError, match="height must be 1..32"):
+        load_jobs_from_dict(base, "title.json")

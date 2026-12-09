@@ -51,6 +51,7 @@ DEFAULT_PER_ROW = 16
 # starts 16 rows lower. Reading a whole lead picks up the next line's ascenders
 # and splits words into bogus ink runs, so a job states its own band height.
 DEFAULT_HEIGHT = 16
+MAX_HEIGHT = 32  # a title font is 20 rows tall; a lead is 16
 MAX_TILES = 0x3FF  # 10 bits; bit 10 is the x-flip
 DEFAULT_SPACE = 6
 DEFAULT_START = 8
@@ -144,8 +145,8 @@ class ScreenJob:
             raise ValueError(f"{where}: no lines")
         box = merged.get("box")
         height = int(merged.get("height", DEFAULT_HEIGHT))
-        if not 1 <= height <= DEFAULT_PER_ROW:
-            raise ValueError(f"{where}: height must be 1..{DEFAULT_PER_ROW}, got {height}")
+        if not 1 <= height <= MAX_HEIGHT:
+            raise ValueError(f"{where}: height must be 1..{MAX_HEIGHT}, got {height}")
         return cls(
             name=str(merged["name"]), sheet=_offset(merged["sheet"]),
             map=_offset(merged["map"]), lines=lines,
