@@ -328,3 +328,29 @@ def test_player_pointer_none_skips_the_read() -> None:
     live = read_live_map(_make_dump_with_player(), player_pointer=None)
     assert live.player_x is None
     assert live.issues == []
+
+
+def test_vanilla_connection_count_is_unsigned() -> None:
+    """A byte count of 200 is 200, not -56."""
+    dump = _make_dump(connections=0x08004280)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(0x08004280)] = 200
+
+    live = read_live_map(_rebuild(dump, mutate), connection_layout="vanilla")
+    assert live.connections == []
+    assert any("claims 200" in issue for issue in live.issues)
+
+
+def test_to_world_only_notes_seams_to_other_maps() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        # Point every connection back at the dumped map itself.
+        for index in range(2):
+            rom[_off(CONNECTION_ARRAY) + index * 12 + 8] = 0
+            rom[_off(CONNECTION_ARRAY) + index * 12 + 9] = 0
+
+    world = read_live_map(_rebuild(dump, mutate)).to_world()
+    assert world.connections[(0, 0)][0] == ("D", 12, 0, 0)
+    assert not any("border connection" in issue for issue in world.issues)

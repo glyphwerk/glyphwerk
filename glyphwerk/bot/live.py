@@ -251,10 +251,18 @@ class LiveMap:
                 (c.direction_key, c.offset, c.map_group, c.map_num)
                 for c in self.connections
             ]
-            issues.append(
-                f"{len(self.connections)} border connection(s) recorded; a "
-                f"route across the seam needs the destination map in the same world"
-            )
+            # Only a seam to a *different* map needs the other map's rows.
+            # A connection that points back at this map already has them and
+            # must not read like a missing piece.
+            elsewhere = [
+                c for c in self.connections
+                if (c.map_group, c.map_num) != key
+            ]
+            if elsewhere:
+                issues.append(
+                    f"{len(elsewhere)} border connection(s) to another map; a "
+                    f"route across the seam needs the destination map in the same world"
+                )
         npc_flags: dict[tuple[int, int, int, int], list[int | str]] = {}
         for obj in self.objects:
             npc_flags[(self.map_group, self.map_num, obj.x, obj.y)] = [obj.flag]
@@ -381,7 +389,9 @@ def _read_connections(rom: bytes, off: int, live: LiveMap, *, layout: str) -> No
         count = struct.unpack_from("<i", rom, off)[0]
         size = 12
     elif layout == "vanilla":
-        count = struct.unpack_from("<b", rom, off)[0]
+        # Vanilla stores the count as a byte (``u8``); reading it as a signed
+        # byte would report 200 entries as "-56" and hide the real value.
+        count = struct.unpack_from("<B", rom, off)[0]
         size = 4
     else:
         raise DumpError(f"unknown connection layout {layout!r}; use 'cfru' or 'vanilla'")
