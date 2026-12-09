@@ -265,6 +265,20 @@ def test_a_message_right_after_bytecode_is_extracted():
     assert result.rejected_boundary == 0
 
 
+def test_an_xse_pointer_into_a_sentence_tail_is_still_rejected():
+    """The longer message may have no pointer of its own and still cover the tail."""
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Say Hello there")
+    rom[0x400] = 0x67  # xse_msgbox
+    _put_pointer(rom, 0x401, 0x204)  # tail "Hello there"
+
+    assert extract.has_clean_start(rom, 0x204) is False
+    result = extract.extract_rom(rom)
+    assert result.catalog["entries"] == []
+    assert result.rejected_boundary == 1
+
+
 def test_a_data_pointer_into_text_is_still_a_boundary_rejection():
     """Only XSE sites may start behind bytecode; aligned words stay suspicious."""
     rom = bytearray(0x1000)

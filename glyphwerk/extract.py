@@ -214,6 +214,36 @@ def has_clean_start(rom: bytes | bytearray, offset: int) -> bool:
     return position >= 0 and rom[position] == 0xFF
 
 
+def _inside_earlier_string(
+    rom: bytes | bytearray,
+    offset: int,
+    *,
+    min_letters: int,
+    min_core_share: float,
+    max_bytes: int,
+) -> bool:
+    """True when the strict string after the previous terminator covers ``offset``.
+
+    A suffix may be reachable through its own site (shared suffix) and still be
+    the tail of a longer message. The scan backwards makes that visible even
+    when the longer string has no pointer of its own.
+    """
+    start = rom.rfind(b"\xff", max(0, offset - max_bytes), offset)
+    if start < 0 or start + 1 >= offset:
+        return False
+    parsed, _reason = _scan_strict_pcs(
+        rom,
+        start + 1,
+        min_letters=min_letters,
+        min_core_share=min_core_share,
+        max_bytes=max_bytes,
+    )
+    if parsed is None:
+        return False
+    _text, byte_length = parsed
+    return start + 1 < offset < start + 1 + byte_length
+
+
 def _scan_strict_pcs(
     rom: bytes | bytearray,
     offset: int,
@@ -451,7 +481,14 @@ def extract_rom(
             # string covers.
             xse_site = any(site.kind.startswith("xse_") for site in sites)
             sentence_like = "A" <= text[:1] <= "Z" and " " in text
-            if not (xse_site and sentence_like) or any(
+            tail = _inside_earlier_string(
+                rom,
+                target,
+                min_letters=min_letters,
+                min_core_share=min_core_share,
+                max_bytes=max_bytes,
+            )
+            if not (xse_site and sentence_like) or tail or any(
                 start < target < end for start, end in covered
             ):
                 rejected_boundary += 1
