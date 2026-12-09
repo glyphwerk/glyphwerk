@@ -339,6 +339,22 @@ def test_align_center_puts_the_word_in_the_middle_of_the_clear_range():
     assert pixel(patched, 2, 2) == BG
 
 
+def test_align_center_ignores_the_whole_trailing_gap_of_a_wide_cell():
+    """A glyph cell wider than its ink must not shift the centre by the gap."""
+    rom = make_rom()
+    # "C" is five columns of ink in an eight-pixel cell, so the unused gap is
+    # three pixels, not one. Counting the whole advance and subtracting the gap
+    # of the *last* glyph gives 13 px of line for a 21 px clear range, so the
+    # line starts at column 6 instead of 5.
+    job = label(new_text="CC", align="center", clear_cols=(2, 22),
+                glyphs={"C": sh.Glyph(ART["C"], 8)})
+    patched, reports = sh.apply(rom, [job])
+    assert reports[0].needed_px == 22       # start 6 plus 16 px of advances
+    assert pixel(patched, 7, 2) == SHADES[0]       # first C at 6, ink at +1
+    assert pixel(patched, 15, 2) == SHADES[0]      # second C at 14, ink at +1
+    assert pixel(patched, 5, 2) == BG
+
+
 def test_align_and_start_contradict_each_other():
     with pytest.raises(ValueError, match="align='center' and start="):
         sh.SheetLabel.from_dict({"name": "t", "sheet": SHEET, "tiles": (0,), "new_text": "A",

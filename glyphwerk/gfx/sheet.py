@@ -211,8 +211,13 @@ class LabelReport:
 def _centred(font: StripFont, label: SheetLabel, strip: Strip) -> StripFont:
     """Put the rendered line in the middle of the clear range."""
     left, right = label.clear_cols or (0, strip.width)
-    # The trailing gap after the last glyph is not ink, so it is not width.
-    text_px = font.measure(label.new_text) - 1
+    # The trailing gap after the last glyph is not ink, so it is not width. The
+    # cell is wider than the letter when the advance leaves a gap of ``g``
+    # pixels; subtracting 1 was only right for ``g == 1``.
+    text_px = font.measure(label.new_text)
+    if label.new_text and label.new_text[-1] != " ":
+        glyph = font.glyphs[label.new_text[-1]]
+        text_px -= glyph.advance - len(glyph.rows[0])
     start = left + (right - left + 1 - text_px) // 2
     return font.__class__(font.glyphs, font.top, font.height, font.shades,
                           font.background, font.space, start)
