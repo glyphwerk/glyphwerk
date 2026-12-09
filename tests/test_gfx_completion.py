@@ -315,3 +315,36 @@ def test_main_strict_exits_zero_when_complete(tmp_path: Path) -> None:
     )
     args.strict = True
     assert main(args) == 0
+
+
+def test_reports_on_the_gated_pair_raise_no_provenance_point() -> None:
+    # The OCR audit may render the shipped build, so both digests of the gate
+    # are legal bases; only a third one is a question nobody can answer.
+    other = "2" * 64
+    data = _build(gate=_gate(base_sha256=SHA, other_sha256=other),
+                  coverage=_coverage(rom_sha256=other))
+    assert data["provenance"]["gate_names_the_pair"] is True
+    assert data["provenance"]["not_measured_on_the_gated_pair"] == []
+
+
+def test_a_report_from_a_third_build_is_named_and_blocks_completeness() -> None:
+    other = "2" * 64
+    status = _status({"offset": "0x0E991F8", "status": "done", "verified": True})
+    data = _build(gate=_gate(base_sha256=SHA, other_sha256=other),
+                  coverage=_coverage(rom_sha256="3" * 64), status=status)
+    assert [item["report"] for item in data["provenance"]["not_measured_on_the_gated_pair"]] == [
+        "coverage"
+    ]
+    assert data["graphics_complete"] is False
+    reasons = verdict(data)
+    assert any("coverage" in reason and "did not compare" in reason for reason in reasons)
+    assert "Not every report was measured on the gated pair" in markdown(data)
+
+
+def test_a_gate_without_digests_makes_no_provenance_claim() -> None:
+    # Older gate reports name the files only. Saying "nothing proven" there
+    # would turn a missing field into a finding.
+    data = _build()
+    assert data["provenance"]["gate_names_the_pair"] is False
+    assert data["provenance"]["not_measured_on_the_gated_pair"] == []
+    assert "names no digests" in markdown(data)

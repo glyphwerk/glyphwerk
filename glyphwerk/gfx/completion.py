@@ -177,6 +177,28 @@ def build(
     }
     asset_set_carries_over = gate_counts["dropped"] == 0 and gate_counts["added"] == 0
 
+    # Every count below is only evidence for the build it was measured on. The
+    # gate names the digest of the pair it compared, so the expected chain can
+    # be checked instead of assumed: the inventory and the frame screen see the
+    # base build, the OCR audit may see either (it renders the shipped one). A
+    # third digest is a report about a ROM nobody can name any more.
+    gated = [digest for digest in (gate.get("base_sha256"), gate.get("other_sha256")) if digest]
+    unproven = [
+        {"report": name, "rom_sha256": digest}
+        for name, digest in (
+            ("inventory", inventory["rom_sha256"]),
+            ("coverage", coverage["rom_sha256"]),
+            ("objects", objects["rom_sha256"]),
+        )
+        if gated and digest not in gated
+    ]
+    provenance = {
+        "gate_base_sha256": gate.get("base_sha256"),
+        "gate_other_sha256": gate.get("other_sha256"),
+        "gate_names_the_pair": bool(gated),
+        "not_measured_on_the_gated_pair": unproven,
+    }
+
     graphics_complete = (
         readable_left == 0
         and obj_readable == 0
@@ -184,6 +206,7 @@ def build(
         and gate_counts["added"] == 0
         and not unexpected
         and not offline
+        and not unproven
     )
     return {
         "schema_version": SCHEMA_VERSION,
@@ -211,6 +234,7 @@ def build(
         # The coverage pass runs on the base asset set. If the gate proves the
         # patched build references exactly that set, the counts carry over.
         "asset_set_carries_over": asset_set_carries_over,
+        "provenance": provenance,
         "lz77": lz77,
         "obj_frames": obj_frames,
         "text_sheets": {
@@ -249,6 +273,11 @@ def verdict(data: dict) -> list[str]:
         reasons.append(f"asset gate: {gate['dropped']} site(s) dropped, {gate['added']} added")
     if gate["unexpected_changes"]:
         reasons.append(f"asset gate: {len(gate['unexpected_changes'])} unexpected change(s)")
+    for item in data["provenance"]["not_measured_on_the_gated_pair"]:
+        reasons.append(
+            f"the {item['report']} report was measured on ROM {item['rom_sha256'][:12]}…,"
+            " which the asset gate did not compare"
+        )
     return reasons
 
 
@@ -269,8 +298,26 @@ def markdown(data: dict) -> str:
         f"- inventory: `{data['sources']['inventory'][:16]}`",
         f"- LZ77 OCR audit: `{data['sources']['coverage'][:16]}`",
         f"- OBJ frame screen: `{data['sources']['objects'][:16]}`",
-        "- asset gate: base build against patched build (below).",
+        (
+            f"- asset gate: base `{data['provenance']['gate_base_sha256'][:16]}` against patched"
+            f" `{data['provenance']['gate_other_sha256'][:16]}`"
+            if data["provenance"]["gate_base_sha256"] and data["provenance"]["gate_other_sha256"]
+            else "- asset gate: base build against patched build (the report names no digests)"
+        ),
         "",
+        *(
+            [
+                "**Not every report was measured on the gated pair**: "
+                + ", ".join(
+                    f"{item['report']} on `{item['rom_sha256'][:16]}`"
+                    for item in data["provenance"]["not_measured_on_the_gated_pair"]
+                )
+                + " - those counts describe a ROM the gate never compared.",
+                "",
+            ]
+            if data["provenance"]["not_measured_on_the_gated_pair"]
+            else []
+        ),
         (
             "The OCR pass ran on the base asset set and the gate proves the patched build"
             " references exactly that set, so the counts carry over."
