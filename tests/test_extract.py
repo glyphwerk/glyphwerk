@@ -67,6 +67,9 @@ def test_dedupes_identical_text_and_keeps_every_site():
     assert manifest["offset"] == 0x200
     assert len(manifest["sites"]) == 3
     assert {site["offset"] for site in manifest["sites"]} == {0x400, 0x404, 0x502}
+    # Each site names the copy its word points at, not the merged entry offset.
+    assert {site["offset"]: site["target"] for site in manifest["sites"]} == {0x400: 0x200, 0x404: 0x300,
+                                                                            0x502: 0x300}
 
 
 def test_strict_pcs_rejects_binary_and_incomplete_runs():
@@ -149,6 +152,22 @@ def test_cli_writes_catalog_and_manifest(tmp_path, synthetic_rom):
     assert data["pointer_targets"] > 0
 
 
+def test_cli_creates_missing_output_directories(tmp_path, synthetic_rom):
+    """A fresh --out directory must not fail after the ROM was parsed."""
+    rom_path = tmp_path / "synthetic.gba"
+    rom = bytearray(synthetic_rom.rom)
+    rom[0x2FFF] = 0xFF
+    rom_path.write_bytes(rom)
+    out = tmp_path / "fresh" / "nested" / "catalog.json"
+    manifest = tmp_path / "fresh" / "nested" / "manifest.json"
+
+    assert main(["extract", str(rom_path), "--out", str(out), "--manifest", str(manifest),
+                 "--min-offset", "0x3000"]) == 0
+
+    assert json.loads(out.read_text(encoding="utf-8"))["entries"]
+    assert json.loads(manifest.read_text(encoding="utf-8"))["pointer_targets"] > 0
+
+
 def test_slot_budget_claims_zero_padding_up_to_next_string():
     rom = bytearray(0x1000)
     rom[0x1FF] = 0xFF
@@ -223,3 +242,88 @@ def test_inner_starts_are_skipped_by_default():
     inner = extract.extract_rom(rom, allow_inner=True)
     assert {entry["source"] for entry in inner.catalog["entries"]} == {"Full line", "line"}
     assert inner.inner_starts == 1
+
+
+def test_a_message_right_after_bytecode_is_extracted():
+    """A script operand before a message is not proof of a sentence fragment.
+
+    Hacks often keep field prompts directly behind the operand of the script
+    command that shows them. 0x02 is both an operand and the letter "Á", so the
+    old boundary check dropped the message. An XSE site, a sentence-like start
+    and no longer accepted string covering the target identify it safely.
+    """
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0x02  # operand of a preceding script command
+    _put_string(rom, 0x200, "Sample prompt")
+    rom[0x400] = 0x67  # xse_msgbox
+    _put_pointer(rom, 0x401, 0x200)
+
+    assert extract.has_clean_start(rom, 0x200) is False
+    result = extract.extract_rom(rom)
+    assert [entry["source"] for entry in result.catalog["entries"]] == ["Sample prompt"]
+    assert result.inner_starts == 1
+    assert result.rejected_boundary == 0
+
+
+def test_an_xse_pointer_into_a_sentence_tail_is_still_rejected():
+    """The longer message may have no pointer of its own and still cover the tail."""
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Say Hello there")
+    rom[0x400] = 0x67  # xse_msgbox
+    _put_pointer(rom, 0x401, 0x204)  # tail "Hello there"
+
+    assert extract.has_clean_start(rom, 0x204) is False
+    result = extract.extract_rom(rom)
+    assert result.catalog["entries"] == []
+    assert result.rejected_boundary == 1
+
+
+def test_a_data_pointer_into_text_is_still_a_boundary_rejection():
+    """Only XSE sites may start behind bytecode; aligned words stay suspicious."""
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0x02
+    _put_string(rom, 0x200, "Sample prompt")
+    _put_pointer(rom, 0x400, 0x200)
+
+    result = extract.extract_rom(rom)
+    assert result.catalog["entries"] == []
+    assert result.rejected_boundary == 1
+
+
+def test_a_plausible_string_over_max_bytes_is_counted_apart_from_noise():
+    """A long dialogue must not vanish inside ``rejected_invalid``.
+
+    The Radical Red Union Room tutorial is 543 bytes of clean PCS, so the
+    default 512-byte window cut it off and the summary lumped it in with real
+    binary noise. The counter says "there is text here, raise --max-bytes".
+    """
+    rom = bytearray(0x8000)
+    rom[0x2FFF] = 0xFF
+    text = "word " * 120
+    raw, bad = encode(text, terminate=True)
+    assert not bad and len(raw) > 512
+    rom[0x3000:0x3000 + len(raw)] = raw
+    _put_pointer(rom, 0x2000, 0x3000)
+    rom[0x3FFE] = 0xFF
+
+    short = extract.extract_rom(rom, max_bytes=512)
+    assert short.catalog["entries"] == []
+    assert short.rejected_too_long == 1
+    assert short.rejected_invalid == 1
+    assert short.summary()["rejected_too_long"] == 1
+
+    long = extract.extract_rom(rom, max_bytes=1024)
+    assert [entry["source"] for entry in long.catalog["entries"]] == [text]
+    assert long.rejected_too_long == 0
+
+
+def test_binary_noise_is_not_reported_as_too_long():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    rom[0x200] = 0x30  # unknown byte: real noise, not a truncated string
+    _put_pointer(rom, 0x400, 0x200)
+
+    result = extract.extract_rom(rom, max_bytes=64)
+    assert result.rejected_invalid == 1
+    assert result.rejected_too_long == 0

@@ -86,6 +86,29 @@ glyphwerk gfx label --png bag_caption.png --font-sheet font_sheet.png --cell 16x
 
 Then `gfx import` as above. A caption change becomes three commands, with no drawing.
 
+## 4. Inventory: what a graphics pass has to cover
+
+"Every graphic is checked" is only true against a counted list. `gfx inventory` builds that list from the ROM itself:
+
+```
+glyphwerk gfx inventory --rom game.gba --window 256:32768 --out inventory.json
+```
+
+It scans every 4-byte aligned word, keeps the targets that validate as a GBA BIOS type-0x10 LZ77 stream, counts the pointer sites per stream and skips words inside a compressed payload (they are pixels, not pointers, even when they look like one).
+
+`--window MIN:MAX` takes the size range a renderer or OCR pass actually covered and reports the gap: how many streams fell outside it, and how many of those are at least `--min-tiles` 8x8 tiles large - the ones that could hold a word.
+
+The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report.
+
+```
+{"referenced_lz77_assets": 10010, "pointer_sites": 12397,
+ "size_buckets": {"<=512B": 5577, "<=4KiB": 4260, "<=16KiB": 170, ">16KiB": 3},
+ "window": {"min_bytes": 256, "max_bytes": 32768, "covered": 5214,
+            "outside": 4796, "outside_with_word_area": 447, "complete": false}}
+```
+
+A window that reports `"complete": true` means every referenced stream was inside it. It does not mean the streams contain readable text: OCR reads rendered glyph shapes, so a tileset or sprite sheet counts as "no layout text", not as "no text at all".
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`). No game graphics are in the repository.

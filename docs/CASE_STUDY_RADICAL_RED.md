@@ -144,6 +144,33 @@ the decoded layer and a local vision check all read `DRÜCKE START`, and a pixel
 diff against the previous build shows 188 changed pixels, all of them inside
 the text strip.
 
+### Letters the sheet does not have
+
+The last baked label in this build taught the opposite lesson: sometimes the
+pixels you need are not on the sheet at all. The PC/box menu atlas holds
+`CANCEL`, `CLOSE` and `CLOSE BOX`, so German cannot spell `SCHLIESSEN` there:
+`H` and `I` simply do not exist in the image. Drawing them would be guessing.
+
+`glyphwerk gfx harvest-glyphs` measures them instead. It takes one or more
+*donor* strips of the same baked font, re-renders each donor's own visible
+English from the pixels it measured, and only then hands over the letterforms.
+Two donors may not disagree about a letter's art, the widest advance wins
+(a trailing glyph can only be measured with the minimum gap), and a letter no
+donor has is named instead of silently blanked:
+
+```bash
+glyphwerk gfx harvest-glyphs --rom base.gba --job donors/pc_close_box.json \
+  --letters HI --out glyphs_hi.json
+```
+
+The output is the `glyphs` fragment a `sheet-label` job pastes. On this build
+the harvested `C E S O X` matched the summary screen's already verified 4x7
+art pixel for pixel, which is how the reconstruction got its `H` and `I` from
+measurement rather than invention. Of the five labels in that atlas only
+`CLOSE BOX` is flat ink on a flat plaque; the other four are gradient/dither
+lettering that a per-pixel repaint cannot reproduce, so they are documented as
+not editable with this method instead of being forced.
+
 The same recipe applies to the other text graphics.
 
 Those pieces are not Radical-Red-specific; they are the reason the next

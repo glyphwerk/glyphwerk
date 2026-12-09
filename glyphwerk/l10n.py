@@ -455,7 +455,7 @@ def coverage(catalog: dict) -> dict[str, int | float]:
 def width_audit(catalog: dict, profile: GameProfile, *, window: str | None = None,
                 limit_px: int | None = None, exclude_categories: tuple[str, ...] = (),
                 fonts: FontWidths | None = None, worst: int = 25,
-                expand_buffers: bool = True) -> dict:
+                expand_buffers: bool = True, max_lines: int | None = None) -> dict:
     """Measure every translated entry and report lines wider than their window.
 
     ``check`` only measures entries that name a ``window``. A catalog can be
@@ -464,9 +464,18 @@ def width_audit(catalog: dict, profile: GameProfile, *, window: str | None = Non
     entry's own window still wins. ``limit_px`` overrides the width for every
     entry, which is useful while calibrating a box against a real screenshot.
 
-    Line *counts* are not audited: scrolling texts (``\\l``) may deliberately
-    use more lines than the window shows at once. The report is deterministic:
-    categories sort by name, the worst list by width and id.
+    Pages are also counted against the window's ``max_lines`` (or ``max_lines``
+    when given). A fixed page (``\\n``) does not scroll: a native capture showed
+    the third line of a three-line page disappear. Two cases stay silent, so
+    the audit only reports growth a translation introduced:
+
+    * a page that contains ``\\l`` scrolls on purpose;
+    * a page is only flagged when it holds more lines than the source page at
+      the same position, because an English page that already uses more lines
+      shows what the box can display.
+
+    The report is deterministic: categories sort by name, the worst lists by
+    width (or line count) and id.
     """
     validate_catalog(catalog)
     base = fonts or FontWidths.load()
@@ -476,6 +485,8 @@ def width_audit(catalog: dict, profile: GameProfile, *, window: str | None = Non
     unencodable: list[str] = []
     by_category: dict[str, dict[str, int]] = {}
     overflow_entries = overflow_lines = measured = targets = 0
+    overfull_page_entries = 0
+    overfull_rows: list[dict] = []
     max_px = 0
     worst_rows: list[dict] = []
     for entry in catalog["entries"]:
@@ -500,6 +511,25 @@ def width_audit(catalog: dict, profile: GameProfile, *, window: str | None = Non
         measure_fonts = window_fonts(profile, spec, fonts) if spec else fonts
         pages = measure_fonts.measure_pages(raw, expand_buffers=expand_buffers)
         measured += 1
+        line_limit = max_lines if max_lines is not None else (spec.max_lines if spec else None)
+        if line_limit is not None:
+            raw_pages = bytes(raw).split(b"\xFB")
+            source_raw, _ = encode(entry.get("source", ""))
+            source_pages = measure_fonts.measure_pages(source_raw, expand_buffers=expand_buffers)
+            for page_no, page in enumerate(pages):
+                if page_no < len(raw_pages) and b"\xFA" in raw_pages[page_no]:
+                    continue  # \l scrolls on purpose
+                lines = len(page)
+                source_lines = len(source_pages[page_no]) if page_no < len(source_pages) else None
+                if lines > line_limit and (source_lines is None or lines > source_lines):
+                    overfull_page_entries += 1
+                    if worst > 0:
+                        overfull_rows.append({
+                            "id": entry["id"], "category": category, "window": name,
+                            "page": page_no + 1, "lines": lines,
+                            "source_lines": source_lines,
+                        })
+                    break
         entry_max = max((max(page) for page in pages if page), default=0)
         max_px = max(max_px, entry_max)
         hits = [(page_no, line_no, width)
@@ -525,20 +555,25 @@ def width_audit(catalog: dict, profile: GameProfile, *, window: str | None = Non
             })
             worst_rows.sort(key=lambda row: (-row["max_px"], row["id"]))
             del worst_rows[worst:]
+    overfull_rows.sort(key=lambda row: (-row["lines"], row["id"]))
+    del overfull_rows[worst:]
     return {
-        "ok": not overflow_entries and not unknown and not unencodable,
+        "ok": not overflow_entries and not overfull_page_entries and not unknown and not unencodable,
         "profile_id": profile.profile_id,
         "window": window,
         "limit_px": limit_px,
+        "max_lines": max_lines,
         "expand_buffers": expand_buffers,
         "entries": len(catalog["entries"]),
         "targets": targets,
         "measured": measured,
         "overflow_entries": overflow_entries,
         "overflow_lines": overflow_lines,
+        "overfull_page_entries": overfull_page_entries,
         "max_px": max_px,
         "unknown_windows": unknown,
         "unencodable": unencodable,
         "by_category": dict(sorted(by_category.items())),
         "worst": worst_rows,
+        "overfull_pages": overfull_rows,
     }

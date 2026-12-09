@@ -10,6 +10,19 @@ An operation set contains `input_sha256`, `output_sha256`, and an `ops` array. E
 
 The audit lists any candidate word pointing into an edited range, including its first byte, in the resulting ROM. Each review in `--review` is an item in `references` with `source`, `target` and `classification`. Both addresses are file offsets. Classify real interior references as `table`, `script` or `literal`. They block writes, as do unknown candidates. Use `data` for a proven incidental byte pattern. Use `entry` for a proven, still valid reference to the first byte of a complete replacement. An operation starting partway through a string does not establish a new entry. Keep the reason in your review. For a guarded change to an existing literal, include the old and new literal words as their own operation. The scan covers listed ranges only. If you edit a whole string, list the entire slot including its terminator so references into conserved bytes are visible too.
 
+### Why the classification matters: one target, two words
+
+The same four bytes can be a pointer or an accident. In this synthetic layout a string sits at `0x300`, and two words hold `0x08000302`, the third byte of that string:
+
+| Source | Bytes before it | What it is | Review |
+|---|---|---|---|
+| `0x241` | `0F 00` | the text operand of a script command; the game prints from `0x302` | `script`: blocks |
+| `0x281` | data table | an incidental byte pattern in a table, never read as an address | `data`: passes |
+
+After the edit at `0x300`, the script would print a cut tail of the new text. The audit therefore lists both words, and the release step only writes when every listed word is reviewed as `data` or `entry`. Reviewing only `0x281` as `data` still leaves `0x241` as `unknown`, so `--out` is not written. Only a layout without the script operand passes with that review. `tests/test_guarded_operations.py::test_only_the_reviewed_data_pattern_lets_the_release_step_pass` checks exactly this with tiny synthetic byte strings.
+
+`glyphwerk l10n build` runs the same audit for every changed string (see `docs/LOCALIZATION_PIPELINE.md`): pass `--pointer-review review.json` with the same `references` format. Only `data` passes there, because an interior word is never the start of a replacement.
+
 ## Native print gate
 
 `glyphwerk native-print --rom candidate.gba --profile profiles/firered_bpre.json --plan print-plan.json --receipt print-results.json --evidence-dir captures`

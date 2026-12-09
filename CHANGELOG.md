@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### `l10n width`: pages taller than the window
+- `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
+
+### Studio: the local workshop (#114)
+- `glyphwerk studio import | open | export | receive`: one atlas per hack project, edited in the browser on `127.0.0.1`. Texts and pointer sites are imported straight from the ROM, which is registered by hash only. See [docs/STUDIO.md](docs/STUDIO.md).
+- Every save records its author, the target it was made against and whether it replaced an AI draft. A save against a stale base, and every row of an incoming exchange package, becomes an open suggestion that the owner takes over or rejects.
+- The owner shares texts explicitly. `export exchange` writes only those, in the `glyphwerk-exchange` v1 format of the online workshop.
+- `export ops` builds the selected texts with `l10n build` and its gates and returns a SHA-pinned operation file, checked by applying it again. `export style-pairs` writes human corrections of AI drafts for a style learner.
+- `glyphwerk.rom.operations.operations_from_diff`: an operation file from two ROMs of the same size; nearby changes are merged into one operation.
+
+### `l10n build` pool gates (#87)
+- A full free-space pool no longer crashes the build with `MemoryError`. Each entry that does not fit becomes a problem, is listed in `no_space_entries`, and the build goes on, so one run shows every entry that needs space. No ROM is written; the report is.
+- New gate `glyphwerk.gates.pool_targets`: every retargeted pointer must land inside a declared pool and on bytes that were free (`0xFF`) in the base ROM. `l10n build` runs it on its own relocations (`gates.pool_targets`); other build tools can pass their changed sites and pools. Reviewed exceptions must still match.
+
+### `l10n build` pointer gates (#86, #88, #42)
+- Interior references: before writing, the build lists every ROM word that points *into* a changed string (in-place copies and copies left behind by a relocation). Each one is a problem unless `--pointer-review` classifies it as incidental `data`; real readers and stale reviews keep blocking (#86).
+- Skipped pointer sites are listed per entry with their reason (`header`, `table_base`, `gfx`, `stale`). Skipped sites that the game still reads are reported as `missing_relocations`; `--strict-relocations` turns them into problems for release builds (#88).
+- `docs/GUARDED_RELEASE.md` shows one script operand and one incidental data pattern with the same target, and a test proves that only the reviewed data case passes (#42).
+
 ## 1.0.0 (2026-12-08)
 
 The localization release. Glyphwerk is now a full pipeline for translation teams: standard exchange formats, official terms, AI drafts with your own API key or a local model, human review with consensus, coverage per kind of text, progress you can see, and graphics without hex work. Everything is checked against the game's font, windows and byte budget. No breaking changes for existing profiles, operations files or gates.
@@ -49,6 +70,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 
 ### Text extraction and new games (#63, #66)
 - `glyphwerk extract` turns pointer-referenced text into a private catalog plus a pointer-site manifest, with strict validation and deduplication. The output stays in your private project (#66, Maria).
+- A script-referenced field prompt directly behind a bytecode operand is extracted as its own message when it starts like a sentence and no longer accepted string covers it. `0x02` is both an operand and the letter `Á`, so the old boundary check dropped such text.
 - `glyphwerk onboard` drafts a planning profile for a ROM hack from structural facts. The report holds only counts, sizes and the input SHA-256; planning profiles cannot patch a ROM (#63, Maria).
 
 ### Languages (#45, #62)
@@ -76,6 +98,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `gfx label` sets a caption with the game font and width table.
 - `runtime_indices`: import refuses pixels on palette indices the game recolours at runtime, such as lit windows at night (#60).
 - `gfx import --relocate-to`: a grown LZ77 block moves to free space with a 16-byte margin, listed pointers are rewritten, the old block stays untouched (#60).
+- `gfx inventory` counts every LZ77 graphic the ROM really references and, with `--window MIN:MAX`, the share a renderer or OCR pass never looked at - so "no text graphics left" is a number instead of an assumption.
 
 ### Safety, bot and project
 - Guarded in-place ROM operations with interior-reference checks, plus native print evidence (#37).
