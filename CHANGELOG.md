@@ -98,6 +98,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `gfx label` sets a caption with the game font and width table.
 - `runtime_indices`: import refuses pixels on palette indices the game recolours at runtime, such as lit windows at night (#60).
 - `gfx import --relocate-to`: a grown LZ77 block moves to free space with a 16-byte margin, listed pointers are rewritten, the old block stays untouched (#60).
+- `gfx inventory` counts every LZ77 graphic the ROM really references and, with `--window MIN:MAX`, the share a renderer or OCR pass never looked at - so "no text graphics left" is a number instead of an assumption.
 
 ### Safety, bot and project
 - Guarded in-place ROM operations with interior-reference checks, plus native print evidence (#37).
