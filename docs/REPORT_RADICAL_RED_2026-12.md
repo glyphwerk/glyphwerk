@@ -14,12 +14,13 @@ taught the toolchain.
   0 % human-reviewed**. 17 of them are extraction artifacts left unchanged.
 - **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB; two
   fresh builds and the shipped text ROM all hash to `9fa49531…d788`.
-- **Graphics:** **8 of 13** known baked-word graphics translated, 5 `skip`
+- **Graphics:** **12 of 17** known baked-word graphics translated, 5 `skip`
   with a written reason (two need no German, two only contain `A/B/L/R/START/
-  SELECT`, one turned out to be a gradient bar). **6 of the eight are proven on
-  a native screen**; the copyright strip and the link-error sheet can only be
-  proven offline, and the audit says so: `graphics_complete: false`. Tilesets
-  and sprite fonts are not assessed yet.
+  SELECT`, one turned out to be a gradient bar). **6 of the twelve are proven on
+  a native screen**; the copyright strip and five pages of the GBA-Link help can
+  only be proven offline, and the audit says so: `graphics_complete: false`.
+  Light-letterform scanning finds tilesets that only ever look like text, which
+  is how the six-page Link family was completed without a string table.
 - **Bot:** plays, fights, heals and levels without a savestate per action; it
   beat the forced forest trainer, crossed Viridian Forest, reached **Pewter
   City** and healed at the Pewter centre, but has not won a badge and has not
@@ -69,20 +70,22 @@ relocator and on retargeting pointers correctly.
 
 The text-only build is `pokemonradicalred_v41_de.gba` (`9fa49531…d788`); the
 graphic edits are applied on top of it. Each graphic build adds one sheet; the
-newest is `pokemonradicalred_v41_de_gfx.gba` (`7591adb8…`). A sheet that has to
+newest is release 1.0.14 (`b054820a…`, patch
+`radicalred_v41_de-1.0.14.bps`), which adds all six GBA-Link help pages. A sheet that has to
 grow (the badge label did) is relocated and its pointer rewritten, which is why
 the build number keeps rising: every step is one proven edit, not a rebuild.
 
 `glyphwerk gfx completion` joins inventory, coverage audit, obj-frame screen
 scan, asset diff and the status file into one verdict, and it does not paint a
-picture prettier than the data: 8 text sheets, 6 proven on a native screen, the
-two remaining ones marked offline-only with their reason (credits, second
-console), and `graphics_complete: false` as the verdict.
+picture prettier than the data: 12 text sheets, 6 proven on a native screen, the
+six remaining ones marked offline-only with their reason (credits, five Link
+pages that need a second console), and `graphics_complete: false` as the
+verdict.
 
 ### Graphics
 
-Text is not the whole game. Thirteen graphics carry baked words instead of
-strings. Eight are translated, five are documented as not needing or not
+Text is not the whole game. Seventeen graphics carry baked words instead of
+strings. Twelve are translated, five are documented as not needing or not
 allowing an edit:
 
 | Graphic | Before | After | Proof |
@@ -95,6 +98,10 @@ allowing an edit:
 | Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | offline only (needs the credits); the strip is *measured*, not hand-set: 65 runs for 65 letters, `fit` reproduces 348 text columns with 0 deviating pixels. The shipped German sheet is also the recipe's own output: recomposing it from the shipped English sheet gives 616x8 pixels with 0 differences, so the sheet is provable without reaching the credits |
 | GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | on screen (VRAM match) + OCR of the sheet decoded back out of the built ROM |
 | GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | OCR of the sheet decoded back out of the built ROM; the screen itself needs a second console, so it stays **offline only** |
+| GBA link power (`START`+`SELECT`) | `Please turn on the power of…` | `Bitte das Pokémon mit START und SELECT einschalten, dann muss das Bild wie oben erscheinen.` | offline only (second console); replay of the shared font reproduces the English source pixel for pixel and OCR reads the recomposed German at 1.000 |
+| GBA link follow | `Please follow the instructions…` | `Bitte den Anweisungen auf dem Bildschirm folgen.` | offline only (second console); same shared font, same replay and OCR proof |
+| GBA link failure | `Transmission failure. / Please try again.` | `Senden fehlgeschlagen. / Bitte erneut probieren.` | offline only (second console); same shared font, same replay and OCR proof |
+| GBA link berry update | `The Berry Program … will be updated.` | `Nun wird das Beerenprogramm im Ruby/Sapphire Paket erneuert. A: Taste nehmen.` | offline only (second console); same shared font, same replay and OCR proof |
 | PC/box atlas | `CLOSE BOX` | `SCHLIESSEN` | harvested 4x7 letters replay the English label pixel for pixel; local vision check reads the German |
 
 Five more are `skip` with a reason: the `PRESENTS` logo and a digit sheet need
@@ -111,6 +118,26 @@ originals) and a pixel diff shows the change is confined to the text strip;
 where the German label is longer, the sheet moves into verified free space and
 the aligned pointer is rewritten while the old block stays. The method that
 made this safe is documented below.
+
+The six Link pages were the one family without a string table, a pointer list or
+a readable screen: the game shows them only when two consoles fail to connect.
+They were found by scanning all 10,010 compressed graphics for the *letterforms*
+the status file already knows (ink bounding box, normalised, 592 donor masks, 27
+hits at 12 distinct shapes) and then confirmed by their record layout — each page
+is one `(sheet, LZ77 tilemap, palette)` triple in the same table at `0x47A890`.
+Two things had to be corrected to read them at all: the tilemaps are themselves
+LZ77 streams (`0x800` = 32x32), so an early pass that rendered tiles in a plain
+grid reported "no readable text"; and a text line is only 12 rows tall while the
+next line starts 16 rows lower, so a 16-row reading band picks up the next
+line's ascenders. With both fixed, all six pages share **one baked font: 41
+letter shapes, one shape per character, advances 3-7 px, word space 6 px**. The
+harvest is checked by replaying it at the measured positions, which reproduces
+all 19 English lines pixel for pixel. The German layout then has to fit the
+`x=8..232` box and use only letters the font contains — it has no umlauts, no
+`K`, no `J` and no hyphen, hence `Pokémon` is set with the original `é`. The
+shipped result is reproducible: two runs give the same SHA-256, and a byte diff
+against 1.0.13 changes exactly 19,020 bytes in 22 blocks — six table pointers,
+six tilemap streams and the newly allocated sheets, nothing else.
 
 Two findings from the second pass are worth stating because they change how
 this should be reproduced:
@@ -323,7 +350,7 @@ It is removed. What can be measured is this:
 | Text human-reviewed | 0 / 12,780 | every entry is `review: "ai"` |
 | Build | deterministic, 0 errors | two fresh runs and the shipped ROM, same SHA-256; binary gates at zero |
 | Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
-| Graphics | 8 of 13 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 6 proven on a native screen, 2 offline-only | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
+| Graphics | 12 of 17 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 6 proven on a native screen, 6 offline-only | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
 | Bot playthrough | start → Viridian Forest → **Pewter City**, forced forest trainer beaten, healed at two centres, no badge yet | state chain, no savestate per action |
 | Text coverage seen in play | 391 / 12,780 entries (3.059 %), 85 of them complete | 103 traces, union |
 | Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
