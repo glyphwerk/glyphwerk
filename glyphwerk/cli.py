@@ -956,6 +956,46 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "stripfont-metrics":
+        from glyphwerk.gfx.stripfont import Strip, inspect_strip
+
+        image = read_png(Path(args.png).read_bytes())
+        x, y, width, height = (int(v) for v in args.box.split(","))
+        strip = Strip.from_image(image, x, y, width, height, background=args.background)
+        rows = tuple(int(v) for v in args.rows.split(":")) if args.rows else None
+        ink = [int(v) for v in args.ink.split(",")] if args.ink else None
+        metrics = inspect_strip(strip, rows=rows, ink=ink)
+        data = {"ok": True, "png": args.png, "box": args.box,
+                **{name: (list(value) if isinstance(value, tuple) else value)
+                   for name, value in vars(metrics).items()}}
+        data["word_space"] = (None if metrics.letter_gap is None or not metrics.word_gaps
+                              else metrics.word_gaps[0] - metrics.letter_gap)
+        print(json.dumps(data))
+        return 0
+
+    if args.action == "stripfont-fit":
+        from glyphwerk.gfx.stripfont import Strip, fit
+
+        image = read_png(Path(args.png).read_bytes())
+        x, y, width, height = (int(v) for v in args.box.split(","))
+        strip = Strip.from_image(image, x, y, width, height, background=args.background)
+        rows = tuple(int(v) for v in args.rows.split(":")) if args.rows else None
+        positions = ([int(v) for v in args.positions.split(",")]
+                     if args.positions else None)
+        spaces = (tuple(int(v) for v in args.fit_spaces.split(","))
+                  if args.fit_spaces else (2, 3, 4, 5))
+        result = fit(strip, args.text, rows=rows, positions=positions, spaces=spaces)
+        print(json.dumps({
+            "ok": True, "png": args.png, "box": args.box, "text": args.text,
+            **result.params,
+            "glyphs": len(result.font.glyphs), "start": result.font.start,
+            "top": result.font.top, "height": result.font.height,
+            "shades": list(result.font.shades),
+            "advance_px": result.font.measure(args.text), "strip_px": strip.width,
+            "failed": [label for label, _error in result.attempts],
+        }))
+        return 0
+
     if args.action == "sheet-label":
         from glyphwerk.gfx import sheet as gfx_sheet
 
@@ -1276,6 +1316,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
                                        "stripfont", "stripfont-batch", "stripfont-scan",
+                                       "stripfont-metrics", "stripfont-fit",
                                        "harvest-glyphs", "font-lint", "obj-frames",
                                        "inventory"])
     pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
@@ -1302,6 +1343,8 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--letters", help="harvest-glyphs: letters to collect from the donor strips")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
+    pg.add_argument("--fit-spaces", help="stripfont-fit: comma-separated word spaces to try (default 2,3,4,5)")
+    pg.add_argument("--ink", help="stripfont-metrics: palette indices that draw (default: all but --background)")
     pg.add_argument("--report",
                     help="sheet-label/stripfont-batch/-scan/harvest-glyphs: JSON report to write")
     pg.add_argument("--dry-run", action="store_true",
@@ -1484,6 +1527,8 @@ def main(argv: list[str] | None = None) -> int:
                   "sheet-label": ["rom", "job"] + ([] if args.dry_run else ["out_rom"]),
                   "stripfont-batch": ["manifest"],
                   "stripfont-scan": ["png"],
+                  "stripfont-metrics": ["png", "box"],
+                  "stripfont-fit": ["png", "text", "box"],
                   "harvest-glyphs": ["rom", "job", "letters"],
                   "font-lint": ["rom", "table_offset", "codepoints"],
                   "obj-frames": ["rom"],

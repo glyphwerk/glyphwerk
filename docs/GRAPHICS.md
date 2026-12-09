@@ -213,6 +213,56 @@ fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
 
+### Measure a baked line before translating it
+
+A label whose text nobody has transcribed yet used to start with hand
+measurement: where the line starts, how wide the letter gap is, which gaps are
+word spaces, how tall the letters are. `glyphwerk.gfx.stripfont.inspect_strip`
+reads those numbers from pixels alone, and `glyphwerk gfx stripfont-metrics`
+prints them:
+
+```bash
+glyphwerk gfx stripfont-metrics --png sheet.png --box 0,0,616,8 [--rows 1:7]
+{"start": 17, "runs": 71, "letter_gap": 1, "word_gaps": [4,4], "pitch": null,
+ "top": 1, "glyph_height": 6, "shades": [15,9], "word_space": 3, "...": "..."}
+```
+
+`word_space` is the first word gap minus the letter gap, so it is directly the
+`space` a recipe needs. `pitch` stays `null` when the gaps do not decide it,
+which is the honest answer for a proportional line.
+
+A sheet may paint a field behind the letters (the 616x8 copyright ribbon uses
+palette 1 behind white ink). Then "everything but the background" cannot tell
+field from letters, so `--ink` names the palette indices that draw:
+
+```bash
+glyphwerk gfx stripfont-metrics --png ribbon.png --box 0,0,616,8 --ink 15,9,13
+{"start": 17, "runs": 102, "letter_gap": 1, "word_gaps": [4,4,...], "pitch": null,
+ "top": 0, "glyph_height": 8, "shades": [15,...], "word_space": 3, ...}
+```
+
+Those are the two numbers the copyright recipe used to carry by hand: the line
+starts at column 17, the word space is 3. Without `--ink` the same strip
+measures as one run and the shade census ties instead of guessing.
+
+`glyphwerk.gfx.stripfont.fit` then removes the guess between the three layout
+models: it tries one run per letter (`build_font`), a proportional line
+(`fit_proportional`, with the word space and single-character insets searched)
+and a monospaced grid (`fit_pitch`), and returns the first model whose
+rendering reproduces every pixel and whose per-letter art is consistent. A
+failure names what each model objected to instead of only the last one.
+
+```bash
+glyphwerk gfx stripfont-fit --png sheet.png --box 0,0,616,8 \
+  --text "All Right, including the copyrights of Game, Scenario,"
+```
+
+Blank columns between two cells belong to neither the advance nor the space,
+so more than one parameter set can reproduce the same pixels. `fit` returns the
+first match in search order, reports the space and insets it used, and keeps
+every refusal in `attempts`; pass `--fit-spaces` when the measured `word_space`
+should win over the default `2,3,4,5`.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.

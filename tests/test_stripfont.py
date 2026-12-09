@@ -551,3 +551,194 @@ def test_fit_proportional_needs_the_advance_of_the_last_letter() -> None:
     strip = _proportional_strip("ab, ac")
     with pytest.raises(ValueError, match="final 'c'"):
         fit_proportional(strip, "ab, ac", insets={",": 1})
+
+
+def test_inspect_measures_a_line_without_the_text() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    metrics = inspect_strip(make_strip("PRESS START"))
+    assert metrics.start == START
+    assert metrics.runs == 10
+    assert metrics.letter_gap == 1
+    # "PRESS START" has one word space; the gap is the space plus the letter gap.
+    assert metrics.word_gaps == (SPACE + 1,)
+    assert metrics.pitch == PITCH
+    assert (metrics.top, metrics.glyph_height) == (TOP, 5)
+    assert metrics.shades == SHADES
+    assert metrics.ink_pixels == sum(
+        1 for column in make_strip("PRESS START").columns for value in column if value)
+
+
+def test_inspect_refuses_a_band_outside_the_strip() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    with pytest.raises(ValueError, match="row band"):
+        inspect_strip(make_strip("PRESS START"), rows=(0, 9))
+
+
+def test_inspect_does_not_invent_a_pitch_for_a_single_run() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    metrics = inspect_strip(make_strip("A"))
+    assert metrics.runs == 1
+    assert metrics.letter_gap is None and metrics.pitch is None
+    assert metrics.word_gaps == ()
+
+
+def test_fit_picks_the_model_that_reproduces_the_pixels() -> None:
+    from glyphwerk.gfx.stripfont import fit
+
+    spaced = make_strip("PRESS START")
+    result = fit(spaced, "PRESS START")
+    assert result.model == "runs" and result.space == SPACE
+    assert render(result.font, "PRESS START", width=WIDTH, height=HEIGHT) == spaced.columns
+
+    touching = _tight_strip("ABCA", {c: 4 for c in "ABC"})
+    result = fit(touching, "ABCA")
+    assert result.model == "pitch"
+    assert render(result.font, "ABCA", width=touching.width, height=touching.height) == \
+        touching.columns
+
+
+def test_fit_searches_the_word_space_and_a_single_inset() -> None:
+    from glyphwerk.gfx.stripfont import fit
+
+    strip = _proportional_strip("ab, ba")
+    result = fit(strip, "ab, ba", spaces=(3,))
+    assert result.model == "proportional"
+    assert result.params == {"model": "proportional", "space": 3, "insets": {",": 1}}
+    assert result.font.glyphs["a"].advance == 3
+    assert result.font.glyphs[","].advance == 2
+    assert render(result.font, "ab, ba", width=strip.width, height=strip.height) == strip.columns
+
+
+def test_fit_honours_a_space_hint_and_keeps_the_attempts() -> None:
+    from glyphwerk.gfx.stripfont import fit
+
+    strip = _proportional_strip("ab, ba", space=4)
+    result = fit(strip, "ab, ba", spaces=(4,))
+    assert result.space == 4
+    assert result.insets == ((",", 1),)
+    # The failed models are kept so a caller can see why they lost.
+    assert {label.split(" ")[0] for label, _error in result.attempts} == {"runs", "proportional"}
+
+
+def test_fit_names_every_model_that_refused() -> None:
+    from glyphwerk.gfx.stripfont import fit
+
+    with pytest.raises(ValueError,
+                       match=r"Objections: runs: .*; proportional space=\d+: .*; pitch: "):
+        fit(make_strip("PRESS START"), "PRESS SRART")
+
+
+def test_stripfont_metrics_cli_reports_the_measured_layout(tmp_path, capsys) -> None:
+    from glyphwerk.cli import main
+
+    source = tmp_path / "sheet.png"
+    _write_sheet(source, "PRESS START")
+    box = f"0,0,{WIDTH},{HEIGHT}"
+
+    assert main(["gfx", "stripfont-metrics", "--png", str(source), "--box", box]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["ok"] is True
+    assert data["start"] == START and data["pitch"] == PITCH
+    assert data["runs"] == 10 and data["word_space"] == SPACE
+    assert data["shades"] == list(SHADES)
+
+
+def test_stripfont_fit_cli_names_the_model(tmp_path, capsys) -> None:
+    from glyphwerk.cli import main
+
+    source = tmp_path / "sheet.png"
+    _write_sheet(source, "PRESS START")
+    box = f"0,0,{WIDTH},{HEIGHT}"
+
+    assert main(["gfx", "stripfont-fit", "--png", str(source), "--box", box,
+                 "--text", "PRESS START"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["ok"] is True and data["model"] == "runs"
+    assert data["space"] == SPACE and data["insets"] == {}
+    assert data["advance_px"] == 10 * PITCH + SPACE
+
+
+def make_fielded_strip(text: str, *, field: int = 1, ink: int = 15,
+                       start: int = 5, pitch: int = 9, space: int = 3) -> Strip:
+    """A strip like a copyright ribbon: a painted field with white glyphs."""
+    columns = [[field] * HEIGHT for _ in range(WIDTH)]
+    x = start
+    for char in text:
+        if char == " ":
+            x += space
+            continue
+        for row, line in enumerate(GLYPHS[char]):
+            for col, cell in enumerate(line):
+                if cell == "#":
+                    columns[x + col][TOP + row] = ink
+        x += pitch
+    return Strip(tuple(tuple(column) for column in columns), BACKGROUND)
+
+
+def test_inspect_refuses_a_painted_field_without_ink() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    # Every column of the field is painted, so "not background" cannot tell the
+    # field from the letters: the shade census ties instead of guessing.
+    with pytest.raises(ValueError, match="cannot infer shade"):
+        inspect_strip(make_fielded_strip("PRESS START"))
+
+
+def test_inspect_reads_runs_through_a_painted_field_with_ink() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    metrics = inspect_strip(make_fielded_strip("PRESS START"), ink=15)
+    assert metrics.runs == 10
+    assert metrics.start == 5
+    assert metrics.letter_gap == 2
+    assert metrics.word_gaps == (2 + 3,)
+    assert metrics.pitch == 9
+    assert metrics.shades == (15, 15, 15, 15, 15)
+    assert metrics.ink_pixels == sum(
+        1 for column in make_fielded_strip("PRESS START").columns
+        for value in column if value == 15)
+
+
+def test_inspect_accepts_several_ink_shades() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    strip = make_strip("PRESS START")
+    assert inspect_strip(strip, ink=SHADES).runs == 10
+    assert inspect_strip(strip, ink={SHADES[0]}).runs == 10
+
+
+def test_inspect_refuses_ink_that_is_not_4bpp_or_is_the_background() -> None:
+    from glyphwerk.gfx.stripfont import inspect_strip
+
+    strip = make_strip("PRESS START")
+    with pytest.raises(ValueError, match="not 4bpp"):
+        inspect_strip(strip, ink=16)
+    with pytest.raises(ValueError, match="at least one palette index"):
+        inspect_strip(strip, ink=[])
+    with pytest.raises(ValueError, match="must not contain the background"):
+        inspect_strip(strip, ink=[BACKGROUND, 5])
+
+
+def test_stripfont_metrics_cli_passes_the_ink_indices(tmp_path, capsys) -> None:
+    from glyphwerk.cli import main
+    from glyphwerk.gfx.png import IndexedImage, write_png
+
+    strip = make_fielded_strip("PRESS START")
+    pixels = bytes(strip.pixel(x, y) for y in range(HEIGHT) for x in range(WIDTH))
+    palette = tuple((i * 17, i * 17, i * 17) for i in range(16))
+    source = tmp_path / "field.png"
+    source.write_bytes(write_png(IndexedImage(WIDTH, HEIGHT, pixels, palette)))
+    box = f"0,0,{WIDTH},{HEIGHT}"
+
+    assert main(["gfx", "stripfont-metrics", "--png", str(source), "--box", box,
+                 "--background", "0"]) == 2
+    assert "cannot infer shade" in capsys.readouterr().err
+
+    assert main(["gfx", "stripfont-metrics", "--png", str(source), "--box", box,
+                 "--background", "0", "--ink", "15"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["runs"] == 10 and data["start"] == 5
+    assert data["letter_gap"] == 2 and data["word_space"] == 3

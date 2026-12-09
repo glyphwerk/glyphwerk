@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Measure and fit a baked line without hand-tuned parameters
+- `glyphwerk.gfx.stripfont.inspect_strip` measures a baked label from pixels alone: first and last inked column, ink runs, letter gap, word gaps, pitch, glyph box, shades and ink pixel count. `glyphwerk gfx stripfont-metrics` prints the numbers plus `word_space` (first word gap minus the letter gap), the value a recipe needs as `space`.
+- `ink` (CLI `--ink 15,9,13`) names the palette indices that draw, so a sheet with a painted field behind the letters measures instead of collapsing into one run. On the 616x8 copyright ribbon that reads start 17, letter gap 1 and word space 3 — exactly the `START`/`SPACE` the hand-written recipe carried; without it the same strip is one run and the shade census ties.
+- `glyphwerk.gfx.stripfont.fit` tries the three layout models in order (one run per letter, proportional with searched word space and single-character insets, monospaced grid) and returns the first one that reproduces every pixel with one consistent art per letter. `glyphwerk gfx stripfont-fit` names the model, the space, the insets and every refusal; a failure lists what each model objected to instead of only the last.
+- Blank columns between two cells can be read as part of the advance or of the word space, so several parameter sets may reproduce the same pixels; `fit` reports what it used, keeps the refusals and accepts a space hint when the measured `word_space` should decide. Tests pin the measured numbers and all three models on generated strips.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
