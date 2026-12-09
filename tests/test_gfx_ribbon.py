@@ -242,28 +242,43 @@ def test_a_tile_short_stream_is_refused() -> None:
         load_ribbon(rom, 0x100)
 
 
-def test_self_check_refuses_german_text_over_the_copied_span() -> None:
-    """A German line must not eat the English company name it keeps."""
-    job = _job(source="AB", parts=[{"text": "AB"}, {"keep": [40, 43]}])
+def test_self_check_accepts_german_text_past_the_original_span() -> None:
+    """The copied span is pasted at the cursor, so its old place may be used.
+
+    The line grows over the English name's original columns; the name itself is
+    copied out and still arrives intact at the end of the gap.
+    """
+    job = _job(source="AB", parts=[{"text": "AB"}, {"gap": 36}, {"keep": [40, 43]}])
     pixels = _image("AB")
     _draw(pixels, 40, "A")
     font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
     out, end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
     self_check(font, job, pixels, end, width=WIDTH, height=HEIGHT)
-    # A gap moves the line past x=40 without touching a pixel.
-    longer = _job(source="AB", parts=[{"text": "AB"}, {"gap": 36}, {"keep": [40, 43]}])
-    font = harvest(longer, pixels, width=WIDTH, height=HEIGHT)
-    _, end = compose(font, longer, pixels, width=WIDTH, height=HEIGHT)
     assert end > 40
-    with pytest.raises(ValueError, match="would overwrite the copied span"):
-        self_check(font, longer, pixels, end, width=WIDTH, height=HEIGHT)
+    # ``start`` is 4: "AB" is six pixels, the gap adds 36, so the kept "A"
+    # lands at x=46 and the cursor ends at 49.
+    assert end == 49
+    assert out[1 * WIDTH + 46] == WHITE
+    assert out[1 * WIDTH + 47] == SHADOW
+
+
+def test_compose_paints_a_second_text_after_a_gap() -> None:
+    """Every text part is rendered at the cursor, not at the ribbon start."""
+    job = _job(source="AB", parts=[{"text": "AB"}, {"gap": 3}, {"text": "AB"}])
+    pixels = _image("AB")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    out, end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+    assert end == 4 + 6 + 3 + 6
+    assert out[0 * WIDTH + 13] == WHITE  # first column of the second "AB"
+    assert out[1 * WIDTH + 14] == SHADOW
+    assert out[2 * WIDTH + 14] == WHITE
 
 
 def test_compose_refuses_text_that_runs_past_the_ribbon() -> None:
-    job = _job(source="AB", parts=[{"text": "AB"}, {"gap": 84}, {"text": "AB"}])
+    job = _job(source="AB", parts=[{"text": "AB"}, {"gap": 91}, {"text": "AB"}])
     pixels = _image("AB")
     font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
-    with pytest.raises(ValueError, match="runs from x=90 to x=186 outside"):
+    with pytest.raises(ValueError, match="runs from x=101 to x=107 outside"):
         compose(font, job, pixels, width=WIDTH, height=HEIGHT)
 
 

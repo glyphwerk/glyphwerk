@@ -242,16 +242,19 @@ def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
 
     def text(piece: str) -> None:
         nonlocal x
-        columns = render(font, piece, width=width, height=height)
-        left = x - font.start
-        if left < 0 or left + len(columns) > width:
-            raise ValueError(f"{job.name}: text {piece!r} runs from x={left} "
-                             f"to x={left + len(columns)} outside the {width}px ribbon")
+        # ``render`` fills a full-width canvas, so its length says nothing about
+        # this piece. The cursor plus the layout width is the real bound; the
+        # piece itself is rendered at the cursor, not at the ribbon start.
+        wide = font.measure(piece)
+        if x < 0 or x + wide > width:
+            raise ValueError(f"{job.name}: text {piece!r} runs from x={x} "
+                             f"to x={x + wide} outside the {width}px ribbon")
+        columns = render(font, piece, width=width, height=height, start=x)
         for dx, column in enumerate(columns):
             for y, value in enumerate(column):
                 if value != job.field:
-                    out[y * width + left + dx] = value
-        x += font.measure(piece)
+                    out[y * width + dx] = value
+        x += wide
 
     for part in job.parts:
         if "text" in part:
@@ -293,9 +296,6 @@ def self_check(font: StripFont, job: RibbonJob, pixels: bytes | bytearray,
                                  f"{original:#x} != {value:#x}")
     if end > width:
         raise ValueError(f"{job.name}: german text ends at {end}, ribbon is {width}px")
-    if any("keep" in part for part in job.parts) and end > left:
-        raise ValueError(f"{job.name}: german text ends at {end} and would overwrite "
-                         f"the copied span that starts at {left}")
     missing = font.missing("".join(str(part["text"]) for part in job.parts if "text" in part))
     if missing:
         raise ValueError(f"{job.name}: missing glyphs {''.join(missing)!r}")
