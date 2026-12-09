@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Hosted workshop: work package and demo atlas (#113)
+- [docs/HOSTED_WORKSHOP.md](docs/HOSTED_WORKSHOP.md) maps the hosted review workshop: goal and limits, what already exists, the data model inside and outside the atlas, the consensus rule and 19 numbered tasks with acceptance criteria, including schema migrations and a concurrent-write load test for the atlas.
+- `glyphwerk atlas demo ATLAS [--texts N] [--seed S]` writes a synthetic atlas without a ROM: all text statuses, AI drafts, context with and without the required fields, open suggestions and weighted votes. Rows go through `import_jsonl`, the same seed gives the same rows.
+
 ### Zero-install review workshop
 - `web/review/` is a static page for community review: ten cards, two verdicts (`Passt` / `Ändern`), no account, no download, no Python. Escapes and the game's line/page layout are shown side by side, the source is revealed on request, and a comment field opens on `Ändern`.
 - The page holds no game text. It fetches `cards.json` built by `l10n review-pack` from the private catalog, and falls back to invented `demo-cards.json` when that file is missing. Verdicts stay in `localStorage`; the export is the same `catalog_sha256` + `decisions` shape the apply step already validates.
