@@ -1,0 +1,201 @@
+"""Synthetic tests for the on-screen tile proof (no game bytes)."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from glyphwerk.cli import main
+from glyphwerk.gfx.inventory import Stream
+from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+from glyphwerk.gfx.onscreen import (
+    TILE_4BPP,
+    TILE_8BPP,
+    match_sheet,
+    match_tiles,
+    rank_streams,
+    useful_tiles,
+)
+
+
+def tile(fill: int | None = None, *, seed: int = 0) -> bytes:
+    """One 8x8 4bpp tile; ``fill`` makes it flat, otherwise two colours."""
+    if fill is not None:
+        return bytes([fill]) * TILE_4BPP
+    return bytes((seed + i) % 16 for i in range(TILE_4BPP))
+
+
+def tile_8bpp(seed: int) -> bytes:
+    return bytes((seed + i) % 256 for i in range(TILE_8BPP))
+
+
+class TinyRom:
+    """A byte buffer that holds a few compressed streams at fixed offsets."""
+
+    def __init__(self, blobs: dict[int, bytes] | None = None) -> None:
+        blobs = blobs or {}
+        size = max([0x400, *(offset + len(blob) + 16 for offset, blob in blobs.items())])
+        self.data = bytearray(b"\x00" * size)
+        for offset, blob in blobs.items():
+            self.data[offset:offset + len(blob)] = blob
+
+    def put(self, offset: int, raw: bytes) -> TinyRom:
+        blob = compress_lz77(raw)
+        if offset + len(blob) > len(self.data):
+            self.data.extend(b"\x00" * (offset + len(blob) - len(self.data)))
+        self.data[offset:offset + len(blob)] = blob
+        return self
+
+    @property
+    def bytes(self) -> bytes:
+        return bytes(self.data)
+
+
+def stream(offset: int, unpacked: int, *, sites: int = 1) -> Stream:
+    return Stream(offset=offset, unpacked_bytes=unpacked,
+                  compressed_bytes=0, pointer_sites=sites)
+
+
+def test_useful_tiles_drops_blank_and_flat_tiles() -> None:
+    vram = tile(0) + tile(7) + tile(seed=3) + b"\x01\x02\x03"
+    assert useful_tiles(vram) == {tile(seed=3)}
+
+
+def test_useful_tiles_needs_a_full_tile() -> None:
+    assert useful_tiles(tile(seed=1)[:31]) == frozenset()
+    assert useful_tiles(tile(seed=1) + tile(seed=2)[:16]) == {tile(seed=1)}
+
+
+def test_useful_tiles_rejects_a_non_positive_size() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        useful_tiles(b"\x01" * 8, size=0)
+
+
+def test_match_tiles_counts_the_intersection_not_the_screen() -> None:
+    sheet = tile(seed=1) + tile(seed=2) + tile(seed=3)
+    screen = frozenset({tile(seed=2), tile(seed=3), tile(seed=9)})
+    assert match_tiles(sheet, screen) == (2, 3)
+
+
+def test_match_sheet_reports_hits_ratio_and_no_pixels() -> None:
+    sheet = tile(seed=1) + tile(seed=2) + tile(0) + tile(5)
+    vram = tile(seed=2) + tile(seed=1) + tile(seed=7)
+    match = match_sheet(sheet, vram, offset=0x1234)
+    # The flat tile is not a useful sheet tile, so the ratio is 2 of 2.
+    assert (match.hits, match.sheet_tiles) == (2, 2)
+    assert match.ratio == 1.0
+    assert match.as_dict()["offset"] == "0x0001234"
+    assert "pixels" not in json.dumps(match.as_dict())
+
+
+def test_match_sheet_uses_eight_bpp_tiles() -> None:
+    sheet = tile_8bpp(1) + tile_8bpp(2)
+    vram = tile_8bpp(2)
+    match = match_sheet(sheet, vram, size=TILE_8BPP)
+    assert (match.hits, match.sheet_tiles, match.bpp) == (1, 2, 8)
+
+
+def test_rank_streams_sorts_by_hits_and_skips_misses() -> None:
+    rom = TinyRom({})
+    hit_a = tile(seed=1) + tile(seed=2) + tile(seed=3)
+    hit_b = tile(seed=3)
+    miss = tile(seed=11) + tile(seed=12)
+    rom.put(0x100, hit_a).put(0x200, hit_b).put(0x300, miss)
+    vram = tile(seed=1) + tile(seed=2) + tile(seed=3)
+    ranked = rank_streams(
+        rom.bytes,
+        [stream(0x100, len(hit_a)), stream(0x200, len(hit_b)), stream(0x300, len(miss))],
+        vram,
+    )
+    assert [m.offset for m in ranked] == [0x100, 0x200]
+    assert [m.hits for m in ranked] == [3, 1]
+
+
+def test_rank_streams_honours_min_hits() -> None:
+    rom = TinyRom({}).put(0x100, tile(seed=3))
+    vram = tile(seed=3)
+    assert rank_streams(rom.bytes, [stream(0x100, TILE_4BPP)], vram, min_hits=1)
+    assert rank_streams(rom.bytes, [stream(0x100, TILE_4BPP)], vram, min_hits=2) == []
+
+
+def test_rank_streams_skips_a_broken_pointer() -> None:
+    rom = TinyRom({}).put(0x100, tile(seed=3))
+    ranked = rank_streams(rom.bytes, [stream(0xFFFFFF, 0)], tile(seed=3))
+    assert ranked == []
+
+
+def test_rank_streams_rejects_negative_min_hits() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        rank_streams(b"", [], b"", min_hits=-1)
+
+
+def test_cli_proves_one_sheet_and_gates_on_min_ratio(tmp_path, capsys) -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x100, sheet)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=1) + tile(seed=6))
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", "0x100"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert (payload["hits"], payload["sheet_tiles"]) == (1, 2)
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", "0x100", "--min-ratio", "0.75"]) == 1
+
+
+def test_cli_ranks_streams_from_an_inventory(tmp_path, capsys) -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x200, sheet)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=1) + tile(seed=2))
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"assets": [
+        {"offset": 0x200, "unpacked_bytes": len(sheet), "compressed_bytes": 8,
+         "pointer_sites": 2},
+        {"offset": 0x300, "unpacked_bytes": len(sheet), "compressed_bytes": 8,
+         "pointer_sites": 1},
+    ]}), encoding="utf-8")
+    report = tmp_path / "onscreen.json"
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--inventory", str(inventory), "--report", str(report)]) == 0
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert payload["screened_streams"] == 2
+    assert payload["top"][0]["hits"] == 2
+    assert payload["top"][0]["offset"] == "0x0000200"
+
+
+def test_cli_ranking_without_a_match_exits_one(tmp_path, capsys) -> None:
+    rom = TinyRom({}).put(0x200, tile(seed=1))
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=9))
+    assert main(["gfx", "on-screen", "--rom", str(rom_path),
+                 "--vram", str(vram_path)]) == 1
+
+
+def test_decompress_roundtrip_for_the_fixture() -> None:
+    raw = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x100, raw)
+    assert decompress_lz77(rom.bytes, 0x100)[0] == raw
+
+
+def test_cli_reads_an_uncompressed_sheet(tmp_path, capsys) -> None:
+    raw = tile(seed=1) + tile(seed=2)
+    rom = bytearray(b"\x00" * 0x400)
+    rom[0x180:0x180 + len(raw)] = raw
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(bytes(rom))
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=2))
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", "0x180", "--sheet-bytes", str(len(raw))]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert (payload["hits"], payload["sheet_tiles"]) == (1, 2)

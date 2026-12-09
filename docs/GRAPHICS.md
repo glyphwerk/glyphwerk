@@ -212,6 +212,25 @@ rewritten; an aligned word outside the list that still points at the old block
 fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
+## 6. On screen: prove that a sheet was really loaded
+
+"Inventory" says a stream exists; it cannot say that a player ever saw it. `gfx on-screen` compares a decoded sheet with the tiles of a RAM dump (`mgba_vramdump` writes `<prefix>_VRAM.bin`):
+
+```
+# rank every referenced stream by how many of its tiles are in VRAM
+glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
+    --inventory inventory.json --top 10 --report onscreen.json
+
+# gate one sheet: at least this share of its non-flat tiles must be present
+glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
+    --sheet 0x8F034 --min-ratio 0.9
+```
+
+Only *useful* tiles count: blank tiles and single flat colours are on every screen and prove nothing. Tiles are compared aligned to their natural 32-byte (4bpp) or 64-byte (8bpp) size, so a byte-shifted copy is not mistaken for the tile.
+
+`--sheet-bytes N` reads the offset as uncompressed tiles, which the few raw sheets (the credits strip is one) need - they have no LZ77 header. A broken stream is skipped instead of aborting the ranking, because one bad pointer must not hide the real match.
+
+The report names offsets, hit counts and ratios only - no pixels, so it can be attached to a public progress report. A high count is the machine-checked half of "this label may enter the manifest"; the other half is a 1:1 render of the loaded sheet, read by OCR.
 
 ## Tests
 
