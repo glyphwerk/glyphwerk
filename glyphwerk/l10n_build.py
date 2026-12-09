@@ -72,6 +72,29 @@ def _sha256(data: bytes | bytearray) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _reader_starts(work: list[dict], relocations: dict[str, dict]) -> set[int]:
+    """Return the copies that really read a changed entry's new bytes.
+
+    A relocated copy only owns its start while at least one of its pointer
+    sites was retargeted; an in-place copy only after it was written. Copies
+    that kept the source text stay out, so a word into them is still reported
+    as an interior reference.
+    """
+    starts: set[int] = set()
+    for entry in work:
+        if not entry["changed"]:
+            continue
+        relocation = relocations.get(entry["id"])
+        if relocation is None:
+            starts.update(entry.get("written", ()))
+            continue
+        updated = set(relocation["sites_updated"])
+        starts.update(
+            copy for copy, sites in entry["copies"].items() if updated.intersection(sites)
+        )
+    return starts
+
+
 def build_rom(
     rom: bytes | bytearray,
     catalog: dict,
@@ -343,10 +366,11 @@ def build_rom(
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "inplace") for copy in item.get("written", [])]
     # The first byte of a *changed* catalog entry is that entry's own reader,
     # not a cut into the string that happens to contain it (shared suffixes).
-    # Unchanged entries stay out: their nested copies are not relocated, so the
-    # in-place padding of the containing string overwrites them. A word at such
-    # a suffix must surface as an interior reference instead of passing silently.
-    entry_starts = {copy for entry in work if entry["changed"] for copy in entry["copies"]}
+    # Only copies that really receive the new bytes count: an in-place copy
+    # whose write was skipped, or a nested copy whose pointer was never
+    # retargeted, still holds the source text and must not hide an interior
+    # reference. Unchanged entries stay out for the same reason.
+    entry_starts = _reader_starts(work, relocations)
     review = dict(pointer_review or {})
     used_reviews: set[tuple[int, int]] = set()
     interior: list[dict] = []

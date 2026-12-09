@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### `l10n build`: shared suffixes as their own entries (#139)
+- A message that reuses the tail of a longer message is a catalog entry of its own. When the longer text changes, the shared tail takes a relocated copy and its pointer sites are retargeted instead of reading a cut fragment.
+- The interior-reference scan now only treats a copy as its entry's reader after that copy really received the new bytes (it was written in place, or at least one of its pointers was retargeted). Copies that kept the source text still surface as interior references instead of hiding behind an older copy list.
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
