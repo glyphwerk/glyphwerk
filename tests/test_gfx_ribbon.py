@@ -6,6 +6,8 @@ stream and 64 KB of FF space. No game data is involved.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from glyphwerk.gfx.asset import decode_tiles, encode_tiles
@@ -370,3 +372,39 @@ def test_extra_glyphs_reach_the_job_from_manifest_defaults() -> None:
                       "parts": [{"text": "A"}]}]}
     _manifest, jobs = load_jobs_from_dict(data, "test.json")
     assert jobs[0].extra_glyphs == ((".", 20, 24),)
+
+
+def _job_json(**overrides) -> dict:
+    row = {
+        "name": "ribbon", "sheet": "0x1000", "source": "AB A",
+        "parts": [{"text": "AB"}], "start": 4, "space": 3,
+        "ink": [WHITE, SHADOW, DIM], "field": FIELD, "transparent": BORDER,
+        "normalise": {"13": 15},
+    }
+    row.update(overrides)
+    return {"jobs": [row]}
+
+
+def test_the_cli_runs_the_ribbon_check(tmp_path, capsys) -> None:
+    """``glyphwerk gfx ribbon --check`` is the documented entry point."""
+    from glyphwerk.cli import main
+
+    (tmp_path / "rom.gba").write_bytes(_rom(_image()))
+    (tmp_path / "job.json").write_text(json.dumps(_job_json()), encoding="utf-8")
+
+    code = main(["gfx", "ribbon", "--rom", str(tmp_path / "rom.gba"),
+                 "--job", str(tmp_path / "job.json"), "--check"])
+
+    assert code == 0
+    assert "glyphs" in capsys.readouterr().out
+
+
+def test_the_cli_ribbon_needs_an_output_rom_without_check(tmp_path) -> None:
+    from glyphwerk.cli import main
+
+    (tmp_path / "rom.gba").write_bytes(_rom(_image()))
+    (tmp_path / "job.json").write_text(json.dumps(_job_json()), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        main(["gfx", "ribbon", "--rom", str(tmp_path / "rom.gba"),
+              "--job", str(tmp_path / "job.json")])
