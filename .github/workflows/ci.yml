@@ -34,3 +34,18 @@ jobs:
         run: glyphwerk l10n stats --catalog examples/l10n/catalog.json --profile profiles/firered_bpre.json --html "$RUNNER_TEMP/progress.html" --badge "$RUNNER_TEMP/badge.json" > /dev/null
       - name: Run repository hygiene & secret scan
         run: glyphwerk secret-scan .
+
+  # The review workshop and the ROM detector are plain ES modules, so their
+  # self-tests need no Python and no ROM.  They never ran in CI, which is how
+  # the page could break without a red check.
+  web-selftests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Self-test the review workshop
+        run: node web/review/review.test.mjs
+      - name: Self-test ROM detection
+        run: node web/detection.test.mjs
