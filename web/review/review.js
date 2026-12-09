@@ -125,6 +125,27 @@ export function tally(decisions, entries) {
   return { ok, fix, decided: ok + fix, open: Math.max(0, entries - ok - fix) };
 }
 
+/**
+ * Counts limited to the cards this page actually shipped.
+ *
+ * `l10n review-pack --limit` ships a slice of the catalog, so the shipped file
+ * may hold 10 cards of 12 780 entries. Counting against `entries` then showed
+ * "0 von 12 780 bestätigt" next to ten cards, and the bar never moved. The
+ * denominator is the shipment; decisions for ids outside it (an earlier,
+ * wider shipment) are ignored here but stay in the export.
+ */
+export function tallyShipped(decisions, cards) {
+  const ids = new Set(cards.map((card) => card.id));
+  let ok = 0;
+  let fix = 0;
+  for (const [id, verdict] of Object.entries(decisions)) {
+    if (!ids.has(id)) continue;
+    if (verdict === "ok") ok += 1;
+    else if (verdict === "fix") fix += 1;
+  }
+  return { ok, fix, decided: ok + fix, open: Math.max(0, cards.length - ok - fix) };
+}
+
 /** The download payload; `review_apply.py` reads catalog_sha256 and decisions. */
 export function exportPayload({ sha, decisions, entries, reviewer, comments }) {
   const counts = tally(decisions, entries);
@@ -265,11 +286,12 @@ function main() {
     }
 
     const update = () => {
-      const counts = tally(state.decisions, data.entries);
-      progress.max = data.entries;
+      const counts = tallyShipped(state.decisions, data.cards);
+      progress.max = data.cards.length;
       progress.value = counts.decided;
-      status.textContent = `${counts.decided} von ${data.entries} bestätigt`
-        + ` (${counts.ok} passt, ${counts.fix} zu ändern)`;
+      status.textContent = `${counts.decided} von ${data.cards.length} Karten entschieden`
+        + ` (${counts.ok} passt, ${counts.fix} zu ändern)`
+        + (data.entries > data.cards.length ? ` – Auszug aus ${data.entries} Zeilen` : "");
       saveState(state);
     };
 
@@ -301,11 +323,11 @@ function main() {
     };
 
     const finish = (heading = "Runde geschafft") => {
-      const counts = tally(state.decisions, data.entries);
+      const counts = tallyShipped(state.decisions, data.cards);
       summary.hidden = false;
       summary.replaceChildren(
         el("h2", "", heading),
-        el("p", "", `Du hast ${counts.decided} von ${data.entries} Texten ein Urteil `
+        el("p", "", `Du hast ${counts.decided} von ${data.cards.length} Karten ein Urteil `
           + `gegeben: ${counts.ok} passt, ${counts.fix} zu ändern.`),
       );
       const name = el("input");

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   adoptState, exportPayload, paginate, readCards, readEmbedded, segments,
-  sliceSession, tally,
+  sliceSession, tally, tallyShipped,
 } from "./review.js";
 import { buildStandalone, escapeForInlineScript } from "./build-standalone.mjs";
 
@@ -82,6 +82,20 @@ const decisions = { a: "ok", b: "fix", c: "ok" };
 assert.deepEqual(tally(decisions, 120), { ok: 2, fix: 1, decided: 3, open: 117 });
 // Verdicts outside ok/fix are not counted as decided; the sheet already rejects them.
 assert.deepEqual(tally({ a: "maybe" }, 10), { ok: 0, fix: 0, decided: 0, open: 10 });
+
+// --- tallyShipped -----------------------------------------------------------
+// A `--limit` pack ships ten cards out of 12 780 entries; the bar must count
+// the shipped cards, so a full pass ends at 10/10 and not at 10/12780.
+const shipped = [card("s1"), card("s2"), card("s3")];
+assert.deepEqual(tallyShipped({ s1: "ok", s2: "fix" }, shipped),
+                 { ok: 1, fix: 1, decided: 2, open: 1 });
+// A verdict for an id outside this shipment is ignored here but stays in the export.
+assert.deepEqual(tallyShipped({ s1: "ok", gone: "ok" }, shipped),
+                 { ok: 1, fix: 0, decided: 1, open: 2 });
+assert.deepEqual(tallyShipped({}, []), { ok: 0, fix: 0, decided: 0, open: 0 });
+// Unknown verdict strings never count as decided.
+assert.deepEqual(tallyShipped({ s1: "maybe" }, shipped),
+                 { ok: 0, fix: 0, decided: 0, open: 3 });
 
 const exported = exportPayload({ sha: SHA, decisions, entries: 120,
                                 reviewer: "  Test ", comments: { b: "besser" } });
