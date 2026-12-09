@@ -29,7 +29,7 @@ into blanks.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 TILE = 8
@@ -146,22 +146,25 @@ class Strip:
         return bytes(out)
 
     def ink_runs(self, *, rows: tuple[int, int] | None = None,
-                 ink: int | Iterable[int] | None = None) -> list[tuple[int, int]]:
+                 ink: int | Iterable[int] | None = None,
+                 blank: int | None = None) -> list[tuple[int, int]]:
         """Half-open column runs that contain an inked pixel in ``rows``.
 
-        Without ``ink`` every pixel that is not the background counts. A sheet
-        that paints a field behind the letters (palette 1 behind white glyphs)
-        would then look like one long run, so ``ink`` names the palette indices
-        that draw: either a single index or a collection of them.
+        Without ``ink`` every pixel that is neither the background nor ``blank``
+        counts. A sheet that paints a field behind the letters (palette 1
+        behind white glyphs) would otherwise look like one long run: ``blank``
+        names that one empty index, ``ink`` names all the indices that draw
+        (either a single index or a collection of them).
         """
         top, bottom = rows or (0, self.height)
         if not 0 <= top < bottom <= self.height:
             raise ValueError(f"row band {top}:{bottom} outside a {self.height}-row strip")
         inked_indices = _ink_indices(ink, self.background)
+        blank = _blank_index(blank, self.background, inked_indices)
         runs: list[tuple[int, int]] = []
         start: int | None = None
         for x, column in enumerate(self.columns):
-            inked = any(_is_ink(value, self.background, inked_indices)
+            inked = any(_is_ink(value, self.background, inked_indices, blank)
                         for value in column[top:bottom])
             if inked and start is None:
                 start = x
@@ -259,6 +262,7 @@ class StripFont:
     background: int
     space: int
     start: int
+    blank: int | None = None
 
     def __post_init__(self) -> None:
         if len(self.shades) != self.height:
@@ -269,6 +273,11 @@ class StripFont:
     def shade_at(self, y: int) -> int:
         index = min(max(y - self.top, 0), self.height - 1)
         return self.shades[index]
+
+    @property
+    def fill(self) -> int:
+        """Palette index of an empty cell: the painted field, else the background."""
+        return self.background if self.blank is None else self.blank
 
     def missing(self, text: str) -> list[str]:
         """Characters of ``text`` that have no glyph yet, in first-use order."""
@@ -290,14 +299,19 @@ class StripFont:
         merged = dict(self.glyphs)
         merged.update(extra)
         return StripFont(merged, self.top, self.height, self.shades, self.background,
-                         self.space, self.start)
+                         self.space, self.start, self.blank)
 
 
 def _harvest(strip: Strip, rows: tuple[int, int],
              cells: list[tuple[str, int, int, int]],
-             top: int, height: int, shades: list[int]) -> dict[str, Glyph]:
+             top: int, height: int, shades: list[int],
+             blank: int | None = None,
+             normalise: Mapping[int, int] | None = None) -> dict[str, Glyph]:
+    table = _normalised(normalise)
+
     def encode(value: int, y: int) -> str:
-        if value == strip.background:
+        value = table.get(value, value)
+        if value == strip.background or value == blank:
             return "."
         index = min(max(y - top, 0), height - 1)
         if value == shades[index]:
@@ -334,22 +348,51 @@ def _ink_indices(ink: int | Iterable[int] | None, background: int) -> frozenset[
     return values
 
 
-def _is_ink(value: int, background: int, ink: frozenset[int] | None) -> bool:
-    return value != background if ink is None else value in ink
+def _blank_index(blank: int | None, background: int,
+                 ink: frozenset[int] | None) -> int | None:
+    """Validate the painted-field index; ``None`` stays "no field named"."""
+    if blank is None:
+        return None
+    if not 0 <= blank <= 0xF:
+        raise ValueError(f"blank {blank} is not 4bpp")
+    if ink is not None and blank in ink:
+        raise ValueError(f"blank {blank} must not be one of the ink indices")
+    if blank == background:
+        raise ValueError(f"blank {blank} is the background index")
+    return blank
+
+
+def _normalised(normalise: Mapping[int, int] | None) -> dict[int, int]:
+    """Validate palette aliases (``{13: 15}``: a dimmed white counts as white)."""
+    if not normalise:
+        return {}
+    table = {int(source): int(target) for source, target in normalise.items()}
+    for source, target in table.items():
+        if not 0 <= source <= 0xF or not 0 <= target <= 0xF:
+            raise ValueError(f"normalise {source}->{target} is not 4bpp")
+    return table
+
+
+def _is_ink(value: int, background: int, ink: frozenset[int] | None,
+            blank: int | None = None) -> bool:
+    return value != background and value != blank if ink is None else value in ink
 
 
 def _shape(strip: Strip, rows: tuple[int, int],
-           ink: frozenset[int] | None = None) -> tuple[int, int, list[int]]:
+           ink: frozenset[int] | None = None,
+           blank: int | None = None,
+           normalise: Mapping[int, int] | None = None) -> tuple[int, int, list[int]]:
+    table = _normalised(normalise)
     ink_rows = sorted({y for column in strip.columns for y in range(*rows)
-                       if _is_ink(column[y], strip.background, ink)})
+                       if _is_ink(column[y], strip.background, ink, blank)})
     if not ink_rows:
         raise ValueError("no ink inside the row band")
     top, bottom = ink_rows[0], ink_rows[-1]
     height = bottom - top + 1
     shades: list[int] = []
     for y in range(top, bottom + 1):
-        values = [column[y] for column in strip.columns
-                  if _is_ink(column[y], strip.background, ink)]
+        values = [table.get(column[y], column[y]) for column in strip.columns
+                  if _is_ink(column[y], strip.background, ink, blank)]
         if values:
             shades.append(_mode(values, f"shade in row {y}"))
         else:  # a blank row inside the box: borrow the nearest defined shade
@@ -358,7 +401,10 @@ def _shape(strip: Strip, rows: tuple[int, int],
 
 
 def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
-               positions: list[int] | None = None) -> StripFont:
+               positions: list[int] | None = None,
+               ink: int | Iterable[int] | None = None,
+               blank: int | None = None,
+               normalise: Mapping[int, int] | None = None) -> StripFont:
     """Measure ``strip`` and harvest every glyph of the known ``text``.
 
     ``rows`` narrows the scan to the text band; pass it when the strip has a
@@ -366,6 +412,10 @@ def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
     look inked. ``positions`` lists the left edge of every non-space character
     for strips that are not evenly spaced; otherwise the grid is inferred and a
     proportional or merged strip is rejected rather than approximated.
+
+    ``blank`` names the palette index of a painted field (a ribbon that fills
+    its cells with palette 1 behind white letters), ``ink`` the indices that
+    draw. Without them the field counts as ink and the whole line is one run.
     """
     letters = [char for char in text if char != " "]
     band = rows or (0, strip.height)
@@ -379,8 +429,10 @@ def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
         else:
             entries.append([len(entries), len(entries), 0])
 
+    inked_indices = _ink_indices(ink, strip.background)
+    blank = _blank_index(blank, strip.background, inked_indices)
     if positions is None:
-        runs = strip.ink_runs(rows=band)
+        runs = strip.ink_runs(rows=band, ink=ink, blank=blank)
         if len(runs) != len(letters):
             raise ValueError(f"{len(runs)} glyph runs for {len(letters)} letters in {text!r}")
         starts = [start for start, _ in runs]
@@ -392,7 +444,8 @@ def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
         ends = []
         for start in starts:
             end = start
-            while end < strip.width and any(value != strip.background
+            while end < strip.width and any(_is_ink(value, strip.background,
+                                                    inked_indices, blank)
                                             for value in strip.columns[end][band[0]:band[1]]):
                 end += 1
             if end == start:
@@ -414,16 +467,20 @@ def build_font(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
               for j in range(len(entries) - 1) if entries[j][2] > 0]
     space = _mode(extras, "word space") if extras else 4
 
-    top, height, shades = _shape(strip, band)
+    top, height, shades = _shape(strip, band, inked_indices, blank, normalise)
     cells = [(letters[i], starts[i], advances[i], ink_widths[i]) for i in range(len(letters))]
-    glyphs = _harvest(strip, (top, top + height), cells, top, height, shades)
+    glyphs = _harvest(strip, (top, top + height), cells, top, height, shades, blank,
+                      normalise)
     return StripFont(glyphs, top, height, tuple(shades), strip.background,
-                     space, starts[0])
+                     space, starts[0], blank)
 
 
 def fit_proportional(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
                      space: int = 3,
-                     insets: dict[str, int] | None = None) -> StripFont:
+                     insets: dict[str, int] | None = None,
+                     ink: int | Iterable[int] | None = None,
+                     blank: int | None = None,
+                     normalise: Mapping[int, int] | None = None) -> StripFont:
     """Recover a proportional baked line that has one ink run per letter.
 
     :func:`build_font` measures the advance of a letter from the next ink run,
@@ -443,7 +500,8 @@ def fit_proportional(strip: Strip, text: str, *, rows: tuple[int, int] | None = 
     taken from another occurrence of the same letter; a text whose last letter
     appears only once cannot be fitted and raises.
 
-    ``rows`` narrows the scan to the text band, exactly like :func:`build_font`.
+    ``rows`` narrows the scan to the text band, exactly like :func:`build_font`,
+    and ``blank``/``ink`` separate a painted field from the letters.
     """
     band = rows or (0, strip.height)
     if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
@@ -452,8 +510,10 @@ def fit_proportional(strip: Strip, text: str, *, rows: tuple[int, int] | None = 
     letters = [char for char in text if char != " "]
     if not letters:
         raise ValueError("text has no letters")
+    inked_indices = _ink_indices(ink, strip.background)
+    blank = _blank_index(blank, strip.background, inked_indices)
 
-    runs = strip.ink_runs(rows=band)
+    runs = strip.ink_runs(rows=band, ink=ink, blank=blank)
     if len(runs) != len(letters):
         raise ValueError(f"{len(runs)} ink runs for {len(letters)} letters in {text!r}")
 
@@ -496,18 +556,23 @@ def fit_proportional(strip: Strip, text: str, *, rows: tuple[int, int] | None = 
             raise ValueError(f"advance of the final {last!r} is unknown; it occurs once")
         advance[last] = widths[-1] + bearing[last]
 
-    top, height, shades = _shape(strip, band)
+    top, height, shades = _shape(strip, band, inked_indices, blank, normalise)
     cells_with_advance = [(letters[i], cells[i], advance[letters[i]], widths[i])
                           for i in range(len(letters))]
-    glyphs = _harvest(strip, (top, top + height), cells_with_advance, top, height, shades)
-    font = StripFont(glyphs, top, height, tuple(shades), strip.background, space, cells[0])
-    if not reproduces(strip, font, text, band):
+    glyphs = _harvest(strip, (top, top + height), cells_with_advance, top, height,
+                      shades, blank, normalise)
+    font = StripFont(glyphs, top, height, tuple(shades), strip.background, space,
+                     cells[0], blank)
+    if not reproduces(strip, font, text, band, normalise):
         raise ValueError(f"fitting {text!r} does not reproduce the strip")
     return font
 
 
 def fit_pitch(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
-              max_pitch: int = 8) -> StripFont:
+              max_pitch: int = 8,
+              ink: int | Iterable[int] | None = None,
+              blank: int | None = None,
+              normalise: Mapping[int, int] | None = None) -> StripFont:
     """Fit a monospaced baked line: try every pitch until the pixels match.
 
     Many GBA menus use a fixed 8-row bitmap font whose letters sit on a whole
@@ -524,7 +589,9 @@ def fit_pitch(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
     band = rows or (0, strip.height)
     if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
         raise ValueError(f"row band {band[0]}:{band[1]} outside a {strip.height}-row strip")
-    top, height, shades = _shape(strip, band)
+    inked_indices = _ink_indices(ink, strip.background)
+    blank = _blank_index(blank, strip.background, inked_indices)
+    top, height, shades = _shape(strip, band, inked_indices, blank, normalise)
     letters = [char for char in text if char != " "]
     if not letters:
         raise ValueError("text has no letters")
@@ -532,7 +599,8 @@ def fit_pitch(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
     # column. Scanning only those keeps the brute force small without hiding
     # the answer.
     starts = [x for x in range(strip.width)
-              if any(value != strip.background for value in strip.columns[x][band[0]:band[1]])]
+              if any(_is_ink(value, strip.background, inked_indices, blank)
+                     for value in strip.columns[x][band[0]:band[1]])]
     spaces = range(1, max_pitch + 2) if " " in text else (1,)
 
     for pitch in range(2, max_pitch + 1):
@@ -542,24 +610,27 @@ def fit_pitch(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
             for start in starts:
                 for space in spaces:
                     try:
-                        cells, used = _pitch_cells(strip, text, start, pitch, space, width)
+                        cells, used = _pitch_cells(strip, text, start, pitch, space, width,
+                                                   inked_indices, blank)
                     except ValueError:
                         continue
                     if used > strip.width:
                         continue
                     try:
-                        glyphs = _harvest(strip, (top, top + height), cells, top, height, shades)
+                        glyphs = _harvest(strip, (top, top + height), cells, top, height,
+                                          shades, blank, normalise)
                     except ValueError:
                         continue
                     font = StripFont(glyphs, top, height, tuple(shades), strip.background,
-                                     space, start)
-                    if reproduces(strip, font, text, band):
+                                     space, start, blank)
+                    if reproduces(strip, font, text, band, normalise):
                         return font
     raise ValueError(f"no monospaced pitch in 2..{max_pitch} reproduces {text!r}")
 
 
 def _pitch_cells(strip: Strip, text: str, start: int, pitch: int, space: int,
-                 width: int) -> tuple[list[tuple[str, int, int, int]], int]:
+                 width: int, ink: frozenset[int] | None = None,
+                 blank: int | None = None) -> tuple[list[tuple[str, int, int, int]], int]:
     """Position every letter on the grid and keep the ink width of each cell."""
     cells: list[tuple[str, int, int, int]] = []
     x = start
@@ -570,11 +641,11 @@ def _pitch_cells(strip: Strip, text: str, start: int, pitch: int, space: int,
         if x + width > strip.width:
             raise ValueError("line does not fit the strip")
         columns = strip.columns[x:x + width]
-        ink = [dx for dx in range(width)
-               if any(value != strip.background for value in columns[dx])]
-        if not ink:
+        inked = [dx for dx in range(width)
+                 if any(_is_ink(value, strip.background, ink, blank) for value in columns[dx])]
+        if not inked:
             raise ValueError(f"cell at {x} is blank")
-        cells.append((char, x, pitch, max(ink) + 1))
+        cells.append((char, x, pitch, max(inked) + 1))
         x += pitch
     return cells, x
 
@@ -618,7 +689,9 @@ def _plurality(values: list[int]) -> int | None:
 
 
 def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
-                  ink: int | Iterable[int] | None = None) -> StripMetrics:
+                  ink: int | Iterable[int] | None = None,
+                  blank: int | None = None,
+                  normalise: Mapping[int, int] | None = None) -> StripMetrics:
     """Measure a baked line from pixels alone: runs, gaps, pitch, glyph box.
 
     The gap between two ink runs is the letter gap when it repeats and a word
@@ -627,24 +700,27 @@ def inspect_strip(strip: Strip, *, rows: tuple[int, int] | None = None,
     pixels do not decide it, which is the honest answer for a proportional
     line with kerning.
 
-    ``ink`` names the palette indices that draw. Pass it for a sheet that
-    paints a field behind the letters; without it, every non-background pixel
-    counts and such a line measures as one run.
+    ``ink`` names the palette indices that draw; ``blank`` names the one
+    palette index of a painted field. Pass them for a sheet that paints a field
+    behind the letters; without them, every non-background pixel counts and
+    such a line measures as one run.
     """
     band = rows or (0, strip.height)
     if any(not 0 <= value <= strip.height for value in band) or band[0] >= band[1]:
         raise ValueError(f"row band {band[0]}:{band[1]} outside a {strip.height}-row strip")
     inked_indices = _ink_indices(ink, strip.background)
-    runs = strip.ink_runs(rows=band, ink=ink)
+    blank = _blank_index(blank, strip.background, inked_indices)
+    table = _normalised(normalise)
+    runs = strip.ink_runs(rows=band, ink=ink, blank=blank)
     gaps = [runs[i + 1][0] - runs[i][1] for i in range(len(runs) - 1)]
     letter_gap = min(gaps) if gaps else None
     word_gaps = tuple(gap for gap in gaps if gap > (letter_gap or 0)) if gaps else ()
     pitches = [runs[i + 1][0] - runs[i][0] for i in range(len(runs) - 1)
                if gaps[i] == letter_gap]
-    top, height, shades = _shape(strip, band, inked_indices)
+    top, height, shades = _shape(strip, band, inked_indices, blank, normalise)
     ink_pixels = sum(
         1 for column in strip.columns for value in column[band[0]:band[1]]
-        if _is_ink(value, strip.background, inked_indices))
+        if _is_ink(table.get(value, value), strip.background, inked_indices, blank))
     return StripMetrics(
         width=strip.width,
         height=strip.height,
@@ -681,7 +757,10 @@ class StripFit:
 def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
         positions: tuple[int, ...] | None = None, max_pitch: int = 8,
         spaces: tuple[int, ...] = (2, 3, 4, 5),
-        models: tuple[str, ...] = ("runs", "pitch", "proportional")) -> StripFit:
+        models: tuple[str, ...] = ("runs", "pitch", "proportional"),
+        ink: int | Iterable[int] | None = None,
+        blank: int | None = None,
+        normalise: Mapping[int, int] | None = None) -> StripFit:
     """Fit a baked line without being told which layout model it uses.
 
     Three models exist because real strips differ: one run per letter with
@@ -710,7 +789,9 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
 
     if "runs" in models:
         found = attempt("runs", lambda: build_font(strip, text, rows=rows,
-                                                   positions=positions))
+                                                   positions=positions,
+                                                   ink=ink, blank=blank,
+                                                   normalise=normalise))
         if found:
             return found
 
@@ -723,7 +804,8 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
                     f" insets={','.join(variant)}" if variant else "")
                 found = attempt(label, lambda space=space, insets=insets:
                                 fit_proportional(strip, text, rows=rows, space=space,
-                                                 insets=insets))
+                                                 insets=insets, ink=ink, blank=blank,
+                                                 normalise=normalise))
                 if found:
                     return StripFit(font=found.font, model="proportional",
                                     space=found.space,
@@ -732,7 +814,9 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
 
     if "pitch" in models and positions is None:
         found = attempt("pitch", lambda: fit_pitch(strip, text, rows=rows,
-                                                   max_pitch=max_pitch))
+                                                   max_pitch=max_pitch,
+                                                   ink=ink, blank=blank,
+                                                   normalise=normalise))
         if found:
             return found
 
@@ -750,7 +834,8 @@ def fit(strip: Strip, text: str, *, rows: tuple[int, int] | None = None,
 
 
 def reproduces(strip: Strip, font: StripFont, text: str,
-               band: tuple[int, int]) -> bool:
+               band: tuple[int, int],
+               normalise: Mapping[int, int] | None = None) -> bool:
     """True when rendering ``text`` back reproduces the strip inside ``band``.
 
     The whole band is compared, not just the cells that were laid out: a
@@ -762,7 +847,8 @@ def reproduces(strip: Strip, font: StripFont, text: str,
         patch = render(font, text, width=strip.width, height=strip.height)
     except (KeyError, ValueError):
         return False
-    return all(patch[x][y] == strip.columns[x][y]
+    table = _normalised(normalise)
+    return all(patch[x][y] == table.get(strip.columns[x][y], strip.columns[x][y])
                for x in range(strip.width)
                for y in range(band[0], band[1]))
 
@@ -780,7 +866,7 @@ def render(font: StripFont, text: str, *, width: int | None = None,
     if needed > width:
         raise ValueError(f"text {text!r} needs {needed}px, strip is {width}px")
 
-    columns = [[font.background] * height for _ in range(width)]
+    columns = [[font.fill] * height for _ in range(width)]
     x = start
     for char in text:
         if char == " ":

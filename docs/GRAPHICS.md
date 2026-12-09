@@ -245,6 +245,25 @@ Those are the two numbers the copyright recipe used to carry by hand: the line
 starts at column 17, the word space is 3. Without `--ink` the same strip
 measures as one run and the shade census ties instead of guessing.
 
+`--blank 1` names the one index that is the painted field rather than the ink.
+That is all a repaint needs to know: the harvested font keeps `blank` and fills
+every empty cell with the field (`StripFont.fill`) instead of the background.
+`--normalise 13:15` folds palette aliases that mean one colour, so a single
+dimmed white pixel does not read as a second style and make the fit refuse.
+
+Both together explain the whole German copyright sentence from its own pixels:
+
+```bash
+glyphwerk gfx stripfont-metrics --png ribbon.png --box 0,0,616,8 --ink 15,9,13 --blank 1
+# start 17, 65 runs for 65 letters, letter gap 1, word space 3
+glyphwerk gfx stripfont-fit --png ribbon.png --box 0,0,616,8 --ink 15,9,13 --blank 1 \
+  --text "Alle Rechte an Spiel, Geschichte, Melodien und Programm, vorbehalten durch"
+# model proportional, space 3, insets [(',', 1)], 25 glyphs, 348 text columns reproduced
+```
+
+The 348 columns are the sentence up to the last letter; the bold names behind
+it are a second style and stay outside the measured box.
+
 `glyphwerk.gfx.stripfont.fit` then removes the guess between the three layout
 models: it tries one run per letter (`build_font`), a proportional line
 (`fit_proportional`, with the word space and single-character insets searched)
