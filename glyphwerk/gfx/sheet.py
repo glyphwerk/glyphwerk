@@ -112,6 +112,8 @@ class SheetLabel:
     keep_rows: tuple[int, ...] = ()
     clear_rows: tuple[int, int] | None = None
     clear_cols: tuple[int, int] | None = None
+    clear: str = "box"
+    align: str = "left"
     space: int | None = None
     start: int | None = None
     capacity: int | None = None
@@ -141,12 +143,21 @@ class SheetLabel:
         positions = tuple(row["positions"]) if row.get("positions") else None
         clear = tuple(row["clear_rows"]) if row.get("clear_rows") else None
         cols_clear = tuple(row["clear_cols"]) if row.get("clear_cols") else None
+        mode = str(row.get("clear", "box"))
+        if mode not in ("box", "ink"):
+            raise ValueError(f"{where}: clear must be 'box' or 'ink', not {mode!r}")
+        align = str(row.get("align", "left"))
+        if align not in ("left", "center"):
+            raise ValueError(f"{where}: align must be 'left' or 'center', not {align!r}")
+        if align == "center" and row.get("start") is not None:
+            raise ValueError(f"{where}: align='center' and start= contradict each other")
         return cls(
             name=str(row["name"]), sheet=_offset(row["sheet"]), tiles=tiles, cols=int(cols),
             new_text=str(row["new_text"]), text=row.get("text"),
             glyphs=glyphs, font=row.get("font"), background=int(row.get("background", 0)),
             rows=rows, positions=positions,
             keep_rows=tuple(row.get("keep_rows", ())), clear_rows=clear, clear_cols=cols_clear,
+            clear=mode, align=align,
             space=row.get("space"), start=row.get("start"),
             capacity=row.get("capacity"),
             pointers=tuple(_offset(p) for p in row.get("pointers", ())),
@@ -195,6 +206,16 @@ class LabelReport:
                 "relocated_to": f"{self.relocated_to:#x}" if self.relocated_to else None}
 
 
+def _centred(font: StripFont, label: SheetLabel, strip: Strip) -> StripFont:
+    """Put the rendered line in the middle of the clear range."""
+    left, right = label.clear_cols or (0, strip.width)
+    # The trailing gap after the last glyph is not ink, so it is not width.
+    text_px = font.measure(label.new_text) - 1
+    start = left + (right - left + 1 - text_px) // 2
+    return font.__class__(font.glyphs, font.top, font.height, font.shades,
+                          font.background, font.space, start)
+
+
 def _font(label: SheetLabel, strip: Strip):
     if label.font is not None:
         # A strip with an outline or a shadow row cannot be split into glyph
@@ -204,6 +225,11 @@ def _font(label: SheetLabel, strip: Strip):
         font = StripFont(dict(label.glyphs), int(spec["top"]), int(spec["height"]),
                          tuple(spec["shades"]), label.background, int(spec["space"]),
                          int(spec.get("start", spec.get("start_px", 0))))
+        if label.align == "center":
+            font = _centred(font, label, strip)
+        elif label.start is not None:
+            font = font.__class__(font.glyphs, font.top, font.height, font.shades,
+                                  font.background, font.space, label.start)
         missing = font.missing(label.new_text)
         if missing:
             raise ValueError(f"{label.name}: no glyph for {''.join(missing)!r}")
@@ -224,6 +250,8 @@ def _font(label: SheetLabel, strip: Strip):
                               font.background, font.space, label.start)
     if label.glyphs:
         font = font.with_glyphs(label.glyphs)
+    if label.align == "center":
+        font = _centred(font, label, strip)
     missing = font.missing(label.new_text)
     if missing:
         raise ValueError(f"{label.name}: no glyph for {''.join(missing)!r}")
@@ -231,7 +259,13 @@ def _font(label: SheetLabel, strip: Strip):
 
 
 def paint(strip: Strip, font, label: SheetLabel) -> Strip:
-    """Overwrite the text band with the new text, leaving the frame alone."""
+    """Overwrite the text band with the new text, leaving the frame alone.
+
+    ``clear="box"`` (the default) replaces the whole box with the rendered
+    patch. ``clear="ink"`` only repaints pixels that belong to the old glyphs,
+    so a plaque keeps its rounded corners and any scenery colour inside the
+    box; new ink is still written over them, which lets a longer word grow.
+    """
     patch = render(font, label.new_text, width=strip.width, height=strip.height)
     top, bottom = label.clear_rows or (font.top, font.top + font.height)
     if label.clear_rows is None:
@@ -240,11 +274,15 @@ def paint(strip: Strip, font, label: SheetLabel) -> Strip:
             top, bottom = min(top, first), max(bottom, font.top + font.height)
     left, right = label.clear_cols or (0, strip.width)
     columns = [list(column) for column in strip.columns]
+    ink = set(font.shades) if label.clear == "ink" else set()
     for x in range(max(0, left), min(strip.width, right)):
         for y in range(max(0, top), min(strip.height, bottom)):
             if y in label.keep_rows:
                 continue
-            columns[x][y] = patch[x][y]
+            value = patch[x][y]
+            if ink and value == strip.background and columns[x][y] not in ink:
+                continue
+            columns[x][y] = value
     return Strip(tuple(tuple(column) for column in columns), strip.background)
 
 
@@ -337,55 +375,78 @@ def _rewrite_pointers(rom: bytearray, old: int, new: int) -> list[int]:
 def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport]]:
     """Repaint every label; all-or-nothing on compression and fit.
 
-    A sheet that no longer compresses into its old space is moved only when the
-    job sets ``relocate``: the block goes into verified free ``FF`` space and
-    every aligned pointer that addressed the old offset is rewritten. The old
-    block is left untouched, so a stale reader cannot crash on a hole.
+    All labels of one sheet are painted before that sheet is compressed, so a
+    sheet is encoded and placed exactly once. Deciding per label would shrink
+    the sheet's usable room after an in-place write and relocate a sheet whose
+    final stream still fits its original slot.
+
+    A sheet that no longer compresses into its old space is moved only when
+    every job on it sets ``relocate``: the block goes into verified free ``FF``
+    space and every aligned pointer that addressed the old offset is
+    rewritten. The old block is left untouched, so a stale reader cannot crash
+    on a hole.
     """
     patched = bytearray(rom)
-    sheets: dict[int, Sheet] = {}
-    moved: dict[int, int] = {}
-    reports: list[LabelReport] = []
-    for label in labels:
-        current = moved.get(label.sheet, label.sheet)
-        if current not in sheets:
-            sheets[current] = Sheet.open(bytes(patched), current, pointers=label.pointers,
-                                         capacity=label.capacity)
-        raw, report = repaint(sheets[current], label)
-        packed = compress_lz77(raw, vram_safe=True)
-        placed = current
-        if len(packed) > sheets[current].room:
-            if not label.relocate:
-                raise ValueError(f"{label.name}: compressed sheet grows from "
-                                 f"{sheets[current].stored} to {len(packed)} bytes and only "
-                                 f"{sheets[current].room} are usable here; set relocate")
+    groups: dict[int, list[int]] = {}
+    for index, label in enumerate(labels):
+        groups.setdefault(label.sheet, []).append(index)
+    rows: list[LabelReport | None] = [None] * len(labels)
+    for offset, indices in groups.items():
+        group = [labels[i] for i in indices]
+        pointers = tuple(dict.fromkeys(p for label in group for p in label.pointers))
+        capacities = {label.capacity for label in group} - {None}
+        if len(capacities) > 1:
+            raise ValueError(f"sheet {offset:#x}: jobs disagree about capacity {sorted(capacities)}")
+        capacity = capacities.pop() if capacities else None
+        sheet = Sheet.open(bytes(patched), offset, pointers=pointers, capacity=capacity)
+        current = sheet
+        painted: list[tuple[int, LabelReport]] = []
+        for index, label in zip(indices, group, strict=True):
+            raw, report = repaint(current, label)
+            current = Sheet(offset, raw, sheet.stored, sheet.capacity)
+            painted.append((index, report))
+        packed = compress_lz77(current.raw, vram_safe=True)
+        placed = offset
+        if len(packed) > sheet.room:
+            missing = [label.name for label in group if not label.relocate]
+            if missing:
+                raise ValueError(f"{', '.join(missing)}: compressed sheet grows from "
+                                 f"{sheet.stored} to {len(packed)} bytes and only "
+                                 f"{sheet.room} are usable here; set relocate")
             allocator = PoolAllocator(patched, min_run=len(packed) + 64,
                                       reserved_ranges=graphic_lock_ranges(patched))
             placed = allocator.alloc(len(packed) + 32, align=4) + 16
             if placed + len(packed) > len(patched):
-                raise ValueError(f"{label.name}: relocation target {placed:#x} is outside the ROM")
+                raise ValueError(f"sheet {offset:#x}: relocation target {placed:#x} "
+                                 f"is outside the ROM")
             patched[placed:placed + len(packed)] = packed
-            _rewrite_pointers(patched, current, placed)
-            moved[label.sheet] = placed
+            _rewrite_pointers(patched, offset, placed)
         else:
-            patched[current:current + len(packed)] = packed
-        if not report.fits:
-            raise ValueError(f"{label.name}: text needs {report.needed_px}px, "
-                             f"strip is {report.width_px}px")
-        reports.append(LabelReport(report.name, current, report.tiles, report.width_px,
-                                   report.needed_px, report.fits, report.stored_before,
-                                   len(packed), report.capacity,
-                                   placed if placed != current else None))
-        # Later labels on the same sheet must see the edited pixels.
-        sheets[placed] = Sheet(placed, raw, len(packed), sheets[current].capacity)
-        if placed != current:
-            sheets.pop(current, None)
-    return bytes(patched), reports
+            patched[offset:offset + len(packed)] = packed
+        for index, report in painted:
+            if not report.fits:
+                raise ValueError(f"{labels[index].name}: text needs {report.needed_px}px, "
+                                 f"strip is {report.width_px}px")
+            rows[index] = LabelReport(report.name, offset, report.tiles, report.width_px,
+                                      report.needed_px, report.fits, report.stored_before,
+                                      len(packed), report.capacity,
+                                      placed if placed != offset else None)
+    return bytes(patched), [row for row in rows if row is not None]
 
 
 def load_jobs_from_dict(data: dict, name: str = "jobs") -> tuple[dict, list[SheetLabel]]:
-    labels = [SheetLabel.from_dict(row, f"{name}: job {i + 1}")
-              for i, row in enumerate(data.get("jobs", []))]
+    """Read a manifest; ``font`` and ``glyphs`` at the top level are defaults.
+
+    A plaque sheet repeats one letterform set across many labels, and writing
+    the same glyph table into every job is how the tables drift apart. Job
+    fields win over the manifest defaults.
+    """
+    defaults = {key: data[key] for key in ("font", "glyphs") if key in data}
+    labels = []
+    for index, row in enumerate(data.get("jobs", [])):
+        merged = dict(defaults)
+        merged.update(row)
+        labels.append(SheetLabel.from_dict(merged, f"{name}: job {index + 1}"))
     if not labels:
         raise ValueError(f"{name}: no jobs")
     return data, labels

@@ -293,3 +293,112 @@ def test_a_band_without_ink_is_refused():
     rom = make_rom("AB")
     with pytest.raises(ValueError, match="0 glyph runs for 2 letters"):
         sh.harvest(rom, [donor(rows=(0, 1))], "AB")
+
+
+def test_align_center_puts_the_word_in_the_middle_of_the_clear_range():
+    rom = make_rom()
+    job = label(new_text="AA", align="center", clear_cols=(2, 22),
+                glyphs={"A": sh.Glyph(ART["A"], 6)})
+    patched, reports = sh.apply(rom, [job])
+    # "AA" is 11 px of ink, the clear range is 21 px wide, so the line starts at 7.
+    assert reports[0].needed_px == 19        # start 7 plus 12 px of "AA"
+    assert pixel(patched, 9, 2) == SHADES[0]       # A starts at 7, first ink at +2
+    assert pixel(patched, 15, 2) == SHADES[0]      # second A at 13, ink at +2
+    assert pixel(patched, 2, 2) == BG
+
+
+def test_align_and_start_contradict_each_other():
+    with pytest.raises(ValueError, match="align='center' and start="):
+        sh.SheetLabel.from_dict({"name": "t", "sheet": SHEET, "tiles": (0,), "new_text": "A",
+                                 "align": "center", "start": 4}, "jobs.json")
+
+
+def test_ink_clear_keeps_scenery_inside_the_box_and_still_clears_the_old_word():
+    explicit = {"top": TOP, "height": 5, "shades": list(SHADES), "space": 4, "start": 2}
+    raw = bytearray()
+    raw, _ = decompress_lz77(make_rom(), SHEET)
+    raw = bytearray(raw)
+    at = 0 * 32 + 3 * 4 + 2 // 2         # x=2, y=3
+    raw[at] = (raw[at] & 0xF0) | 2        # a plaque colour inside the box
+    packed = compress_lz77(bytes(raw))
+    rom = bytearray(make_blank_rom())
+    rom[SHEET:SHEET + len(packed)] = packed
+    job = label(new_text="A", clear="ink", text=None, font=explicit,
+                glyphs={"A": sh.Glyph(ART["A"], 6)})
+    patched, _ = sh.apply(bytes(rom), [job])
+    assert pixel(patched, 2, 3) == 2              # scenery survives
+    assert pixel(patched, 12, 3) == BG            # the old "B" is gone
+    assert pixel(patched, 4, 2) == SHADES[0]      # the new "A" is there (start 2, ink +2)
+
+
+def test_a_manifest_shares_one_font_and_glyph_table():
+    data = {"font": {"top": TOP, "height": 5, "shades": list(SHADES), "space": 4},
+            "glyphs": {"A": list(ART["A"])},
+            "jobs": [{"name": "a", "sheet": "0x400", "tiles": [0, 1, 2, 3], "cols": 4,
+                      "new_text": "A", "background": BG},
+                     {"name": "b", "sheet": "0x400", "tiles": [0, 1, 2, 3], "cols": 4,
+                      "new_text": "A", "background": BG,
+                      "glyphs": {"A": list(ART["B"])}}]}
+    _, labels = sh.load_jobs_from_dict(data, "jobs.json")
+    assert labels[0].font["top"] == TOP
+    assert labels[0].glyphs["A"].advance == 6
+    assert labels[1].glyphs["A"].rows == ART["B"]      # a job may override the default
+
+
+def test_a_batch_keeps_a_sheet_whose_final_stream_still_fits_its_slot():
+    # Strip one starts dense and shrinks; strip two starts empty and grows by
+    # less. Deciding after every label would see the shrunken stream as the new
+    # room and move a sheet that still fits its original bytes.
+    raw = bytearray(8 * 32)
+    for tile in range(8):
+        for y in range(8):
+            for col in range(8):
+                value = FRAME if y in (1, 7) else BG
+                at = tile * 32 + y * 4 + col // 2
+                if col % 2 == 0:
+                    raw[at] = (raw[at] & 0xF0) | value
+                else:
+                    raw[at] = (raw[at] & 0x0F) | (value << 4)
+    noise = ("#.#.#.#", ".#.#.#.", "##.##.#", "#..##..", ".##.##.")
+    for x in range(2, 18):
+        for gy, row in enumerate(noise):
+            cell = row[x % 7]
+            if cell == "#":
+                at = (x // 8) * 32 + (TOP + gy) * 4 + (x % 8) // 2
+                if (x % 8) % 2 == 0:
+                    raw[at] = (raw[at] & 0xF0) | SHADES[gy]
+                else:
+                    raw[at] = (raw[at] & 0x0F) | (SHADES[gy] << 4)
+    packed = compress_lz77(bytes(raw))
+    rom = bytearray(0x800)
+    rom[SHEET:SHEET + len(packed)] = packed
+    rom[PTR:PTR + 4] = (0x08000000 + SHEET).to_bytes(4, "little")
+    rom = bytes(rom)
+    explicit = {"top": TOP, "height": 5, "shades": list(SHADES), "space": 4, "start": 2}
+    shrink = label(name="shrink", tiles=(0, 1, 2, 3), cols=4, new_text="A", text=None,
+                   font=explicit, glyphs={"A": sh.Glyph(ART["A"], 6)}, capacity=None)
+    grow = label(name="grow", tiles=(4, 5, 6, 7), cols=4, new_text="AAA", text=None,
+                 font=explicit, glyphs={"A": sh.Glyph(ART["A"], 6)}, capacity=None)
+    block = sh.Sheet(SHEET, bytes(raw), len(packed))
+    after_one, _ = sh.repaint(block, shrink)
+    s1 = len(compress_lz77(after_one))
+    after_two, _ = sh.repaint(sh.Sheet(SHEET, after_one, len(packed)), grow)
+    s2 = len(compress_lz77(after_two))
+    assert s1 < s2 <= len(packed)
+    patched, reports = sh.apply(rom, [shrink, grow])
+    assert [r.relocated_to for r in reports] == [None, None]
+    assert {r.stored_after for r in reports} == {s2}
+    assert decompress_lz77(patched, SHEET)[0] == after_two
+
+
+def test_a_growing_batch_names_every_job_that_forgot_to_relocate():
+    rom = make_blank_rom()
+    art = ("#..###.", ".##.#.#", "#.#..##", "..#####", "#######")
+    moving = sh.SheetLabel(name="needs-flag", sheet=SHEET, tiles=(0, 1, 2, 3), cols=4,
+                           new_text="AAAA", background=BG, pointers=(PTR,), capacity=None,
+                           clear_rows=(0, 8),
+                           font={"top": TOP, "height": 5, "shades": [15] * 5,
+                                 "space": 4, "start": 0},
+                           glyphs={"A": sh.Glyph(art, 8)})
+    with pytest.raises(ValueError, match="needs-flag: compressed sheet grows"):
+        sh.apply(rom, [moving])
