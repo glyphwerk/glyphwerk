@@ -31,6 +31,8 @@ OBJECTS = 0x080040E0
 WARPS = 0x08004100
 COORDS = 0x08004120
 BGS = 0x08004140
+CONNECTIONS = 0x08004200
+CONNECTION_ARRAY = 0x08004220
 HEADER_OFF = 0x1234
 
 
@@ -80,10 +82,17 @@ def _make_rom() -> bytes:
     # BgEvent: x, y, elevation, kind, padding, script.
     struct.pack_into("<hhBBH", rom, _off(BGS), 0, 2, 0, 5, 0)
     struct.pack_into("<I", rom, _off(BGS) + 8, 0x08005010)
+    # MapConnections (CFRU): s32 count, pointer, then 12-byte entries:
+    # u8 direction (1=south, 2=north, 3=west, 4=east), pad3, s32 offset,
+    # map group, map num, pad2.
+    struct.pack_into("<iI", rom, _off(CONNECTIONS), 2, CONNECTION_ARRAY)
+    struct.pack_into("<B3xiBB2x", rom, _off(CONNECTION_ARRAY), 1, 12, 3, 20)
+    struct.pack_into("<B3xiBB2x", rom, _off(CONNECTION_ARRAY) + 12, 4, 10, 3, 21)
     return bytes(rom)
 
 
-def _make_dump(*, events: int = EVENTS, ewram_extra_off: int | None = None) -> MemoryDump:
+def _make_dump(*, events: int = EVENTS, connections: int = 0,
+               ewram_extra_off: int | None = None) -> MemoryDump:
     rom = bytearray(_make_rom())
     # A second layout whose block table does not fit: 500x500 blocks need more
     # ROM than exists, so it must never be mistaken for a live map.
@@ -94,7 +103,7 @@ def _make_dump(*, events: int = EVENTS, ewram_extra_off: int | None = None) -> M
     iwram = bytearray(0x8000)
     if ewram_extra_off is not None:
         struct.pack_into("<I", ewram, ewram_extra_off, bad_layout)
-    struct.pack_into("<4I", ewram, HEADER_OFF, LAYOUT, events, 0, 0)
+    struct.pack_into("<4I", ewram, HEADER_OFF, LAYOUT, events, 0, connections)
     return MemoryDump(rom=bytes(rom), ewram=bytes(ewram), iwram=bytes(iwram))
 
 
@@ -177,6 +186,84 @@ def test_to_world_blocks_object_tiles_until_their_flag_is_set() -> None:
     assert static.is_walkable(0, 0, 3, 1) is True
     with_flag = world.to_graph(LiveFlags(overrides={0x0123: True}))
     assert with_flag.is_walkable(0, 0, 2, 1) is True
+
+
+def _rebuild(dump: MemoryDump, mutate) -> MemoryDump:
+    rom = bytearray(dump.rom)
+    mutate(rom)
+    return MemoryDump(bytes(rom), dump.ewram, dump.iwram)
+
+
+def test_reads_border_connections() -> None:
+    live = read_live_map(_make_dump(connections=CONNECTIONS))
+    assert [(c.direction_key, c.offset, c.map_group, c.map_num)
+            for c in live.connections] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
+    assert live.issues == []
+    assert live.to_dict()["connections"][0]["direction_key"] == "D"
+    assert "connection R offset 10 -> map 3.21" in format_map(live)
+
+
+def test_negative_connection_offset_is_signed() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        struct.pack_into("<i", rom, _off(CONNECTION_ARRAY) + 4, -10)
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert live.connections[0].offset == -10
+
+
+def test_vanilla_connection_layout_is_zero_based_and_packed() -> None:
+    dump = _make_dump(connections=0x08004280)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(0x08004280)] = 2
+        struct.pack_into("<I", rom, _off(0x08004280) + 4, 0x08004290)
+        struct.pack_into("<BbBB", rom, _off(0x08004290), 0, 12, 3, 20)
+        struct.pack_into("<BbBB", rom, _off(0x08004290) + 4, 3, 10, 3, 21)
+
+    live = read_live_map(_rebuild(dump, mutate), connection_layout="vanilla")
+    assert [(c.direction_key, c.offset, c.map_group, c.map_num)
+            for c in live.connections] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
+
+
+def test_to_world_keeps_connections_for_a_merged_world() -> None:
+    world = read_live_map(_make_dump(connections=CONNECTIONS)).to_world()
+    assert world.connections[(0, 0)] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
+    assert any("border connection" in issue for issue in world.issues)
+
+
+def test_connection_pointer_outside_rom_is_reported() -> None:
+    live = read_live_map(_make_dump(connections=0x09000000))
+    assert live.connections == []
+    assert any("connection table" in issue for issue in live.issues)
+
+
+def test_connection_count_that_does_not_fit_is_reported() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        struct.pack_into("<i", rom, _off(CONNECTIONS), 65)
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert live.connections == []
+    assert any("claims 65" in issue for issue in live.issues)
+
+
+def test_unknown_connection_direction_is_not_guessed() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(CONNECTION_ARRAY)] = 9
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert [c.direction_key for c in live.connections] == ["R"]
+    assert any("unknown direction 9" in issue for issue in live.issues)
+
+
+def test_unknown_connection_layout_is_refused() -> None:
+    with pytest.raises(DumpError, match="connection layout"):
+        read_live_map(_make_dump(connections=CONNECTIONS), connection_layout="bpre")
 
 
 def test_cli_writes_json(tmp_path, capsys) -> None:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+### `bot live`: border connections
+- `read_live_map` now parses the header's `MapConnections` struct: direction, signed offset and destination map. CFRU (Radical Red) uses an `s32` count and 12-byte entries with 1-based directions; vanilla FireRed packs 4-byte entries and counts from 0, selected with `connection_layout="vanilla"`. A wrong layout is refused instead of yielding plausible garbage. `to_world()` records the seams so a merged `World` can route across the border. Measured on Pewter `3.2`: `D 12 -> 3.20`, `R 10 -> 3.21`.
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
@@ -18,7 +20,6 @@
 ### `gfx ribbon`: repaint a proportional baked ribbon
 - `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
 - Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
-
 ### `l10n width`: pages taller than the window
 - `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
 

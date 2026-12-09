@@ -161,6 +161,16 @@ player stands at `(24,38)` instead of assuming `0.0`. The values were measured
 on Radical Red 4.1 (one 1-frame `Up` moved `(24,38)` to `(24,37)`); for a game
 that moves SaveBlock1, pass `player_pointer=None` or its own slot.
 
+Border connections are read from the header's `MapConnections` struct. CFRU
+(Radical Red) stores an `s32` count, a pointer and 12-byte entries with 1-based
+directions (`CONNECTION_SOUTH = 1`); vanilla FireRed packs 4-byte entries and
+counts from 0, so pass `connection_layout="vanilla"` there. The two layouts are
+not interchangeable, and reading the wrong one produces plausible garbage.
+Measured on the Pewter dump, map `3.2` reads `D 12 -> 3.20` and `R 10 -> 3.21`,
+matching the two real exits. `to_world()` records them, so merging two live
+maps in one `World` is enough to route across the seam; a single dump still has
+no destination rows and says so under `issues`.
+
 The dump on a Radical Red bedroom state gives:
 
 ```
