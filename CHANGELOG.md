@@ -9,7 +9,7 @@
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
 
 ### `gfx ribbon`: repaint a proportional baked ribbon
-- `glyphwerk gfx ribbon` (module `glyphwerk.gfx.ribbon`) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
+- `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
 - Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
 
 ### `l10n width`: pages taller than the window
