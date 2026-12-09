@@ -6,6 +6,7 @@ import struct
 import pytest
 
 from glyphwerk.bot.bag import (
+    ITEMS_OFFSET,
     KEY_ITEMS_OFFSET,
     MAX_STACK,
     MONEY_OFFSET,
@@ -14,6 +15,8 @@ from glyphwerk.bot.bag import (
     POKE_BALLS_OFFSET,
     read_items,
     read_items_from_dump,
+    read_key_items,
+    read_key_items_from_dump,
     read_money,
     read_money_from_dump,
     read_pocket,
@@ -126,7 +129,7 @@ def test_pockets_do_not_bleed_into_each_other() -> None:
     _put(ewram, 0, 4, 5, offset=POKE_BALLS_OFFSET)
     _put(ewram, 0, 366, 1)
     _put(ewram, 1, 365, 1)
-    key = read_items(bytes(ewram), save_block1=SAVE_BLOCK1)
+    key = read_key_items(bytes(ewram), save_block1=SAVE_BLOCK1)
     balls = read_pokeballs(bytes(ewram), save_block1=SAVE_BLOCK1)
     assert [i.item for i in key] == [366, 365]
     assert [i.item for i in balls] == [4]
@@ -135,20 +138,51 @@ def test_pockets_do_not_bleed_into_each_other() -> None:
 
 def test_pocket_geometry_is_the_measured_one() -> None:
     assert PC_ITEMS_OFFSET == 0x298
+    assert ITEMS_OFFSET == 0x165F4
     assert KEY_ITEMS_OFFSET == 0x16CFC
     assert POKE_BALLS_OFFSET == 0x16E28
     assert MONEY_OFFSET == 0x290
     assert POCKET_SLOTS == 30
     # The PC box must never be mistaken for the bag again.
+    assert PC_ITEMS_OFFSET != ITEMS_OFFSET
     assert PC_ITEMS_OFFSET != KEY_ITEMS_OFFSET
     assert PC_ITEMS_OFFSET != POKE_BALLS_OFFSET
+    assert len({ITEMS_OFFSET, KEY_ITEMS_OFFSET, POKE_BALLS_OFFSET}) == 3
 
 
-def test_reads_from_dump() -> None:
+def test_a_purchase_grows_the_bag_but_not_the_pc() -> None:
+    """The measured purchase: +12 potions at ``ITEMS_OFFSET``, PC unchanged.
+
+    Twelve potions in the Violet City mart cost 900 and made the bag tab show
+    "Big Nugget, Potion x12"; ``SaveBlock1 + 0x165F4`` turned from one slot
+    into ``(115, 1), (13, 12)`` while ``+0x298`` stayed ``(13, 1)``.
+    """
+    before = _ewram()
+    _put(before, 0, 115, 1, offset=ITEMS_OFFSET)
+    _put(before, 0, 13, 1, offset=PC_ITEMS_OFFSET)
+    after = bytearray(before)
+    _put(after, 1, 13, 12, offset=ITEMS_OFFSET)
+
+    bag = read_items(bytes(after), save_block1=SAVE_BLOCK1)
+    pc = read_pocket(bytes(after), save_block1=SAVE_BLOCK1,
+                     offset=PC_ITEMS_OFFSET)
+    assert [(i.item, i.quantity) for i in bag] == [(115, 1), (13, 12)]
+    assert [(i.item, i.quantity) for i in pc] == [(13, 1)]
+
+
+def test_reads_items_from_dump() -> None:
     ewram = _ewram()
-    _put(ewram, 0, 366, 1)
+    _put(ewram, 0, 115, 1, offset=ITEMS_OFFSET)
+    _put(ewram, 1, 13, 12, offset=ITEMS_OFFSET)
+    items = read_items_from_dump(_dump(bytes(ewram)))
+    assert [(i.item, i.quantity) for i in items] == [(115, 1), (13, 12)]
+
+
+def test_reads_key_items_from_dump() -> None:
+    ewram = _ewram()
+    _put(ewram, 0, 366, 1, offset=KEY_ITEMS_OFFSET)
     dump = _dump(bytes(ewram))
-    items = read_items_from_dump(dump)
+    items = read_key_items_from_dump(dump)
     assert [(i.item, i.quantity) for i in items] == [(366, 1)]
 
 

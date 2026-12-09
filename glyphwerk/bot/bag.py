@@ -15,25 +15,33 @@ byte slots::
 The offsets below were measured on the running game, not copied from a
 decompilation, and each was checked against what the bag screen shows:
 
-====================  ========  =========================================
-pocket                offset    screen check
-====================  ========  =========================================
-PC items (not bag)    ``0x298`` Big Nugget x1 (the PC box, *not* the bag)
+====================  ==========  =========================================
+pocket                offset      screen check
+====================  ==========  =========================================
+Items                 ``0x165F4`` bag tab "Items": Big Nugget, then Potion
+                                  x12 after buying twelve (900 spent); the
+                                  RAM grew from ``(115, 1)`` to
+                                  ``(115, 1), (13, 12)``
+PC items (not bag)    ``0x298``   Potion x1 - stayed ``(13, 1)`` through
+                                  the purchase, so this is the PC box
 key items             ``0x16CFC`` Teachy TV, Berry Pouch, Exp. Share,
-                                 Stat Scanner - all x1
-Poké Balls            ``0x16E28`` Poké Ball x29, Premier Ball x1
-money                 ``0x290``  u32, matched every purchase and sale
-====================  ========  =========================================
+                                  Stat Scanner - all x1
+Poké Balls            ``0x16E28`` Poké Ball x2 (or x29 on a full save)
+money                 ``0x290``   u32, matched every purchase and sale
+                                  (4232 -> 4157 -> 3332 at 75 each)
+====================  ==========  =========================================
 
 ``0x298`` is the trap this module used to fall into: it *looks* like a bag
-pocket because it holds one item, but the bag screen is empty for that tab and
-the slot belongs to the PC. Reading it would have told the bot it owned an item
-it could not use in battle.
+pocket because it holds one item that the bag screen can also show. Twelve
+Potions bought in the Violet City mart left it at ``(13, 1)`` while the new
+stack appeared at ``0x165F4`` - so ``0x298`` is the PC box and reading it
+would have told the bot it owned an item it could not use in battle. The two
+pockets are now asserted apart by a test.
 
-The regular Items and the TM/HM pockets are **not** covered: their offsets
-were never verified against the bag screen, and a guessed offset would answer
-"you own a potion" from unrelated bytes. :func:`read_pocket` takes any offset,
-so a measured one can be passed in without touching this module.
+The TM/HM and Berry pockets are **not** covered: their offsets were never
+verified against the bag screen, and a guessed offset would answer "you own a
+TM" from unrelated bytes. :func:`read_pocket` takes any offset, so a measured
+one can be passed in without touching this module.
 
 Item *names* are not shipped with this module on purpose - the reader reports
 ids and quantities only, the same way the party reader reports species and move
@@ -54,6 +62,7 @@ from glyphwerk.bot.live import (
 
 #: Measured on Radical Red 4.1 (FireRed/CFRU), relative to ``SaveBlock1``.
 PC_ITEMS_OFFSET = 0x0298
+ITEMS_OFFSET = 0x165F4
 KEY_ITEMS_OFFSET = 0x16CFC
 POKE_BALLS_OFFSET = 0x16E28
 MONEY_OFFSET = 0x0290
@@ -116,6 +125,19 @@ def read_items(
     ewram: bytes,
     *,
     save_block1: int,
+    offset: int = ITEMS_OFFSET,
+    slots: int = POCKET_SLOTS,
+) -> list[ItemSlot]:
+    """Return the Items pocket (bag tab "Items")."""
+    return read_pocket(
+        ewram, save_block1=save_block1, offset=offset, slots=slots
+    )
+
+
+def read_key_items(
+    ewram: bytes,
+    *,
+    save_block1: int,
     offset: int = KEY_ITEMS_OFFSET,
     slots: int = POCKET_SLOTS,
 ) -> list[ItemSlot]:
@@ -170,6 +192,17 @@ def read_pocket_from_dump(
 
 
 def read_items_from_dump(
+    dump: MemoryDump,
+    *,
+    save_block1_pointer: int = SAVE_BLOCK1_POINTER,
+) -> list[ItemSlot]:
+    """Return the Items pocket of a three-buffer dump."""
+    return read_pocket_from_dump(
+        dump, offset=ITEMS_OFFSET, save_block1_pointer=save_block1_pointer
+    )
+
+
+def read_key_items_from_dump(
     dump: MemoryDump,
     *,
     save_block1_pointer: int = SAVE_BLOCK1_POINTER,
