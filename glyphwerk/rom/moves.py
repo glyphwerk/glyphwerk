@@ -38,9 +38,9 @@ MOVE_SIZE = 12
 #: Highest move id the table holds in this build.
 MOVE_COUNT = 355
 
-#: Type id to name. CFRU keeps the unused Gen 3 slot 9 (the "bird" type) and
-#: appends Fairy at 18, which shifts Fire and everything after it by one
-#: compared with the plain Gen 3 list.
+#: Type id to name. CFRU keeps the unused Gen 3 slot 9 (the so-called "bird"
+#: type), so Fire stays at 10 and Water at 11 exactly as in plain Gen 3; Fairy
+#: is appended at 18.
 TYPE_NAMES: tuple[str | None, ...] = (
     "normal",     # 0
     "fighting",   # 1
@@ -129,13 +129,15 @@ def read_move(
     ``offset``, ``count`` and ``size`` exist so a test can use a synthetic
     buffer and so another build can be described without copying this module.
     """
+    if size < 8:
+        # Checked first: a tiny entry size would otherwise turn every id into
+        # the same offset and the bound error would blame the ROM image.
+        raise MoveTableError(f"an entry needs at least 8 bytes, not {size}")
     at = _entry_offset(move_id, offset=offset, count=count, size=size)
     if at < 0 or at + size > len(rom):
         raise MoveTableError(
             f"move {move_id} at 0x{at:X} is outside the {len(rom)}-byte image"
         )
-    if size < 8:
-        raise MoveTableError(f"an entry needs at least 8 bytes, not {size}")
     (
         effect,
         power,

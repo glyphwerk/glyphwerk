@@ -50,8 +50,8 @@ def test_the_secondary_bytes_are_reported():
     assert move.flags == 0x2010
 
 
-def test_cfru_types_shift_fire_and_later_by_one():
-    """Slot 9 is the unused Gen 3 type, so Water is 11 and Fairy is 18."""
+def test_cfru_keeps_the_unused_slot_and_appends_fairy():
+    """Slot 9 stays unused, so Fire is still 10 and Water 11; Fairy is 18."""
     assert read_move(image((0, 40, 11, 100, 25, 0, 0, 0)), 1,
                      offset=OFFSET, count=COUNT).type_name == "water"
     assert read_move(image((0, 40, 10, 100, 25, 0, 0, 0)), 1,
@@ -94,3 +94,21 @@ def test_the_layout_constants_describe_one_entry():
     assert MOVE_SIZE == 12
     assert MOVE_TABLE_OFFSET == 0x250C10
     assert MOVE_COUNT == 355
+
+
+def test_the_default_table_bounds_are_inclusive():
+    rom = bytearray(MOVE_TABLE_OFFSET + MOVE_COUNT * MOVE_SIZE)
+    rom[MOVE_TABLE_OFFSET + (MOVE_COUNT - 1) * MOVE_SIZE] = 52
+    assert read_move(bytes(rom), MOVE_COUNT).effect == 52
+    with pytest.raises(MoveTableError, match="outside the table"):
+        read_move(bytes(rom), MOVE_COUNT + 1)
+
+
+def test_a_table_offset_past_the_image_is_reported_as_such():
+    with pytest.raises(MoveTableError, match="outside the .*-byte image"):
+        read_move(b"\x00" * 16, 1)
+
+
+def test_an_entry_smaller_than_the_eight_header_bytes_is_refused():
+    with pytest.raises(MoveTableError, match="at least 8 bytes"):
+        read_move(b"\x00" * 64, 1, offset=0, count=4, size=4)
