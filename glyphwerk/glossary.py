@@ -80,15 +80,31 @@ _BREAK_ESCAPES = re.compile(r"\\[nlp]")
 
 
 def _plain(text: str) -> str:
-    """Text with break escapes and hyphenation removed, for containment checks.
+    """Text reduced to its letters, for containment checks - on both sides alike.
 
-    The target breaks words the way the message box needs: ``Safari-\\nZone``.
-    Comparing the raw string against the glossary's ``Safari-Zone`` would call
-    that a missing term, so both sides are reduced to their letters.
+    A term can be split by the message box in three ways, and every one of them
+    used to slip through as a false "missing term":
+
+    * across a line break - ``Prismania\\nKaufhaus``;
+    * at a hyphen, where German then capitalizes the compound's second half -
+      ``Arena-\\lLeiter``;
+    * in capitals, because Gen-3 ships species names that way - ``LEDYBAs``.
+
+    So breaks disappear (a break inside a word continues it), hyphens and spaces
+    disappear, ``\\.`` disappears, and the result is case-folded. Both the term's
+    target and the entry's target go through this, which is the actual fix: the
+    old version dropped the break escapes from the target but kept the space in
+    ``Prismania Kaufhaus``, so the two sides were normalized differently and a
+    correctly translated term was reported missing.
+
+    This compares letters, not spelling: ``Vergiftung`` satisfies ``Gift``. That
+    is intentional - the check asks whether the translator used the term, and an
+    inflection is a use. A term whose letters are absent is still reported.
     """
     text = _BREAK_ESCAPES.sub("", text)
     text = text.replace("\\.", "")
-    return text.replace("-", "")
+    text = text.replace("-", "").replace(" ", "")
+    return text.casefold()
 
 
 class TermBase:

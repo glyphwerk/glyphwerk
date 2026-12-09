@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Glossary: both sides of a term check are normalized the same way
+- `glossary.TermBase.missing` compared a target the message box had split (`Prismania\nKaufhaus`, `Arena-\lLeiter`, `LEDYBAs`) against a glossary target written in one piece and reported a *missing term* although the translator had used it. The cause was asymmetric normalization: breaks and hyphens were stripped from the entry's target, the space inside `Prismania Kaufhaus` survived on the glossary side. `_plain` now removes breaks, `\.`, hyphens and spaces and case-folds, and both sides go through it.
+- Measured on a shipped 12,780-entry German catalog: the same run reported 15 glossary errors before and 5 after; the 10 that disappeared are a term broken across a line break (7), a hyphenated compound whose second half is capitalized (2) and a Gen-3 species name in capitals (1). The remaining 5 are one real gap in the catalog and four English homographs (a dialogue `roar`, `Plus` the adverb, `Dark` inside a move name), which the caller has to scope; the comparison compares letters, not spelling, so `Vergiftung` satisfies `Gift`.
+- Two tests pin the three split shapes and keep a wrong name reportable.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
