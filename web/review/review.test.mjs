@@ -125,6 +125,7 @@ for (const item of demo.cards) {
 }
 
 // --- standalone build -------------------------------------------------------
+const ANCHOR = '<script type="module" src="review.js"></script>';
 // The whole point: one file that opens from file://, so the payload must be in
 // the page and must run before the module that reads it.
 const embedded = readEmbedded({ ...JSON.parse(readFileSync(
@@ -146,6 +147,36 @@ assert.ok(dataAt > 0 && moduleAt > dataAt, "payload script must come first");
 const evil = escapeForInlineScript(JSON.stringify({ t: "</script><b>x" }));
 assert.ok(!evil.includes("</script") && !evil.includes("<"));
 assert.throws(() => buildStandalone({ html: "<p>no tag</p>", source: "", payload: {} }),
-  /no longer contains/);
+  /no longer contains|exactly once/);
+
+// Escape must survive a round trip and must also cover the two separators a
+// JSON string may carry verbatim.
+const tricky = { catalog_sha256: SHA, entries: 2, cards: [card("c0"), card("u")] };
+tricky.cards[1].target = "a\u2028b\u2029c </script> <b>";
+const trickyJson = JSON.stringify(tricky);
+const escaped = escapeForInlineScript(trickyJson);
+assert.deepEqual(JSON.parse(escaped), JSON.parse(trickyJson), "escape must not change the payload");
+assert.ok(!/\u2028|\u2029/.test(escaped), "line separators must be escaped");
+
+// The built page must carry the payload, not a fetch stub.
+const builtPage = buildStandalone({
+  html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
+  source: readFileSync(new URL("./review.js", import.meta.url), "utf8"),
+  payload: tricky,
+});
+const MARKER = "window.__GLYPHWERK_CARDS__=";
+const payloadText = builtPage.slice(builtPage.indexOf(MARKER) + MARKER.length);
+const payloadJson = payloadText.slice(0, payloadText.indexOf(";</script>"));
+assert.deepEqual(JSON.parse(payloadJson), tricky, "the page must embed the exact payload");
+
+// A page with two anchors would keep a fetching module behind the payload.
+assert.throws(() => buildStandalone({
+  html: `<p>${ANCHOR}${ANCHOR}</p>`, source: "", payload: {},
+}), /exactly once/);
+
+// readEmbedded must keep validating; a refactor that skipped readCards would
+// let a malformed payload reach the page.
+assert.throws(() => readEmbedded({ cards: "nope" }));
+assert.throws(() => readEmbedded({}));
 
 console.log("review.test.mjs: ok");

@@ -24,6 +24,9 @@
 # Workshop cards hold game text; only the page code belongs in the repository
 web/review/cards.json
 web/review/review_decisions.json
+# Built standalone pages inline the same game text; only the template is tracked
+web/review/*.html
+!web/review/index.html
 
 # Python artifacts
 __pycache__/

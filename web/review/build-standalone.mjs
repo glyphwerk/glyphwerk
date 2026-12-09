@@ -11,7 +11,7 @@
 //
 // Written by an AI agent (DeepSeek); reviewed by a human is pending.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,8 +38,11 @@ export function escapeForInlineScript(json) {
  * unimportable, which is what we want.
  */
 export function buildStandalone({ html, source, payload }) {
-  if (!html.includes(SCRIPT_TAG)) {
-    throw new Error(`index.html no longer contains ${SCRIPT_TAG}`);
+  if (html.split(SCRIPT_TAG).length !== 2) {
+    // A second copy would keep its `src="review.js"` in the built page, which
+    // silently brings the fetch path back for a page that is meant to work
+    // offline.
+    throw new Error(`index.html must contain ${SCRIPT_TAG} exactly once`);
   }
   if (source.includes("</script")) {
     throw new Error("review.js contains a closing script tag; inline build is unsafe");
@@ -51,16 +54,24 @@ export function buildStandalone({ html, source, payload }) {
     source,
     "</script>",
   ].join("\n");
-  return html.replace(SCRIPT_TAG, inline);
+  // A function replacement keeps `$&`, `$'` and friends in the module source
+  // literal instead of expanding them as replacement patterns.
+  return html.replaceAll(SCRIPT_TAG, () => inline);
 }
 
 function main(argv) {
   const demo = argv[0] === "--demo";
   const input = demo ? resolve(HERE, "demo-cards.json") : argv[0];
   const output = argv[1];
-  if (!input || !output) {    console.error("usage: node build-standalone.mjs <cards.json> <out.html>");
+  if (!input || !output) {
+    console.error("usage: node build-standalone.mjs <cards.json> <out.html>");
     console.error("       node build-standalone.mjs --demo <out.html>");
     process.exit(2);
+  }
+  if (!demo && !existsSync(input)) {
+    console.error(`input not found: ${input}`);
+    console.error("build it first: python -m glyphwerk.cli l10n review-pack --catalog <catalog> --out <cards.json>");
+    process.exit(1);
   }
   const payload = JSON.parse(readFileSync(input, "utf8"));
   if (demo) payload.demo = true;
@@ -72,6 +83,9 @@ function main(argv) {
   });
   writeFileSync(output, html);
   console.log(`${cards.cards.length} cards, ${cards.entries} entries -> ${output}`);
+  if (!demo) {
+    console.log("this file contains game text: keep it out of git (web/review/*.html is ignored)");
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
