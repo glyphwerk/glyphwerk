@@ -30,6 +30,11 @@ pocket because it holds one item, but the bag screen is empty for that tab and
 the slot belongs to the PC. Reading it would have told the bot it owned an item
 it could not use in battle.
 
+The regular Items and the TM/HM pockets are **not** covered: their offsets
+were never verified against the bag screen, and a guessed offset would answer
+"you own a potion" from unrelated bytes. :func:`read_pocket` takes any offset,
+so a measured one can be passed in without touching this module.
+
 Item *names* are not shipped with this module on purpose - the reader reports
 ids and quantities only, the same way the party reader reports species and move
 ids. The tests build small synthetic buffers.

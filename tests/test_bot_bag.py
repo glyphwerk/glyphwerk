@@ -189,3 +189,15 @@ def test_dump_with_null_pointer() -> None:
     dump = _dump(bytes(_ewram()), save_block1=0)
     with pytest.raises(DumpError, match="null"):
         read_items_from_dump(dump)
+
+
+def test_zero_slots_is_rejected() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        read_pocket(bytes(_ewram()), save_block1=SAVE_BLOCK1, offset=KEY_ITEMS_OFFSET, slots=0)
+
+
+def test_save_block1_below_ewram_is_reported() -> None:
+    # The dump check needs both bounds: a pointer under EWRAM_BASE is as broken
+    # as one past the end, and must not read from the front of the buffer.
+    with pytest.raises(DumpError, match="outside"):
+        read_pocket(bytes(_ewram()), save_block1=EWRAM_BASE - 4, offset=0)
