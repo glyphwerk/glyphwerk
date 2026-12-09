@@ -5,6 +5,10 @@
 // Without that file the page falls back to `demo-cards.json`, which holds
 // invented sentences only.
 //
+// A single self-contained HTML file (built by `build-standalone.mjs`) sets
+// `globalThis.__GLYPHWERK_CARDS__` before this module runs; then no fetch is
+// attempted at all and the page works from `file://`.
+//
 // Verdicts live in localStorage and leave the browser only through the
 // export button, which writes the same JSON shape `werkzeuge/review_apply.py`
 // already validates.
@@ -93,6 +97,15 @@ export function readCards(payload) {
     entries: Number(payload.entries) || payload.cards.length,
     translated: Number(payload.translated) || payload.cards.length,
   };
+}
+
+/**
+ * A payload that a standalone build embedded into the page, instead of a
+ * response body. Same validation as `readCards`; `demo` stays whatever the
+ * builder wrote into the payload.
+ */
+export function readEmbedded(payload) {
+  return { ...readCards(payload), demo: Boolean(payload.demo) };
 }
 
 /** The ten cards of one sitting, and where the next sitting starts. */
@@ -195,7 +208,25 @@ function download(payload) {
   URL.revokeObjectURL(url);
 }
 
+function recallReviewer() {
+  try {
+    return localStorage.getItem("glyphwerk.review.reviewer") || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function rememberReviewer(name) {
+  try {
+    localStorage.setItem("glyphwerk.review.reviewer", name);
+  } catch (_) {
+    /* private mode or file://: the name lasts for this sitting */
+  }
+}
+
 async function load() {
+  const embedded = globalThis.__GLYPHWERK_CARDS__;
+  if (embedded) return readEmbedded(embedded);
   for (const [file, demo] of [["cards.json", false], ["demo-cards.json", true]]) {
     try {
       const res = await fetch(file, { cache: "no-store" });
@@ -230,7 +261,7 @@ function main() {
         + "dein Name bleibt erhalten.";
     }
     if (!state.reviewer) {
-      state.reviewer = localStorage.getItem("glyphwerk.review.reviewer") || "";
+      state.reviewer = recallReviewer();
     }
 
     const update = () => {
@@ -283,7 +314,7 @@ function main() {
       name.value = state.reviewer;
       name.addEventListener("input", () => {
         state.reviewer = name.value.trim();
-        localStorage.setItem("glyphwerk.review.reviewer", state.reviewer);
+        rememberReviewer(state.reviewer);
         saveState(state);
       });
       const exportButton = el("button", "primary", "Urteile exportieren (JSON)");

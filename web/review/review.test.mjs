@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  adoptState, exportPayload, paginate, readCards, segments, sliceSession, tally,
+  adoptState, exportPayload, paginate, readCards, readEmbedded, segments,
+  sliceSession, tally,
 } from "./review.js";
+import { buildStandalone, escapeForInlineScript } from "./build-standalone.mjs";
 
 const SHA = "a".repeat(64);
 const card = (id, target = "Hallo", source = "Hello") => ({ id, target, source, category: "Dialog" });
@@ -121,5 +123,29 @@ assert.ok(demo.cards.length >= 1);
 for (const item of demo.cards) {
   assert.ok(item.id.startsWith("demo."), `public demo card must be marked: ${item.id}`);
 }
+
+// --- standalone build -------------------------------------------------------
+// The whole point: one file that opens from file://, so the payload must be in
+// the page and must run before the module that reads it.
+const embedded = readEmbedded({ ...JSON.parse(readFileSync(
+  new URL("./demo-cards.json", import.meta.url), "utf8")), demo: true });
+assert.equal(embedded.demo, true);
+assert.equal(embedded.cards.length, demo.cards.length);
+
+const page = buildStandalone({
+  html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
+  source: readFileSync(new URL("./review.js", import.meta.url), "utf8"),
+  payload: { catalog_sha256: SHA, cards: [card("c0")], entries: 1 },
+});
+assert.ok(!page.includes('src="review.js"'), "module src must be inlined");
+const dataAt = page.indexOf("__GLYPHWERK_CARDS__");
+const moduleAt = page.indexOf('type="module"');
+assert.ok(dataAt > 0 && moduleAt > dataAt, "payload script must come first");
+
+// A crafted value must not be able to close the script block.
+const evil = escapeForInlineScript(JSON.stringify({ t: "</script><b>x" }));
+assert.ok(!evil.includes("</script") && !evil.includes("<"));
+assert.throws(() => buildStandalone({ html: "<p>no tag</p>", source: "", payload: {} }),
+  /no longer contains/);
 
 console.log("review.test.mjs: ok");
