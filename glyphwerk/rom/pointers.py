@@ -1,8 +1,11 @@
-"""4-byte aligned & unaligned XSE script pointer discovery + fail-closed locklist."""
+"""4-byte aligned & unaligned XSE script pointer discovery + fast index + fail-closed locklist."""
 from __future__ import annotations
 
 import json
 import struct
+import sys
+from array import array
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,13 +20,96 @@ class PointerHit:
     kind: str  # "aligned_4b" | "xse_loadpointer" | "xse_msgbox" | "xse_bufferstring" | "xse_trainerbattle"
 
 
+class AlignedPointerIndex:
+    """Zero-dependency O(1)-lookup index for 4-byte-aligned ROM pointers.
+
+    Scans the ROM once using stdlib ``array('I')`` and indexes every 4-byte-aligned
+    little-endian 32-bit word that points inside ``[rom_base, rom_base + len(rom))``.
+    Guaranteed byte-for-byte parity with :func:`find_aligned_pointers` for the bytes it was built
+    from. The index keeps those bytes (``rom``; no copy when ``bytes`` are passed) and refuses any
+    other content, so a patched ROM of the same length can never get the old answers.
+    """
+
+    def __init__(
+        self,
+        rom: bytes | bytearray | memoryview,
+        *,
+        rom_base: int = ROM_BASE,
+    ) -> None:
+        self._rom = bytes(rom)  # immutable snapshot; ``bytes(b) is b`` for bytes, so no copy then
+        self._rom_base = rom_base
+        self._rom_len = len(rom)
+        n_words = self._rom_len // 4
+        words = array("I")
+        if n_words:
+            words.frombytes(memoryview(rom)[: n_words * 4])
+            if sys.byteorder != "little":
+                words.byteswap()
+
+        lo = rom_base & 0xFFFFFFFF
+        hi = (rom_base + self._rom_len) & 0xFFFFFFFF
+        buckets: dict[int, list[int]] = defaultdict(list)
+
+        if lo <= hi:
+            for idx, word in enumerate(words):
+                if lo <= word < hi:
+                    buckets[word].append(idx << 2)
+        else:
+            for idx, word in enumerate(words):
+                target = (word - rom_base) & 0xFFFFFFFF
+                if target < self._rom_len:
+                    buckets[word].append(idx << 2)
+
+        self._buckets: dict[int, tuple[int, ...]] = {
+            word: tuple(offs) for word, offs in buckets.items()
+        }
+        self._indexed_entries = sum(len(v) for v in self._buckets.values())
+
+    @property
+    def rom(self) -> bytes:
+        """The exact bytes this index was built from. Pass this object to get the O(1) path."""
+        return self._rom
+
+    def matches(self, rom: bytes | bytearray | memoryview) -> bool:
+        """True if ``rom`` holds the indexed bytes: identity first (O(1)), else one byte comparison."""
+        return rom is self._rom or (len(rom) == self._rom_len and self._rom == rom)
+
+    @property
+    def rom_base(self) -> int:
+        return self._rom_base
+
+    @property
+    def rom_len(self) -> int:
+        return self._rom_len
+
+    @property
+    def unique_targets(self) -> int:
+        return len(self._buckets)
+
+    @property
+    def indexed_entries(self) -> int:
+        return self._indexed_entries
+
+    def find_aligned(self, target_offset: int) -> list[int]:
+        """Return all 4-byte-aligned ROM offsets pointing to ``rom_base + target_offset``."""
+        word = (self._rom_base + target_offset) & 0xFFFFFFFF
+        hits = self._buckets.get(word)
+        return list(hits) if hits else []
+
+
 def find_aligned_pointers(
     rom: bytes | bytearray,
     target_offset: int,
     *,
     rom_base: int = ROM_BASE,
+    index: AlignedPointerIndex | None = None,
 ) -> list[int]:
     """Return all 4-byte-aligned ROM offsets holding little-endian ``rom_base + target_offset``."""
+    if index is not None:
+        if index.rom_base != rom_base or not index.matches(rom):
+            raise ValueError("AlignedPointerIndex does not match provided rom or rom_base")
+        if 0 <= target_offset < len(rom):
+            return index.find_aligned(target_offset)
     needle = struct.pack("<I", (rom_base + target_offset) & 0xFFFFFFFF)
     out: list[int] = []
     start = 0
@@ -37,6 +123,23 @@ def find_aligned_pointers(
     return out
 
 
+def find_aligned_pointers_bulk(
+    rom: bytes | bytearray,
+    target_offsets: Iterable[int],
+    *,
+    rom_base: int = ROM_BASE,
+) -> dict[int, list[int]]:
+    """Build a single :class:`AlignedPointerIndex` and resolve all ``target_offsets``."""
+    targets = list(target_offsets)
+    if not targets:
+        return {}
+    index = AlignedPointerIndex(rom, rom_base=rom_base)
+    return {
+        off: find_aligned_pointers(index.rom, off, rom_base=rom_base, index=index)
+        for off in targets
+    }
+
+
 def _classify_xse_context(rom: bytes | bytearray, ptr_offset: int) -> str | None:
     """Identify whether a 4-byte ROM address at ``ptr_offset`` is an XSE script text operand."""
     if ptr_offset >= 2:
@@ -48,7 +151,6 @@ def _classify_xse_context(rom: bytes | bytearray, ptr_offset: int) -> str | None
             return "xse_bufferstring"
     if ptr_offset >= 1 and rom[ptr_offset - 1] == 0x67:
         return "xse_msgbox"
-    # trainerbattle (0x5C <type:1> <id:2> <flags:2> <introPtr:4> <defeatPtr:4> ...)
     for delta in (6, 10, 14):
         if ptr_offset >= delta and rom[ptr_offset - delta] == 0x5C:
             return "xse_trainerbattle"
@@ -90,10 +192,11 @@ def find_all_pointers(
     *,
     script_banks: Iterable[tuple[int, int]] | None = None,
     rom_base: int = ROM_BASE,
+    index: AlignedPointerIndex | None = None,
 ) -> list[PointerHit]:
     """Return deduplicated union of 4B-aligned and unaligned XSE script pointers."""
     by_off: dict[int, PointerHit] = {}
-    for off in find_aligned_pointers(rom, target_offset, rom_base=rom_base):
+    for off in find_aligned_pointers(rom, target_offset, rom_base=rom_base, index=index):
         by_off[off] = PointerHit(offset=off, aligned=True, kind="aligned_4b")
     for hit in find_unaligned_xse_pointers(rom, target_offset, script_banks=script_banks, rom_base=rom_base):
         if hit.offset not in by_off:
