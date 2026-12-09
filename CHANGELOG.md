@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### `gfx completion`: the graphics end state as one recomputed verdict
+- `glyphwerk gfx completion --inventory … --coverage … --objects … --gate … --status … --out … --report …` joins the five audit reports (LZ77 inventory, OCR coverage, OBJ-frame screen, asset gate, text-sheet manifest) into one JSON record plus a Markdown table. Counts, offsets and flags only, no ROM bytes and no decoded pixels.
+- The verdict is computed, not retyped: readable words left, text sheets proven only offline, dropped/added asset sites and unexpected gate changes each become a named open point. `--strict` exits `1` when the verdict is not complete, so a release script can stop on it.
+- Every input is checked by key and version before use; a report from another schema is named by its own key instead of reading as a zero. A payload written before the field existed is read as version 1 and listed under `report_versions`, so a mixed report set stays visible.
+- `asset_set_carries_over` states whether the OCR counts measured on the base asset set apply to the patched build: only a gate with no dropped and no added site proves it.
+- `tests/test_gfx_completion.py` pins the join on synthetic reports: one offline sheet blocks the complete flag, a dropped site blocks the carry-over, a missing key is refused by name, and `--strict` returns `1`/`0` as documented.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
