@@ -25,6 +25,10 @@ The page must never contain game text, so it fetches `cards.json` from its own
 directory. Without that file it falls back to `demo-cards.json` and shows a
 banner, so the page can be opened from a checkout and still works.
 
+For a review link that must work without any server, `build-standalone.mjs`
+(in `web/review/`) writes a single HTML file with the payload and the module
+inlined; `file://` then works because nothing is fetched. See "Serving it".
+
 ## Build the cards
 
 ```sh
@@ -89,6 +93,23 @@ accident. Extra keys are informational and may be ignored.
 Any static host. Keep `index.html`, `review.js`, `cards.json` and optionally
 `demo-cards.json` in one directory; the page only fetches those two names.
 No cookies, no third-party requests, no analytics.
+
+### One file that opens from disk
+
+`file://` blocks ES modules and `fetch`, so index.html on its own shows
+nothing. The builder produces one self-contained page instead:
+
+```sh
+node web/review/build-standalone.mjs cards.json review.html
+node web/review/build-standalone.mjs --demo demo.html
+```
+
+The built file inlines the validated payload as
+`window.__GLYPHWERK_CARDS__` before the module, so `load()` never fetches.
+It contains game text and therefore stays out of git, exactly like
+`cards.json`. Verdicts and the export work the same; on an opaque
+`file://` origin the browser may refuse `localStorage`, in which case a
+sitting still works but does not survive a reload.
 
 The page carries `noindex`: a workshop is a link for invited reviewers, not a
 search result.

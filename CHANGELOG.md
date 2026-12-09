@@ -13,6 +13,7 @@
 - `web/review/` is a static page for community review: ten cards, two verdicts (`Passt` / `Ändern`), no account, no download, no Python. Escapes and the game's line/page layout are shown side by side, the source is revealed on request, and a comment field opens on `Ändern`.
 - The page holds no game text. It fetches `cards.json` built by `l10n review-pack` from the private catalog, and falls back to invented `demo-cards.json` when that file is missing. Verdicts stay in `localStorage`; the export is the same `catalog_sha256` + `decisions` shape the apply step already validates.
 - Card order is a stable pseudo-random spread keyed by the catalog hash; `--skip` drops ids a previous export decided and `--limit` bounds the shipment.
+- `web/review/build-standalone.mjs` builds the whole page into one HTML file with the payload inlined, so it opens from `file://` with no server and no `fetch`. The hosted variant is unchanged; verdicts still live in `localStorage` and leave only through the export button.
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
 
 ### `gfx ribbon`: repaint a proportional baked ribbon
