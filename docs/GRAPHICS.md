@@ -142,13 +142,23 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
 - **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted;
   `keep_rows` protects a border that runs through the text band. Defaults are
   the measured text box, so a frame outside the band is never touched.
+  `align: "center"` centres the line in `clear_cols` instead of starting at
+  `start`. `clear: "ink"` repaints only pixels of the old letterforms, which
+  keeps a plaque's rounded corners and any scenery colour inside the box while
+  a longer word may still grow over the background.
+- **Shared letterforms:** `font` and `glyphs` at the top level are defaults for
+  every job, because many plaques share one font and copied tables drift apart.
+  A job field still overrides the default.
 - **Safety:** `source_sha256` pins the original pixels, `pointers` check that the
   sheet is still addressed where the job expects. Both refuse a wrong ROM or a
   second run.
 - **Fit:** the repainted sheet is recompressed and must fit in its old space.
   With `relocate` it may move into verified free `FF` space; every aligned
   pointer to the old offset is rewritten and the old block stays. The report
-  names the new offset, and a later job for the same sheet follows the move.
+  names the new offset. All jobs on one sheet are painted before that sheet is
+  compressed and placed **once**, so a label that shrinks the stream cannot
+  make a later label look too big for a sheet whose final stream still fits.
+  A growing sheet names every job that forgot `relocate`.
 - **Chain:** repeat `--job` to apply several files in order. Every file pins the
   same input ROM; the intermediate pixels come from the previous job.
 
