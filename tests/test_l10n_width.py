@@ -109,3 +109,60 @@ def test_worst_list_is_capped_and_sorted_by_width_then_id():
 def test_audit_needs_a_window_or_a_limit():
     with pytest.raises(ValueError, match="window"):
         l10n.width_audit(catalog(entry("x", "A")), PROFILE, fonts=FONTS)
+
+
+def test_a_page_with_more_lines_than_the_window_is_reported():
+    report = l10n.width_audit(
+        catalog(entry("three", "A\\nA\\nA")),
+        PROFILE, window="msgbox_standard", fonts=FONTS,
+    )
+
+    assert report["ok"] is False
+    assert report["overfull_page_entries"] == 1
+    assert report["overfull_pages"] == [{
+        "id": "three", "category": "uncategorized", "window": "msgbox_standard",
+        "page": 1, "lines": 3, "source_lines": 1,
+    }]
+
+
+def test_a_page_that_grows_beyond_the_source_is_reported_on_its_page():
+    report = l10n.width_audit(
+        catalog(entry("second", "A\\pA\\nA\\nA")),
+        PROFILE, window="msgbox_standard", fonts=FONTS,
+    )
+
+    assert report["overfull_page_entries"] == 1
+    assert report["overfull_pages"][0]["page"] == 2
+    assert report["overfull_pages"][0]["source_lines"] is None
+
+
+def test_a_source_page_with_the_same_line_count_is_not_growth():
+    report = l10n.width_audit(
+        catalog(entry("same", "A\\nA\\nA", source="x\\nx\\nx")),
+        PROFILE, window="msgbox_standard", fonts=FONTS,
+    )
+
+    assert report["ok"] is True
+    assert report["overfull_page_entries"] == 0
+
+
+def test_a_scrolling_page_is_never_line_growth():
+    report = l10n.width_audit(
+        catalog(entry("scroll", "A\\lA\\lA")),
+        PROFILE, window="msgbox_standard", fonts=FONTS,
+    )
+
+    assert report["ok"] is True
+    assert report["overfull_page_entries"] == 0
+
+
+def test_line_limit_needs_a_window_or_an_override():
+    three_lines = catalog(entry("three", "A\\nA\\nA"))
+
+    no_window = l10n.width_audit(three_lines, PROFILE, limit_px=100, fonts=FONTS)
+    assert no_window["max_lines"] is None and no_window["ok"] is True
+
+    override = l10n.width_audit(three_lines, PROFILE, window="msgbox_standard",
+                                max_lines=1, fonts=FONTS)
+    assert override["overfull_page_entries"] == 1
+    assert override["overfull_pages"][0]["lines"] == 3

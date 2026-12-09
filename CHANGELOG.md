@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### `l10n width`: pages taller than the window
+- `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
+
 ### Studio: the local workshop (#114)
 - `glyphwerk studio import | open | export | receive`: one atlas per hack project, edited in the browser on `127.0.0.1`. Texts and pointer sites are imported straight from the ROM, which is registered by hash only. See [docs/STUDIO.md](docs/STUDIO.md).
 - Every save records its author, the target it was made against and whether it replaced an AI draft. A save against a stale base, and every row of an incoming exchange package, becomes an open suggestion that the owner takes over or rejects.

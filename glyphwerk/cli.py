@@ -480,6 +480,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             exclude_categories=tuple(args.exclude_category or ()),
             fonts=FontWidths.load(args.font_widths) if args.font_widths else None,
             worst=args.worst,
+            max_lines=args.max_lines,
         )
         if args.out:
             _out(args.out).write_text(
@@ -493,6 +494,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             "targets": report["targets"],
             "overflow_entries": report["overflow_entries"],
             "overflow_lines": report["overflow_lines"],
+            "overfull_page_entries": report["overfull_page_entries"],
             "max_px": report["max_px"],
             "unknown_windows": len(report["unknown_windows"]),
             "unencodable": len(report["unencodable"]),
@@ -1110,6 +1112,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="coverage: exit 1 unless every category is complete; width: exit 1 on findings")
     pl.add_argument("--window", help="width: default window for entries without a window field")
     pl.add_argument("--limit-px", type=int, help="width: override the usable line width for every entry")
+    pl.add_argument("--max-lines", type=int,
+                    help="width: override the window's line limit for every entry")
     pl.add_argument("--exclude-category", action="append", metavar="NAME",
                     help="width: skip entries of this category (repeatable)")
     pl.add_argument("--worst", type=int, default=25, help="width: how many of the widest entries to list")
