@@ -46,8 +46,9 @@ def test_varint_reads_a_flips_header():
     assert pos == len(header)
 
 
-@pytest.mark.parametrize("value,expected", [(0, b"\x80"), (3, b"\x86"), (-3, b"\x85")])
-def test_signed_uses_zigzag(value, expected):
+@pytest.mark.parametrize("value,expected", [(0, b"\x80"), (3, b"\x86"), (-1, b"\x83"), (-3, b"\x87")])
+def test_signed_is_sign_and_magnitude(value, expected):
+    """Fixed bytes from bps.cpp: ``(abs(v) << 1) | (v < 0)``, then a varint."""
     assert _signed(value) == expected
     assert _read_signed(expected, 0) == (value, len(expected))
 
@@ -56,8 +57,6 @@ def test_signed_round_trips_negative_deltas():
     for value in (-1, -100, -70000, 0, 5, 70000):
         raw = _signed(value)
         assert _read_signed(raw, 0)[0] == value
-    # A naive sign-magnitude encoding would need two bytes for -1; zigzag does not.
-    assert _signed(-1) == b"\x81"
 
 
 def test_encoder_round_trips_through_its_own_decoder():
@@ -70,6 +69,11 @@ def test_encoder_round_trips_through_its_own_decoder():
     assert decode_bps(base, patch) == bytes(target)
 
 
+def ref_signed(value: int) -> bytes:
+    """The reference encoding, written out here so a test cannot inherit a bug."""
+    return _varint((abs(value) << 1) | (1 if value < 0 else 0))
+
+
 def test_two_source_copies_use_the_running_source_cursor():
     """Hand-built reference patch: four SourceCopy actions walk the source cursor."""
     base = b"AAAABBBBCCCCDDDD"
@@ -77,7 +81,7 @@ def test_two_source_copies_use_the_running_source_cursor():
     body = bytearray()
     for delta in (8, -12, 8, -12):
         body += _varint(((4 - 1) << 2) | 2)  # SourceCopy, 4 bytes
-        body += _signed(delta)
+        body += ref_signed(delta)
     patch = bytearray(b"BPS1")
     patch += _varint(len(base))
     patch += _varint(len(target))
@@ -102,7 +106,7 @@ def test_target_copy_reads_the_running_target_cursor():
     body += _varint(((4 - 1) << 2) | 1)  # TargetRead, 4 bytes
     body += b"abcd"
     body += _varint(((4 - 1) << 2) | 3)  # TargetCopy, 4 bytes
-    body += _signed(0)  # from the running target cursor, which is still 0
+    body += ref_signed(0)  # from the running target cursor, which is still 0
     patch = bytearray(b"BPS1")
     patch += _varint(0)  # source size
     patch += _varint(len(target))

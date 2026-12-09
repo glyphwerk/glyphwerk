@@ -69,13 +69,20 @@ def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
 
 
 def _signed(value: int) -> bytes:
-    """Zigzag as the reference decoder does: ``(value << 1) ^ (value >> 31)``."""
-    return _varint((value << 1) ^ (value >> 31))
+    """Sign and magnitude, as bps.cpp writes a relative offset.
+
+    The reference encoder uses ``(abs(offset) << 1) | (offset < 0)``, not
+    zigzag: -1 becomes 3 (bytes ``83``), -3 becomes 7 (``87``). A zigzag
+    encoder round-trips against itself but every standard patcher - and
+    Glyphwerk's own ``web/patcher.js`` - reads the low bit as the sign.
+    """
+    return _varint((abs(value) << 1) | (1 if value < 0 else 0))
 
 
 def _read_signed(data: bytes, pos: int) -> tuple[int, int]:
     raw, pos = _read_varint(data, pos)
-    return (raw >> 1) ^ -(raw & 1), pos
+    magnitude = raw >> 1
+    return (-magnitude if raw & 1 else magnitude), pos
 
 
 def _equal_run(base: bytes, target: bytes, start: int) -> int:
