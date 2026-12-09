@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Report: numbers match the shipped build again
+- [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 

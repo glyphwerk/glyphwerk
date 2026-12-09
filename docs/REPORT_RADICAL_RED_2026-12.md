@@ -10,20 +10,21 @@ taught the toolchain.
 
 ## The short version
 
-- **Text:** 12,749 of 12,749 entries translated into German — **100 % drafted,
-  0 % human-reviewed**. 17 of them are extraction artifacts, listed separately.
-- **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB, two
-  builds give the same SHA-256.
+- **Text:** 12,780 of 12,780 entries translated into German — **100 % drafted,
+  0 % human-reviewed**. 17 of them are extraction artifacts left unchanged.
+- **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB; two
+  fresh builds and the shipped text ROM all hash to `9fa49531…d788`.
 - **Graphics:** **8 of 13** known baked-word graphics translated, 5 `skip`
   with a written reason (two need no German, two only contain `A/B/L/R/START/
-  SELECT`, one turned out to be a gradient bar). Three of the eight are proven
-  on a native screen; the rest are proven by decoding the built ROM and
-  re-rendering the sheet. Tilesets and sprite fonts are not assessed yet.
+  SELECT`, one turned out to be a gradient bar). **6 of the eight are proven on
+  a native screen**; the copyright strip and the link-error sheet can only be
+  proven offline, and the audit says so: `graphics_complete: false`. Tilesets
+  and sprite fonts are not assessed yet.
 - **Bot:** plays, fights, heals and levels without a savestate per action; it
   beat the forced forest trainer, crossed Viridian Forest, reached **Pewter
   City** and healed at the Pewter centre, but has not won a badge and has not
-  reached the end of the game. Text coverage measured by the bot is **364 of
-  12,749 entries (2.855 %)**.
+  reached the end of the game. Text coverage measured by the bot is **391 of
+  12,780 entries (3.059 %)**, 85 of them seen completely.
 - **Overall:** no single percentage. The measurable parts are listed below;
   the rest is human review, unassessed graphics and an unfinished playthrough,
   and inventing weights for those would only hide that.
@@ -34,22 +35,22 @@ taught the toolchain.
 
 | Metric | Value |
 | --- | --- |
-| Catalog entries | 12,749 (17 extraction artifacts counted separately) |
-| Transcribed characters | 847,585 (≈ 106,225 words) |
-| Entries translated | 12,749 (100 %) |
+| Catalog entries | 12,780 (17 of them extraction artifacts left unchanged) |
+| Transcribed characters | 787,538 (≈ 104,228 words) |
+| Entries translated | 12,780 (100 %) |
 | Entries reviewed by a human | 0 |
 | `l10n check` errors | 0 |
-| Entries that must be relocated (grow beyond their slot) | 8,195 |
-| Pointer sites retargeted by the builder | 12,073 |
-| Relocated bytes | 615,904 of 1,375,712 free |
+| Entries that must be relocated (grow beyond their slot) | 7,976 |
+| Pointer sites retargeted by the builder | 11,788 |
+| Relocated bytes | 577,795 of 1,375,712 free |
 | Skipped pointer sites (unsafe: graphics block, table base, header) | 3 |
 
-Translation was done in 222 reviewed batches with a pinned PokeAPI glossary
+Translation was done in 235 reviewed batches with a pinned PokeAPI glossary
 for official Nintendo terms. Every entry still carries `review: "ai"` and the
 batch that produced it; nothing pretends to be reviewed.
 
-German is **10.6 % longer** than the English source on average (median +7.6 %).
-That is the whole problem in one number: **64 % of the entries no longer fit
+German is **9.7 % longer** than the English source on average (median +6.7 %).
+That is the whole problem in one number: **62 % of the entries no longer fit
 their original byte slot**, so two thirds of the translation depends on the
 relocator and on retargeting pointers correctly.
 
@@ -58,18 +59,25 @@ relocator and on retargeting pointers correctly.
 `glyphwerk l10n build` turns the checked catalog into a ROM:
 
 - in-place whenever the encoded target fits the string's **own** source
-  footprint (3,794 entries, 4,195 copies),
+  footprint (4,102 entries, 4,516 copies),
 - otherwise one shared relocated stream per entry, with only verified pointer
-  sites retargeted (8,195 entries, 8,716 copies),
-- binary gates (`gfx_pointers`, `rom_header`) both at zero,
+  sites retargeted (7,979 entries, 8,490 copies),
+- binary gates (`gfx_pointers`, `rom_header`, `pool_targets`) all at zero,
 - byte-for-byte read-back of every changed entry,
-- deterministic output: two runs → `caefb7d2…5ece`.
+- deterministic output: `9fa49531…d788` on two fresh runs and on the shipped
+  text ROM.
 
-The text-only build is `pokemonradicalred_v41_de.gba`; the graphic edits are
-applied on top of it. Each graphic build adds one sheet; the newest is
-`pokemonradicalred_v41_de_gfx14.gba`. A sheet that has to grow (the badge
-label did) is relocated and its pointer rewritten, which is why the build
-number keeps rising: every step is one proven edit, not a rebuild.
+The text-only build is `pokemonradicalred_v41_de.gba` (`9fa49531…d788`); the
+graphic edits are applied on top of it. Each graphic build adds one sheet; the
+newest is `pokemonradicalred_v41_de_gfx.gba` (`7591adb8…`). A sheet that has to
+grow (the badge label did) is relocated and its pointer rewritten, which is why
+the build number keeps rising: every step is one proven edit, not a rebuild.
+
+`glyphwerk gfx completion` joins inventory, coverage audit, obj-frame screen
+scan, asset diff and the status file into one verdict, and it does not paint a
+picture prettier than the data: 8 text sheets, 6 proven on a native screen, the
+two remaining ones marked offline-only with their reason (credits, second
+console), and `graphics_complete: false` as the verdict.
 
 ### Graphics
 
@@ -84,9 +92,9 @@ allowing an edit:
 | Title screen | `PRESS START` | `DRÜCKE START` | framebuffer + layer OCR + local vision check |
 | Summary labels | `PKMN` / `INFO` … | `POKéMON` / `DATEN` … | framebuffer + tile match against the sheet |
 | Summary field plaques | `ATTACK` / `DEFENSE` … | `ANGRIFF` / `VERT.` … | in-ROM replay: the German plaques re-render pixel-identically |
-| Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | self-check re-types the English line pixel for pixel before writing |
-| GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | OCR of the sheet decoded back out of the built ROM |
-| GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | OCR of the sheet decoded back out of the built ROM |
+| Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | offline only (needs the credits); the strip is *measured*, not hand-set: 65 runs for 65 letters, `fit` reproduces 348 text columns with 0 deviating pixels |
+| GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | on screen (VRAM match) + OCR of the sheet decoded back out of the built ROM |
+| GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | OCR of the sheet decoded back out of the built ROM; the screen itself needs a second console, so it stays **offline only** |
 | PC/box atlas | `CLOSE BOX` | `SCHLIESSEN` | harvested 4x7 letters replay the English label pixel for pixel; local vision check reads the German |
 
 Five more are `skip` with a reason: the `PRESENTS` logo and a digit sheet need
@@ -150,8 +158,8 @@ a ROM.
 ### Automated text coverage: what the bot can and cannot prove
 
 The bot instruments record every terminated PCS string that passes through
-RAM. The current union covers **89 traces**: **364 of 12,741 catalog entries
-(2.857 %)** are matched, 76 of them as a whole buffer. That is page-level
+RAM. The current union covers **103 traces**: **391 of 12,780 catalog entries
+(3.059 %)** are matched, 85 of them as a whole buffer. That is page-level
 coverage — an upper bound, because a short page such as “Danke!” can match
 several entries at once. The number is deliberately strict:
 
@@ -290,7 +298,7 @@ literal translation shifted the mechanics:
 - Dragon Fang boosts `Drachen`-type moves;
 - the TM/VM help used `beigebracht bekommen`, which is not German.
 
-A sixth pass over dialogue found ninete more real word-level errors; five were
+A sixth pass over dialogue found nineteen more real word-level errors; five were
 applied as batch 222 (`Riech ya!` → `Bis später!`, a missing *du*, a stray
 hyphen in `Trainerschule`, two wrong prepositions). The reviewer also wanted to
 remove the extra page breaks that German needs; that would have put three lines
@@ -305,18 +313,19 @@ reviewer.
 
 An earlier draft of this section weighted the areas and produced "≈ 45 %". That
 number was a guess dressed as arithmetic: the weights were invented, the
-graphics total ("≥ 13") is unknown, and the playthrough has no known length.
+inventory of word-carrying graphics comes from one audit and tilesets and sprite
+fonts are still unassessed, and the playthrough has no known length.
 It is removed. What can be measured is this:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Text drafted | 12,749 / 12,749 | build reproduces byte for byte |
-| Text human-reviewed | 0 / 12,749 | every entry is `review: "ai"` |
-| Build | deterministic, 0 errors | two runs, same SHA-256; binary gates at zero |
+| Text drafted | 12,780 / 12,780 | build reproduces byte for byte |
+| Text human-reviewed | 0 / 12,780 | every entry is `review: "ai"` |
+| Build | deterministic, 0 errors | two fresh runs and the shipped ROM, same SHA-256; binary gates at zero |
 | Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
-| Graphics | 8 of 13 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 3 proven on a native screen | in-ROM sheet replay per asset, framebuffer proof where a screen was reachable |
+| Graphics | 8 of 13 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 6 proven on a native screen, 2 offline-only | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
 | Bot playthrough | start → Viridian Forest → **Pewter City**, forced forest trainer beaten, healed at two centres, no badge yet | state chain, no savestate per action |
-| Text coverage seen in play | 364 / 12,749 entries (2.855 %); measured against the 12,741 catalog of that trace set | 89 traces, union |
+| Text coverage seen in play | 391 / 12,780 entries (3.059 %), 85 of them complete | 103 traces, union |
 | Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
 | Hardware test | none | — |
 
@@ -329,18 +338,18 @@ Read it as two independent statements:
   as not editable or not needing an edit, and nobody has played the German
   build to the end. Those are three separate projects, not three percentages.
 
-The 12,749 translations being `review: "ai"` is not a formality: no German
+The 12,780 translations being `review: "ai"` is not a formality: no German
 player should see this build before a person has read it.
 
 ## Time: what was really saved
 
-- 106,225 words at a professional 2,000 words/day ≈ **53 translator-days** of
+- 104,228 words at a professional 2,000 words/day ≈ **52 translator-days** of
   drafting.
 - The draft, the build and the audit took **~2 days** of orchestration.
-- Reviewing 106,225 words at 4,000 words/day ≈ **27 reviewer-days** — cheaper
+- Reviewing 104,228 words at 4,000 words/day ≈ **26 reviewer-days** — cheaper
   than drafting, but still weeks of work.
-- 12,074 pointer retargetings and 8,196 relocations are not work a human should
-  do by hand at all; at 30 s per site that alone would be ~100 hours of
+- 11,788 pointer retargetings and 7,979 relocations are not work a human should
+  do by hand at all; at 30 s per site that alone would be ~98 hours of
   error-prone hex editing.
 
 So the honest claim is not "months saved". It is: *the drafting and the
