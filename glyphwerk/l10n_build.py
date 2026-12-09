@@ -105,6 +105,7 @@ def build_rom(
         "untranslated_entries": 0,
         "unchanged_entries": 0,
         "grow_entries": 0,
+        "shared_suffix_entries": 0,
         "inplace_entries": 0,
         "inplace_copies": 0,
         "relocated_entries": 0,
@@ -186,6 +187,24 @@ def build_rom(
     def overlaps_gfx(start: int, end: int) -> bool:
         return in_gfx(start) or (end > start and in_gfx(end - 1))
 
+    # A copy that starts inside another changed copy is a shared suffix: the game
+    # reuses the tail of a longer message as a message of its own. Writing both
+    # where they are would make one overwrite the other, so the inner entry always
+    # takes a relocated copy while the containing string may stay in place.
+    spans = sorted(
+        (copy, copy + len(item["source"]), item["id"])
+        for item in work
+        if item["changed"]
+        for copy in item["copies"]
+    )
+    nested: set[tuple[str, int]] = set()
+    widest_start = widest_end = -1
+    for start, end, entry_id in spans:
+        if widest_start < start < widest_end:
+            nested.add((entry_id, start))
+        if end > widest_end:
+            widest_start, widest_end = start, end
+
     # 1. In-place writes, only inside the entry's own source footprint.
     inplace_ranges: list[tuple[int, int]] = []
     counts["entries"] = len(catalog.get("entries", []))
@@ -197,6 +216,10 @@ def build_rom(
         target: bytes = item["target"]
         if len(target) > len(source):
             counts["grow_entries"] += 1
+            continue
+        if any((item["id"], copy) in nested for copy in item["copies"]):
+            item["shared_suffix"] = True
+            counts["shared_suffix_entries"] += 1
             continue
         padding = bytes([TERMINATOR]) * (len(source) - len(target))
         item["written"] = []
@@ -235,7 +258,9 @@ def build_rom(
     skipped_entries: list[str] = []
     missing_relocations: list[dict] = []
     for item in work:
-        if not item["changed"] or len(item["target"]) <= len(item["source"]):
+        if not item["changed"] or (
+            len(item["target"]) <= len(item["source"]) and not item.get("shared_suffix")
+        ):
             continue
         mutable: list[int] = []
         skipped: list[int] = []
@@ -364,7 +389,7 @@ def build_rom(
         if not item["changed"]:
             continue
         target: bytes = item["target"]
-        if len(target) <= len(item["source"]):
+        if len(target) <= len(item["source"]) and item["id"] not in relocations:
             for copy in item["copies"]:
                 got = bytes(patched[copy : copy + len(target)])
                 if got != target:

@@ -194,3 +194,23 @@ def test_shared_suffix_entry_is_not_an_interior_reference(synthetic_rom):
 
     assert result.report["interior_references"] == []
     assert result.ok
+
+
+def test_shared_suffix_copy_inside_another_string_is_relocated(synthetic_rom):
+    """The tail of a longer message can be an entry of its own: it moves aside."""
+    rom = bytearray(synthetic_rom.rom)
+    inner = synthetic_rom.strcpy_str_offset + 3  # "back now" inside "Go back now"
+    struct.pack_into("<I", rom, 0x5080, ROM_BASE + inner)
+    outer, outer_manifest = item(
+        "demo.outer", "Go back now", "Komm zurück", synthetic_rom.strcpy_str_offset, [0x210C]
+    )
+    suffix, suffix_manifest = item("demo.suffix", "back now", "zurück", inner, [0x5080])
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert result.ok, result.problems
+    assert "demo.outer" not in result.report["relocations"]
+    relocation = result.report["relocations"]["demo.suffix"]
+    assert int(relocation["destination"], 16) != inner
+    assert relocation["sites_updated"] == 1
+    assert struct.unpack_from("<I", result.rom, 0x5080)[0] == ROM_BASE + int(relocation["destination"], 16)

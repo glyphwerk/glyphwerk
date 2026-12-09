@@ -36,6 +36,7 @@
 ### `l10n build` pointer gates (#86, #88, #42)
 - Interior references: before writing, the build lists every ROM word that points *into* a changed string (in-place copies and copies left behind by a relocation). Each one is a problem unless `--pointer-review` classifies it as incidental `data`; real readers and stale reviews keep blocking (#86).
 - A word that points at the first byte of another catalog entry is that entry's own reader, not an interior reference. Shared suffixes can therefore be translated as their own entry: the word keeps pointing at the suffix, the containing string grows and moves.
+- A shared suffix is relocated when the containing string stays in place. Two entries whose copies nest cannot both be written where they are: the containing string writes over the suffix. The inner entry now always takes a relocated copy, its sites are retargeted, and the readback checks its new home.
 - Skipped pointer sites are listed per entry with their reason (`header`, `table_base`, `gfx`, `stale`). Skipped sites that the game still reads are reported as `missing_relocations`; `--strict-relocations` turns them into problems for release builds (#88).
 - `docs/GUARDED_RELEASE.md` shows one script operand and one incidental data pattern with the same target, and a test proves that only the reviewed data case passes (#42).
 
