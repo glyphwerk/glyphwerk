@@ -92,7 +92,7 @@ allowing an edit:
 | Title screen | `PRESS START` | `DRÜCKE START` | framebuffer + layer OCR + local vision check |
 | Summary labels | `PKMN` / `INFO` … | `POKéMON` / `DATEN` … | framebuffer + tile match against the sheet |
 | Summary field plaques | `ATTACK` / `DEFENSE` … | `ANGRIFF` / `VERT.` … | in-ROM replay: the German plaques re-render pixel-identically |
-| Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | offline only (needs the credits); the strip is *measured*, not hand-set: 65 runs for 65 letters, `fit` reproduces 348 text columns with 0 deviating pixels |
+| Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | offline only (needs the credits); the strip is *measured*, not hand-set: 65 runs for 65 letters, `fit` reproduces 348 text columns with 0 deviating pixels. The shipped German sheet is also the recipe's own output: recomposing it from the shipped English sheet gives 616x8 pixels with 0 differences, so the sheet is provable without reaching the credits |
 | GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | on screen (VRAM match) + OCR of the sheet decoded back out of the built ROM |
 | GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | OCR of the sheet decoded back out of the built ROM; the screen itself needs a second console, so it stays **offline only** |
 | PC/box atlas | `CLOSE BOX` | `SCHLIESSEN` | harvested 4x7 letters replay the English label pixel for pixel; local vision check reads the German |
