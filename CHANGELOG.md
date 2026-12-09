@@ -4,6 +4,8 @@
 
 ### `gfx on-screen`: prove a sheet is loaded
 - New `glyphwerk gfx on-screen` compares a decoded sheet with a VRAM dump and counts how many of its non-flat tiles are present. Used as the machine-checked half of "this label was seen on a real screen": `--sheet` gates one stream (optionally with `--min-ratio`), `--inventory` ranks every referenced stream, and `--sheet-bytes` reads the few uncompressed sheets that have no LZ77 header. Reports offsets and counts only, never pixels. On a Pewter City dump the top hit is the map tileset (519 of 560 tiles); a short cable-club dialog cannot fake a match because blank and flat tiles are ignored.
+- One-sheet mode needs two matching tiles by default: a single non-flat tile occurs on any busy screen by accident. `--min-hits 1` lowers the bar for a genuinely one-tile sheet. `--tile-size 64` compares 8bpp tiles. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` are refused without `--sheet`, and the ranking now prints the same `top` list it writes into `--report` instead of dropping it.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 

@@ -137,10 +137,15 @@ def test_cli_proves_one_sheet_and_gates_on_min_ratio(tmp_path, capsys) -> None:
     vram_path = tmp_path / "state_VRAM.bin"
     vram_path.write_bytes(tile(seed=1) + tile(seed=6))
 
+    # Two of two is the default bar; the single-tile case below is the weaker
+    # proof the caller has to ask for.
     assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
-                 "--sheet", "0x100"]) == 0
+                 "--sheet", "0x100", "--min-hits", "1"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert (payload["hits"], payload["sheet_tiles"]) == (1, 2)
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", "0x100"]) == 1
 
     assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
                  "--sheet", "0x100", "--min-ratio", "0.75"]) == 1
@@ -196,7 +201,8 @@ def test_cli_reads_an_uncompressed_sheet(tmp_path, capsys) -> None:
     vram_path = tmp_path / "state_VRAM.bin"
     vram_path.write_bytes(tile(seed=2))
     assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
-                 "--sheet", "0x180", "--sheet-bytes", str(len(raw))]) == 0
+                 "--sheet", "0x180", "--sheet-bytes", str(len(raw)),
+                 "--min-hits", "1"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert (payload["hits"], payload["sheet_tiles"]) == (1, 2)
 
@@ -229,3 +235,47 @@ def test_cli_rejects_a_pointer_site_without_a_rom_pointer(tmp_path, capsys) -> N
     vram_path.write_bytes(tile(seed=1))
     assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
                  "--sheet", "0x40", "--pointer"]) == 2
+
+
+def test_cli_refuses_sheet_only_flags_without_a_sheet(tmp_path, capsys) -> None:
+    rom = TinyRom({}).put(0x100, tile(seed=1))
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=1))
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet-bytes", "32"]) == 2
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--min-ratio", "0.5"]) == 2
+
+
+def test_cli_compares_eight_bpp_tiles_on_request(tmp_path, capsys) -> None:
+    big = tile_8bpp(seed=3)
+    rom = TinyRom({}).put(0x100, big)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(big)
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", "0x100", "--tile-size", "64", "--min-hits", "1"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert (payload["hits"], payload["bpp"]) == (1, 8)
+
+
+def test_cli_ranking_prints_the_matches_without_a_report(tmp_path, capsys) -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x200, sheet)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(sheet)
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"assets": [
+        {"offset": 0x200, "unpacked_bytes": len(sheet), "compressed_bytes": 8,
+         "pointer_sites": 1},
+    ]}), encoding="utf-8")
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--inventory", str(inventory)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["top"][0]["offset"] == "0x0000200"
+    assert payload["top"][0]["hits"] == 2

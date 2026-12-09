@@ -223,10 +223,10 @@ glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
 
 # gate one sheet: at least this share of its non-flat tiles must be present
 glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
-    --sheet 0x8F034 --min-ratio 0.9
+    --sheet 0x8F034 --pointer --min-ratio 0.9
 ```
 
-Only *useful* tiles count: blank tiles and single flat colours are on every screen and prove nothing. Tiles are compared aligned to their natural 32-byte (4bpp) or 64-byte (8bpp) size, so a byte-shifted copy is not mistaken for the tile.
+Only *useful* tiles count: blank tiles and single flat colours are on every screen and prove nothing. A single matching tile is still no proof — one-sheet mode needs two matches unless `--min-hits 1` is passed on purpose. `--tile-size 64` compares 8bpp tiles instead of the default 32-byte 4bpp ones. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` belong to `--sheet`; without it they are refused instead of silently ignored. Tiles are compared aligned to their natural 32-byte (4bpp) or 64-byte (8bpp) size, so a byte-shifted copy is not mistaken for the tile.
 
 `--sheet` takes the payload offset. Label jobs name the pointer *site*, and relocation rewrites the word there, so `--pointer` reads that site and follows the live pointer to wherever the sheet ended up. The box label is the case that forced this: site `0x8F034` pointed at `0xE9C438` in the base ROM and at `0x386D48` after the graphics pass - the tile match is 126 of 126 useful tiles either way.
 

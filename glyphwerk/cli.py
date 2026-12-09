@@ -889,6 +889,21 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
 
         rom_bytes = Path(args.rom).read_bytes()
         vram = Path(args.vram).read_bytes()
+        if not args.sheet:
+            for flag, value, empty in (
+                ("--pointer", args.pointer, False),
+                ("--sheet-bytes", args.sheet_bytes, None),
+                ("--min-ratio", args.min_ratio, None),
+            ):
+                if value is not empty:
+                    raise ValueError(f"{flag} only works together with --sheet")
+        # A single matching tile is a coincidence on a busy screen, not proof
+        # that the sheet was loaded; one-sheet mode therefore needs two unless
+        # the caller lowers the bar on purpose.
+        min_hits = args.min_hits if args.min_hits is not None else (2 if args.sheet else 1)
+        if min_hits < 0:
+            raise ValueError("--min-hits must not be negative")
+        tile_size = args.tile_size or 32
         if args.sheet:
             site = int(str(args.sheet), 0)
             offset = site
@@ -911,8 +926,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
                 sheet = rom_bytes[offset:end]
             else:
                 sheet, _ = decompress_lz77(rom_bytes, offset)
-            match = match_sheet(sheet, vram, offset=offset)
-            payload = {"ok": match.hits >= args.min_hits,
+            match = match_sheet(sheet, vram, offset=offset, size=tile_size)
+            payload = {"ok": match.hits >= min_hits,
                        "vram": str(args.vram),
                        **match.as_dict()}
             if args.pointer:
@@ -938,7 +953,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             ]
         else:
             streams = scan(rom_bytes)
-        matches = rank_streams(rom_bytes, streams, vram, min_hits=args.min_hits)
+        matches = rank_streams(rom_bytes, streams, vram, sizes=(tile_size,), min_hits=min_hits)
         payload = {
             "ok": bool(matches),
             "vram": str(args.vram),
@@ -946,8 +961,9 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             "matching_streams": len(matches),
             "top": [m.as_dict() for m in matches[:args.top]],
         }
-        print(json.dumps({k: payload[k] for k in
-                          ("ok", "screened_streams", "matching_streams")}))
+        # Print the same payload that goes into the report: dropping "top"
+        # here made the ranking work vanish when nobody named --report.
+        print(json.dumps(payload, ensure_ascii=False))
         if args.report:
             Path(args.report).write_text(
                 json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
@@ -1413,8 +1429,11 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--sheet-bytes", type=int,
                     help="on-screen --sheet: read uncompressed tiles of this many bytes "
                          "instead of an LZ77 stream")
-    pg.add_argument("--min-hits", type=int, default=1,
-                    help="on-screen: matched non-flat tiles needed to count (default 1)")
+    pg.add_argument("--min-hits", type=int,
+                    help="on-screen: matched non-flat tiles needed to count "
+                         "(default 2 for --sheet, 1 when ranking)")
+    pg.add_argument("--tile-size", type=int, choices=(32, 64),
+                    help="on-screen: bytes per tile, 32 for 4bpp (default) or 64 for 8bpp")
     pg.add_argument("--min-ratio", type=float,
                     help="on-screen --sheet: require at least this share of the sheet's tiles")
     pg.set_defaults(func=_cmd_gfx)
