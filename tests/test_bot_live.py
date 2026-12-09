@@ -16,6 +16,7 @@ from glyphwerk.bot.live import (
     format_map,
     read_live_map,
 )
+from glyphwerk.bot.world import World
 
 LAYOUT = 0x08001000
 BORDER = 0x08002000
@@ -213,24 +214,63 @@ def test_negative_connection_offset_is_signed() -> None:
     assert live.connections[0].offset == -10
 
 
-def test_vanilla_connection_layout_is_zero_based_and_packed() -> None:
+def test_the_connection_struct_is_the_one_pret_declares() -> None:
+    """pret/pokefirered ``include/global.fieldmap.h``: u8 direction, u32 offset
+    at +4, u8 mapGroup at +8, u8 mapNum at +9, 12 bytes. The same header is
+    used by Emerald and CFRU, so there is no second layout to select."""
     dump = _make_dump(connections=0x08004280)
 
     def mutate(rom: bytearray) -> None:
-        rom[_off(0x08004280)] = 2
-        struct.pack_into("<I", rom, _off(0x08004280) + 4, 0x08004290)
-        struct.pack_into("<BbBB", rom, _off(0x08004290), 0, 12, 3, 20)
-        struct.pack_into("<BbBB", rom, _off(0x08004290) + 4, 3, 10, 3, 21)
+        struct.pack_into("<iI", rom, _off(0x08004280), 2, 0x08004290)
+        struct.pack_into("<B3xiBB2x", rom, _off(0x08004290), 1, -3, 4, 7)
+        struct.pack_into("<B3xiBB2x", rom, _off(0x08004290) + 12, 4, 5, 4, 8)
 
-    live = read_live_map(_rebuild(dump, mutate), connection_layout="vanilla")
+    live = read_live_map(_rebuild(dump, mutate))
     assert [(c.direction_key, c.offset, c.map_group, c.map_num)
-            for c in live.connections] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
+            for c in live.connections] == [("D", -3, 4, 7), ("R", 5, 4, 8)]
+
+
+def test_a_layout_flag_that_no_longer_exists_is_refused() -> None:
+    """A caller that asks for a second layout must not be served garbage."""
+    with pytest.raises(TypeError):
+        read_live_map(_make_dump(connections=CONNECTIONS), connection_layout="vanilla")  # type: ignore[call-arg]
 
 
 def test_to_world_keeps_connections_for_a_merged_world() -> None:
     world = read_live_map(_make_dump(connections=CONNECTIONS)).to_world()
     assert world.connections[(0, 0)] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
-    assert any("border connection" in issue for issue in world.issues)
+    # A seam to another map is expected when the caller merges, not an error.
+    assert not any("border connection" in issue for issue in world.issues)
+    assert any("border connection" in note for note in world.notes)
+
+
+def test_to_world_routes_across_a_seam_in_both_directions() -> None:
+    """The offset is subtracted, so a shifted seam still comes out aligned."""
+    here = [".....", ".....", "....."]          # 3.20, 5 wide
+    there = [".....", ".....", ".....", "....."]  # 3.21, 4 rows
+    world = World(
+        maps={(3, 20): here, (3, 21): there},
+        connections={(3, 20): [("U", -2, 3, 21)], (3, 21): [("D", 2, 3, 20)]},
+    )
+    graph = world.to_graph()
+    up = graph.find_path((3, 20, 2, 0), (3, 21, 4, 3))
+    assert up is not None and [(s.kind, s.direction) for s in up] == [("connection", "U")]
+    assert up[0].dest == (3, 21, 4, 3)
+    down = graph.find_path((3, 21, 4, 3), (3, 20, 2, 0))
+    assert down is not None and [(s.kind, s.direction) for s in down] == [("connection", "D")]
+    assert down[0].dest == (3, 20, 2, 0)
+
+
+def test_a_dive_connection_is_named_instead_of_silently_dropped() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(CONNECTION_ARRAY)] = 5  # CONNECTION_DIVE
+
+    world = read_live_map(_rebuild(dump, mutate)).to_world()
+    assert [c.direction_key for c in read_live_map(_rebuild(dump, mutate)).connections]         == ["dive", "R"]
+    assert any("dive/emerge" in note for note in world.notes)
+    assert not any("dive" in issue for issue in world.issues)
 
 
 def test_connection_pointer_outside_rom_is_reported() -> None:
@@ -261,9 +301,6 @@ def test_unknown_connection_direction_is_not_guessed() -> None:
     assert any("unknown direction 9" in issue for issue in live.issues)
 
 
-def test_unknown_connection_layout_is_refused() -> None:
-    with pytest.raises(DumpError, match="connection layout"):
-        read_live_map(_make_dump(connections=CONNECTIONS), connection_layout="bpre")
 
 
 def test_cli_writes_json(tmp_path, capsys) -> None:
@@ -330,14 +367,14 @@ def test_player_pointer_none_skips_the_read() -> None:
     assert live.issues == []
 
 
-def test_vanilla_connection_count_is_unsigned() -> None:
-    """A byte count of 200 is 200, not -56."""
+def test_a_connection_count_past_the_limit_is_reported() -> None:
+    """The count is signed, so a hack's stray byte cannot pose as 200 seams."""
     dump = _make_dump(connections=0x08004280)
 
     def mutate(rom: bytearray) -> None:
-        rom[_off(0x08004280)] = 200
+        struct.pack_into("<i", rom, _off(0x08004280), 200)
 
-    live = read_live_map(_rebuild(dump, mutate), connection_layout="vanilla")
+    live = read_live_map(_rebuild(dump, mutate))
     assert live.connections == []
     assert any("claims 200" in issue for issue in live.issues)
 
@@ -353,4 +390,4 @@ def test_to_world_only_notes_seams_to_other_maps() -> None:
 
     world = read_live_map(_rebuild(dump, mutate)).to_world()
     assert world.connections[(0, 0)][0] == ("D", 12, 0, 0)
-    assert not any("border connection" in issue for issue in world.issues)
+    assert not any("border connection" in note for note in world.notes)

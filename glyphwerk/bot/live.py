@@ -44,12 +44,14 @@ IWRAM_BASE = 0x03000000
 CFRU_BEHAVIOR_OFFSET = 0x14
 VANILLA_BEHAVIOR_OFFSET = 0x10
 
-# ``MapConnection`` direction bytes. Vanilla FireRed counts from 0; CFRU starts
-# at 1 (``CONNECTION_SOUTH = 1`` in ``global.fieldmap.h``). The router works
-# with "U"/"D"/"L"/"R"; dive/emerge are named instead of silently dropped,
-# because a water route can use them.
-CONNECTION_DIRECTIONS = {0: "D", 1: "U", 2: "L", 3: "R", 4: "dive", 5: "emerge"}
-CFRU_CONNECTION_DIRECTIONS = {k + 1: v for k, v in CONNECTION_DIRECTIONS.items()}
+# ``MapConnection`` direction byte, from pret/pokefirered
+# ``include/constants/global.h``: SOUTH 1, NORTH 2, WEST 3, EAST 4, DIVE 5,
+# EMERGE 6. There is no zero-based variant in the pret source: FireRed and
+# CFRU share the same struct (``include/global.fieldmap.h``: u8 direction,
+# u32 offset, u8 mapGroup, u8 mapNum = 12 bytes) and the same ``s32 count``.
+# The router works with "U"/"D"/"L"/"R"; dive/emerge are named instead of
+# silently dropped, because a water route can use them.
+CONNECTION_DIRECTIONS = {1: "D", 2: "U", 3: "L", 4: "R", 5: "dive", 6: "emerge"}
 
 # FireRed/CFRU keep the pointer to SaveBlock1 in this IWRAM slot (the same
 # address the profile calls ``save_block_1_ptr``). The first six bytes of
@@ -60,6 +62,7 @@ SAVE_BLOCK1_POINTER = 0x03005008
 
 _MAX_MAP_SIDE = 512
 _MAX_CONNECTIONS = 64
+CONNECTION_ENTRY_SIZE = 12
 
 
 class DumpError(ValueError):
@@ -240,6 +243,7 @@ class LiveMap:
         """
         key = (self.map_group, self.map_num)
         issues = list(self.issues)
+        notes: list[str] = []
         if self.warps:
             issues.append(
                 f"{len(self.warps)} warp target(s) unresolved: only map "
@@ -251,23 +255,33 @@ class LiveMap:
                 (c.direction_key, c.offset, c.map_group, c.map_num)
                 for c in self.connections
             ]
-            # Only a seam to a *different* map needs the other map's rows.
-            # A connection that points back at this map already has them and
-            # must not read like a missing piece.
+            # Only a seam to a *different* map needs the other map's rows, and
+            # even then it is not an error: the caller is expected to merge the
+            # destination map. So this is a note, not an issue.
             elsewhere = [
                 c for c in self.connections
                 if (c.map_group, c.map_num) != key
             ]
             if elsewhere:
-                issues.append(
+                notes.append(
                     f"{len(elsewhere)} border connection(s) to another map; a "
                     f"route across the seam needs the destination map in the same world"
+                )
+            # The router knows "U"/"D"/"L"/"R". A dive or emerge seam is kept
+            # in the graph but cannot be crossed without a waterfall/surface
+            # step, so naming it here is better than a silent no-op.
+            water = [c for c in self.connections if c.direction_key not in ("U", "D", "L", "R")]
+            if water:
+                notes.append(
+                    f"{len(water)} connection(s) need dive/emerge and are not "
+                    f"routable by the grid router"
                 )
         npc_flags: dict[tuple[int, int, int, int], list[int | str]] = {}
         for obj in self.objects:
             npc_flags[(self.map_group, self.map_num, obj.x, obj.y)] = [obj.flag]
         return World(maps={key: list(self.rows)}, names={key: name},
-                     npc_flags=npc_flags, connections=connections, issues=issues)
+                     npc_flags=npc_flags, connections=connections, issues=issues,
+                     notes=notes)
 
 
 def _rom_offset(ptr: int, rom_len: int) -> int | None:
@@ -377,25 +391,17 @@ def _read_player(
     return (x, y, map_group, map_num), None
 
 
-def _read_connections(rom: bytes, off: int, live: LiveMap, *, layout: str) -> None:
+def _read_connections(rom: bytes, off: int, live: LiveMap) -> None:
     """Fill ``live.connections`` from a ``MapConnections`` struct at ``off``.
 
-    Two layouts exist in the wild: vanilla FireRed packs 4 bytes per seam and
-    counts from 0, CFRU pads the u32 offset to a 12-byte struct and counts from
-    1. Reading the wrong one yields plausible-looking garbage, so the layout is
-    a parameter and checked here instead of guessed from the bytes.
+    One layout covers FireRed, Emerald and CFRU (pret/pokefirered
+    ``include/global.fieldmap.h``): an ``s32 count``, a pointer to the entries,
+    then 12 bytes per entry — ``u8 direction``, ``u32 offset`` at +4, map group
+    and map number at +8/+9. The offset is signed: ``-1`` is a normal shifted
+    seam, not a broken entry.
     """
-    if layout == "cfru":
-        count = struct.unpack_from("<i", rom, off)[0]
-        size = 12
-    elif layout == "vanilla":
-        # Vanilla stores the count as a byte (``u8``); reading it as a signed
-        # byte would report 200 entries as "-56" and hide the real value.
-        count = struct.unpack_from("<B", rom, off)[0]
-        size = 4
-    else:
-        raise DumpError(f"unknown connection layout {layout!r}; use 'cfru' or 'vanilla'")
-    table = CFRU_CONNECTION_DIRECTIONS if layout == "cfru" else CONNECTION_DIRECTIONS
+    count = struct.unpack_from("<i", rom, off)[0]
+    size = CONNECTION_ENTRY_SIZE
     if not 0 <= count <= _MAX_CONNECTIONS:
         live.issues.append(
             f"connection table {off + ROM_BASE:#010x} claims {count} entries"
@@ -413,13 +419,9 @@ def _read_connections(rom: bytes, off: int, live: LiveMap, *, layout: str) -> No
     for i in range(count):
         base = array + i * size
         direction = rom[base]
-        if layout == "cfru":
-            offset = struct.unpack_from("<i", rom, base + 4)[0]
-            map_group, map_num = rom[base + 8], rom[base + 9]
-        else:
-            offset = struct.unpack_from("<b", rom, base + 1)[0]
-            map_group, map_num = rom[base + 2], rom[base + 3]
-        key = table.get(direction)
+        offset = struct.unpack_from("<i", rom, base + 4)[0]
+        map_group, map_num = rom[base + 8], rom[base + 9]
+        key = CONNECTION_DIRECTIONS.get(direction)
         if key is None:
             live.issues.append(f"connection {i} has unknown direction {direction}")
             continue
@@ -433,7 +435,6 @@ def read_live_map(
     dump: MemoryDump,
     *,
     behavior_offset: int = CFRU_BEHAVIOR_OFFSET,
-    connection_layout: str = "cfru",
     player_pointer: int | None = SAVE_BLOCK1_POINTER,
     name: str = "live",
 ) -> LiveMap:
@@ -441,9 +442,9 @@ def read_live_map(
 
     ``behavior_offset`` is tileset-specific: use :data:`VANILLA_BEHAVIOR_OFFSET`
     for an unmodified BPRE-based game and the default for CFRU/Radical Red.
-    ``connection_layout`` selects ``"cfru"`` (1-based directions, u32 offset) or
-    ``"vanilla"`` (0-based, packed 4-byte entries); the structs are not
-    interchangeable, so pass it whenever you pass a vanilla behavior offset.
+    Border connections use the FireRed/CFRU struct; a dump from a hack with a
+    different one would need its own reader rather than a flag, because a wrong
+    struct yields plausible-looking garbage instead of failing.
     ``player_pointer`` is the IWRAM slot that holds the SaveBlock1 pointer;
     pass ``None`` for a game that moves SaveBlock1.
     """
@@ -574,7 +575,7 @@ def read_live_map(
         if conn_off is None or conn_off + 8 > len(rom):
             live.issues.append(f"connection table {connections:#010x} is outside the ROM")
         else:
-            _read_connections(rom, conn_off, live, layout=connection_layout)
+            _read_connections(rom, conn_off, live)
 
     return live
 

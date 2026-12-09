@@ -3,7 +3,9 @@
 ## Unreleased
 
 ### `bot live`: border connections
-- `read_live_map` now parses the header's `MapConnections` struct: direction, signed offset and destination map. CFRU (Radical Red) uses an `s32` count and 12-byte entries with 1-based directions; vanilla FireRed packs 4-byte entries and counts from 0, selected with `connection_layout="vanilla"`. A wrong layout is refused instead of yielding plausible garbage. `to_world()` records the seams so a merged `World` can route across the border. Measured on Pewter `3.2`: `D 12 -> 3.20`, `R 10 -> 3.21`.
+### `bot live`: border connections
+- `read_live_map` now parses the header's `MapConnections` struct: direction, signed offset and destination map. FireRed, Emerald and CFRU share one layout (`s32` count, 12-byte entries, `SOUTH 1 ... EMERGE 6` per `pret/pokefirered`), so there is one reader and no layout flag; a wrong count, pointer or direction is reported instead of yielding plausible garbage. `to_world()` records the seams so a merged `World` can route across the border, and names seams it cannot cross (`dive`/`emerge`, missing destination rows) under the new `World.notes` field instead of `issues`. Measured on Pewter `3.2`: `D 12 -> 3.20`, `R 10 -> 3.21`.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
