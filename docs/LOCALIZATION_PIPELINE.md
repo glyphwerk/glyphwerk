@@ -127,11 +127,18 @@ glyphwerk l10n width \
 | --- | --- |
 | `--window NAME` | Window for entries without a `window` field. An entry's own window still wins. |
 | `--limit-px N` | Overrides the usable width for every entry, for calibrating a box against a screenshot. |
+| `--max-lines N` | Overrides the line limit for every entry, for calibrating a box against a screenshot. |
 | `--exclude-category NAME` | Skips a category (repeatable), for example untranslated binary text. |
 | `--worst N` | How many of the widest entries the report lists (default 25). |
 | `--strict` | Exit 1 when any line is too wide, a window is unknown or a character is unencodable. |
 
-The JSON report groups overflows by category and lists the widest entries with page, line and pixel width. Line *counts* are not audited on purpose: a scrolling text (`\l`) may use more lines than the box shows at once.
+The JSON report groups overflows by category and lists the widest entries with page, line and pixel width. It also counts pages that hold more lines than the window shows (`overfull_page_entries`, listed in `overfull_pages`): a fixed page written with `\n` does not scroll, so a third line is simply cut off. A page that contains `\l` scrolls on purpose and is never flagged. A page is only flagged when it holds more lines than the source page at the same position, so an English page that already uses more lines shows what the box can display.
+
+```bash
+glyphwerk l10n width --catalog catalog.json --profile profile.json \
+  --limit-px 208 --max-lines 2 --exclude-category item_descriptions \
+  --exclude-category move_descriptions --out width.json
+```
 
 A native screen test calibrates the threshold: in FireRed the standard message box draws text from x=16 to about x=224, so a line may be 208 px wide. A 241 px German line was cut mid-word at the box edge on hardware-accurate mGBA. Keep full-screen help text below its own wider limit; audit it with `--limit-px 232`.
 
