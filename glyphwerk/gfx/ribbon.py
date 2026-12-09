@@ -39,7 +39,6 @@ from glyphwerk.gfx.stripfont import Glyph, StripFont, render
 
 TILE = 8
 TILE_BYTES = 32
-GBA_BASE = 0x08000000
 
 
 def _offset(value: int | str) -> int:
@@ -84,7 +83,7 @@ class RibbonJob:
             inset={str(k): int(v) for k, v in (row.get("inset") or {}).items()} or None,
             extra_glyphs=tuple((str(char), int(span[0]), int(span[1]))
                                for char, span in (row.get("extra_glyphs") or {}).items()),
-            limit=_offset(row["limit"]) if "limit" in row else None,
+            limit=_offset(row["limit"]) if row.get("limit") is not None else None,
             retype=row.get("retype"),
         )
 
@@ -92,7 +91,7 @@ class RibbonJob:
 def load_jobs_from_dict(data: dict, name: str = "jobs") -> tuple[dict, list[RibbonJob]]:
     defaults = {key: data[key] for key in
                 ("start", "space", "ink", "field", "transparent", "normalise",
-                 "inset", "extra_glyphs", "limit") if key in data}
+                 "inset", "extra_glyphs", "limit", "retype") if key in data}
     # A file that names one ribbon directly (no ``jobs`` wrapper) is a one-job
     # manifest; the wrapper is only needed to share defaults or chain several.
     rows = data["jobs"] if "jobs" in data else [data]
@@ -183,6 +182,8 @@ def harvest(job: RibbonJob, pixels: bytes | bytearray, *, width: int,
     """
     spans = ink_runs(pixels, width, height, job)
     letters = [char for char in job.source if char != " "]
+    if not letters:
+        raise ValueError(f"{job.source!r} has no letters to harvest")
     if len(spans) < len(letters):
         raise ValueError(f"{len(spans)} ink runs for {len(letters)} letters "
                          f"in {job.source!r}")
@@ -215,6 +216,9 @@ def harvest(job: RibbonJob, pixels: bytes | bytearray, *, width: int,
         glyphs[letter] = glyph
 
     for char, left, right in job.extra_glyphs:
+        if not 0 <= left < right <= width:
+            raise ValueError(f"extra glyph {char!r} spans {left}..{right}, "
+                             f"ribbon is {width}px")
         art = _art(pixels, width, height, left, right, job)
         glyphs[char] = Glyph(art, len(art[0]) + 1)
     font = StripFont(glyphs, 0, height, (job.ink[0],) * height, job.field,
@@ -260,7 +264,11 @@ def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
         if "text" in part:
             text(str(part["text"]))
         elif "gap" in part:
-            x += int(part["gap"])
+            gap = int(part["gap"])
+            if gap < 0:
+                raise ValueError(f"{job.name}: negative gap {gap} would roll the "
+                                 f"cursor back and overwrite earlier parts")
+            x += gap
         elif "keep" in part:
             left, right = (int(v) for v in part["keep"])
             if not 0 <= left <= right <= width:

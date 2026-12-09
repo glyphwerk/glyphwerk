@@ -204,6 +204,48 @@ def test_apply_without_a_limit_uses_the_stored_slot() -> None:
         apply(bytes(_rom(pixels)), [job])
 
 
+def test_apply_never_writes_past_the_stored_slot() -> None:
+    """The neighbour bytes behind the stream's slot survive every write."""
+    pixels = _image("AB A")
+    rom = _rom(pixels)
+    stored = compress_lz77(encode_tiles(bytes(pixels), 4, WIDTH // 8, 1))
+    end = 0x1000 + len(stored)
+    sentinel = b"\x5a" * 32
+    rom[end:end + len(sentinel)] = sentinel
+    job = _job(source="AB A", parts=[{"text": "AB"}])
+    patched, _ = apply(bytes(rom), [job])
+    assert patched[0x1000:end] != bytes(rom[0x1000:end])
+    assert patched[end:end + len(sentinel)] == sentinel
+
+
+def test_a_null_limit_means_the_stored_slot() -> None:
+    job = _job(source="AB A", parts=[{"text": "AB"}], limit=None)
+    patched, reports = apply(bytes(_rom(_image("AB A"))), [job])
+    assert reports[0].limit == len(compress_lz77(
+        encode_tiles(bytes(_image("AB A")), 4, WIDTH // 8, 1)))
+    assert _decompose(patched) != _decompose(bytes(_rom(_image("AB A"))))
+
+
+def test_harvest_refuses_a_source_without_letters() -> None:
+    job = _job(source="   ", parts=[{"text": ""}])
+    with pytest.raises(ValueError, match="has no letters"):
+        harvest(job, _image("AB"), width=WIDTH, height=HEIGHT)
+
+
+def test_harvest_refuses_an_extra_glyph_outside_the_ribbon() -> None:
+    job = _job(source="AB", parts=[{"text": "AB"}], extra_glyphs={"!": [80, 120]})
+    with pytest.raises(ValueError, match="extra glyph"):
+        harvest(job, _image("AB"), width=WIDTH, height=HEIGHT)
+
+
+def test_compose_refuses_a_negative_gap() -> None:
+    job = _job(source="AB", parts=[{"text": "AB"}, {"gap": -1}, {"text": "B"}])
+    pixels = _image("AB")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    with pytest.raises(ValueError, match="negative gap"):
+        compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+
+
 def test_compose_clears_ghost_ink_in_column_zero() -> None:
     """The clear pass covers the whole strip, not only from ``field`` on."""
     job = _job(source="AB A", parts=[{"text": "AB"}], start=8)
