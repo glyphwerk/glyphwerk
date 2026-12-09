@@ -316,6 +316,9 @@ def build_rom(
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "relocated") for copy in item["copies"]]
         else:
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "inplace") for copy in item.get("written", [])]
+    # The first byte of any catalog entry is that entry's own reader, not a cut
+    # into the string that happens to contain it (shared suffixes).
+    entry_starts = {copy for entry in work for copy in entry["copies"]}
     review = dict(pointer_review or {})
     used_reviews: set[tuple[int, int]] = set()
     interior: list[dict] = []
@@ -331,7 +334,7 @@ def build_rom(
                 (scan_ranges[j] for j in range(index, max(index - 8, -1), -1) if target < scan_ranges[j][1]),
                 None,
             )
-            if hit is None:
+            if hit is None or target in entry_starts:
                 continue
             _, _, entry_id, copy, state = hit
             classification = review.get((site, target), "unknown")

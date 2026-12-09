@@ -181,3 +181,16 @@ def test_cli_pointer_review_and_strict_switch(tmp_path, capsys):
               "--out", str(strict_out), "--strict-relocations"]
     assert main(strict) == 1 and not strict_out.exists()
     assert json.loads(capsys.readouterr().out.splitlines()[0])["missing_relocations"] == 1
+
+
+def test_shared_suffix_entry_is_not_an_interior_reference(synthetic_rom):
+    """A second entry that starts inside a grown string owns that word."""
+    rom, inner, _cat, _man = _inplace_with_inner_pointer(synthetic_rom)
+    outer, outer_manifest = item("demo.outer", "Go back now", "Komm bitte zurück",
+                                 synthetic_rom.strcpy_str_offset, [0x210C])
+    suffix, suffix_manifest = item("demo.suffix", "back now", "zurück", inner, [0x5080])
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert result.report["interior_references"] == []
+    assert result.ok
