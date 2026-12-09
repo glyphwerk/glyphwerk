@@ -199,3 +199,33 @@ def test_cli_reads_an_uncompressed_sheet(tmp_path, capsys) -> None:
                  "--sheet", "0x180", "--sheet-bytes", str(len(raw))]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert (payload["hits"], payload["sheet_tiles"]) == (1, 2)
+
+
+def test_cli_follows_a_pointer_site_after_relocation(tmp_path, capsys) -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x300, sheet)
+    # A label job names the pointer site; relocation changes what sits there.
+    site = 0x40
+    rom.data[site:site + 4] = (0x08000000 + 0x300).to_bytes(4, "little")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=2) + tile(seed=1))
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", str(site), "--pointer"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert (payload["hits"], payload["sheet_tiles"]) == (2, 2)
+    assert payload["pointer_site"] == "0x0000040"
+    assert payload["sheet_offset"] == "0x0000300"
+
+
+def test_cli_rejects_a_pointer_site_without_a_rom_pointer(tmp_path, capsys) -> None:
+    rom = TinyRom({}).put(0x300, tile(seed=1))
+    rom.data[0x40:0x44] = (0x00120010).to_bytes(4, "little")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(tile(seed=1))
+    assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path),
+                 "--sheet", "0x40", "--pointer"]) == 2

@@ -228,6 +228,8 @@ glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
 
 Only *useful* tiles count: blank tiles and single flat colours are on every screen and prove nothing. Tiles are compared aligned to their natural 32-byte (4bpp) or 64-byte (8bpp) size, so a byte-shifted copy is not mistaken for the tile.
 
+`--sheet` takes the payload offset. Label jobs name the pointer *site*, and relocation rewrites the word there, so `--pointer` reads that site and follows the live pointer to wherever the sheet ended up. The box label is the case that forced this: site `0x8F034` pointed at `0xE9C438` in the base ROM and at `0x386D48` after the graphics pass - the tile match is 126 of 126 useful tiles either way.
+
 `--sheet-bytes N` reads the offset as uncompressed tiles, which the few raw sheets (the credits strip is one) need - they have no LZ77 header. A broken stream is skipped instead of aborting the ranking, because one bad pointer must not hide the real match.
 
 The report names offsets, hit counts and ratios only - no pixels, so it can be attached to a public progress report. A high count is the machine-checked half of "this label may enter the manifest"; the other half is a 1:1 render of the loaded sheet, read by OCR.

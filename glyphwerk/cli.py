@@ -890,7 +890,18 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         rom_bytes = Path(args.rom).read_bytes()
         vram = Path(args.vram).read_bytes()
         if args.sheet:
-            offset = int(str(args.sheet), 0)
+            site = int(str(args.sheet), 0)
+            offset = site
+            if args.pointer:
+                # The label jobs name the pointer *site*; relocation moves the
+                # payload, so the live word at the site decides where it is.
+                if site + 4 > len(rom_bytes):
+                    raise ValueError(f"pointer site {site:#x} is past the ROM end")
+                value = int.from_bytes(rom_bytes[site:site + 4], "little")
+                if not 0x08000000 <= value < 0x0A000000:
+                    raise ValueError(f"pointer site {site:#x} holds {value:#010x}, "
+                                     "not a GBA ROM pointer")
+                offset = value - 0x08000000
             if args.sheet_bytes:
                 # Uncompressed sheets exist (the credits strip is one); they have
                 # no LZ77 header, so the byte count comes from the caller.
@@ -904,6 +915,9 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             payload = {"ok": match.hits >= args.min_hits,
                        "vram": str(args.vram),
                        **match.as_dict()}
+            if args.pointer:
+                payload["pointer_site"] = f"0x{site:07X}"
+                payload["sheet_offset"] = f"0x{offset:07X}"
             if payload["ok"] and args.min_ratio is not None:
                 payload["ok"] = match.ratio >= args.min_ratio
                 payload["min_ratio"] = args.min_ratio
@@ -1393,6 +1407,9 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--vram", help="on-screen: raw VRAM dump (mgba_vramdump writes <prefix>_VRAM.bin)")
     pg.add_argument("--sheet", help="on-screen: one LZ77 offset to prove on screen (hex or dec)")
     pg.add_argument("--inventory", help="on-screen: inventory JSON to rank instead of scanning the ROM")
+    pg.add_argument("--pointer", action="store_true",
+                    help="on-screen --sheet: read the sheet offset as a pointer site "
+                         "and decompress its target")
     pg.add_argument("--sheet-bytes", type=int,
                     help="on-screen --sheet: read uncompressed tiles of this many bytes "
                          "instead of an LZ77 stream")
