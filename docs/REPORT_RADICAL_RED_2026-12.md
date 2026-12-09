@@ -70,10 +70,11 @@ relocator and on retargeting pointers correctly.
 
 The text-only build is `pokemonradicalred_v41_de.gba` (`9fa49531…d788`); the
 graphic edits are applied on top of it. Each graphic build adds one sheet; the
-newest is release 1.0.14 (`b054820a…`, patch
-`radicalred_v41_de-1.0.14.bps`), which adds all six GBA-Link help pages. A sheet that has to
-grow (the badge label did) is relocated and its pointer rewritten, which is why
-the build number keeps rising: every step is one proven edit, not a rebuild.
+newest is release 1.0.15 (`e7025808…`, patch
+`radicalred_v41_de-1.0.15.bps`): 1.0.14 adds all six GBA-Link help pages, 1.0.15
+turns the ending screen's `THE END` into `ENDE`. A sheet that has to grow (the
+badge label did) is relocated and its pointer rewritten, which is why the build
+number keeps rising: every step is one proven edit, not a rebuild.
 
 `glyphwerk gfx completion` joins inventory, coverage audit, obj-frame screen
 scan, asset diff and the status file into one verdict, and it does not paint a
@@ -350,7 +351,7 @@ It is removed. What can be measured is this:
 | Text human-reviewed | 0 / 12,780 | every entry is `review: "ai"` |
 | Build | deterministic, 0 errors | two fresh runs and the shipped ROM, same SHA-256; binary gates at zero |
 | Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
-| Graphics | 12 of 17 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 6 proven on a native screen, 6 offline-only | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
+| Graphics | 13 of 18 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 6 proven on a native screen, 7 offline-only | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
 | Bot playthrough | start → Viridian Forest → **Pewter City**, forced forest trainer beaten, healed at two centres, no badge yet | state chain, no savestate per action |
 | Text coverage seen in play | 391 / 12,780 entries (3.059 %), 85 of them complete | 103 traces, union |
 | Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
