@@ -214,3 +214,25 @@ def test_shared_suffix_copy_inside_another_string_is_relocated(synthetic_rom):
     assert int(relocation["destination"], 16) != inner
     assert relocation["sites_updated"] == 1
     assert struct.unpack_from("<I", result.rom, 0x5080)[0] == ROM_BASE + int(relocation["destination"], 16)
+
+
+def test_unchanged_shared_suffix_inside_a_changed_string_blocks_the_build(synthetic_rom):
+    """An untranslated suffix nested in a translated string must not pass.
+
+    The outer text shrinks and is written back with padding over its whole
+    footprint, so the suffix bytes inside it are overwritten. The word that
+    points at the suffix then reads a cut German fragment; the build has to
+    report it instead of treating the suffix start as a reader of its own.
+    """
+    rom, inner, _cat, _man = _inplace_with_inner_pointer(synthetic_rom)
+    outer, outer_manifest = item("demo.outer", "Go back now", "Geh jetzt",
+                                 synthetic_rom.strcpy_str_offset, [0x210C])
+    suffix = {"id": "demo.suffix", "source": "back now", "target": ""}
+    suffix_manifest = {"id": "demo.suffix", "offset": inner,
+                       "sites": [{"offset": 0x5080, "kind": "aligned", "aligned": True}]}
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert not result.ok
+    assert result.report["interior_references"]
+    assert any("0x5080" in problem for problem in result.problems)

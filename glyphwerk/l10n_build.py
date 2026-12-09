@@ -341,9 +341,12 @@ def build_rom(
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "relocated") for copy in item["copies"]]
         else:
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "inplace") for copy in item.get("written", [])]
-    # The first byte of any catalog entry is that entry's own reader, not a cut
-    # into the string that happens to contain it (shared suffixes).
-    entry_starts = {copy for entry in work for copy in entry["copies"]}
+    # The first byte of a *changed* catalog entry is that entry's own reader,
+    # not a cut into the string that happens to contain it (shared suffixes).
+    # Unchanged entries stay out: their nested copies are not relocated, so the
+    # in-place padding of the containing string overwrites them. A word at such
+    # a suffix must surface as an interior reference instead of passing silently.
+    entry_starts = {copy for entry in work if entry["changed"] for copy in entry["copies"]}
     review = dict(pointer_review or {})
     used_reviews: set[tuple[int, int]] = set()
     interior: list[dict] = []
