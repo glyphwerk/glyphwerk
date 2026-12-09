@@ -281,6 +281,43 @@ def verdict(data: dict) -> list[str]:
     return reasons
 
 
+def _coverage_basis(data: dict) -> str:
+    """Say which build the OCR counts describe, in the terms the digests allow.
+
+    Four cases, and the sentence must not blur them: the pass ran on the shipped
+    build itself; it ran on the base build the gate compared; it ran on some other
+    build; or the gate names no digests at all.
+    """
+    coverage, prov = data["sources"]["coverage"], data["provenance"]
+    base, patched = prov["gate_base_sha256"], prov["gate_other_sha256"]
+    carries = data["asset_set_carries_over"]
+    if coverage and coverage == patched:
+        return (
+            f"The OCR pass ran on the shipped build (`{coverage[:16]}`), so these counts"
+            " are measured on the binary the gate compares as patched."
+        )
+    if not (base or patched):
+        if carries:
+            return (
+                f"The OCR pass ran on `{coverage[:16]}`, the build the inventory was read"
+                " from; the gate names no digests, so the counts carry over only as far as"
+                " \"no stream dropped or added\" carries them."
+            )
+        return (
+            "**The gate reports a changed set**, so the OCR counts below describe a build"
+            " that is not proven to be the shipped one."
+        )
+    if carries and coverage in (base, patched):
+        return (
+            f"The OCR pass ran on `{coverage[:16]}`, which the gate compares, and no stream"
+            " was dropped or added, so the audited set is the shipped set."
+        )
+    return (
+        "**The gate does not prove the audited set is the shipped set**, so the OCR"
+        " counts below are not a statement about the patched build."
+    )
+
+
 def markdown(data: dict) -> str:
     """Render the record as a readable table set for a review page or a release note."""
     lz = data["lz77"]
@@ -318,13 +355,7 @@ def markdown(data: dict) -> str:
             if data["provenance"]["not_measured_on_the_gated_pair"]
             else []
         ),
-        (
-            "The OCR pass ran on the base asset set and the gate proves the patched build"
-            " references exactly that set, so the counts carry over."
-            if data["asset_set_carries_over"]
-            else "**The gate does not prove the audited set is the shipped set**, so the OCR"
-            " counts below are not a statement about the patched build."
-        ),
+        _coverage_basis(data),
         "",
         "## Readable text outside the translation",
         "",

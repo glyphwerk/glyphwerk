@@ -348,3 +348,25 @@ def test_a_gate_without_digests_makes_no_provenance_claim() -> None:
     assert data["provenance"]["gate_names_the_pair"] is False
     assert data["provenance"]["not_measured_on_the_gated_pair"] == []
     assert "names no digests" in markdown(data)
+
+
+def test_the_markdown_says_when_the_ocr_pass_ran_on_the_shipped_build() -> None:
+    other = "2" * 64
+    data = _build(gate=_gate(base_sha256=SHA, other_sha256=other),
+                  coverage=_coverage(rom_sha256=other))
+    text = markdown(data)
+    assert "ran on the shipped build" in text
+    assert "carry over" not in text
+
+
+def test_the_markdown_says_when_the_counts_only_carry_over() -> None:
+    other = "2" * 64
+    data = _build(gate=_gate(base_sha256=SHA, other_sha256=other))
+    text = markdown(data)
+    assert "no stream was dropped or added" in text
+
+
+def test_a_changed_set_without_carry_over_is_named_as_such() -> None:
+    data = _build(gate=_gate(counts={"identical": 12380, "moved": 0, "repainted": 5,
+                                     "rewritten": 4, "dropped": 1, "added": 0}))
+    assert "describe a build" in markdown(data)
