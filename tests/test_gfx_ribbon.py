@@ -1,0 +1,212 @@
+"""Tests for the proportional ribbon job (``glyphwerk.gfx.ribbon``).
+
+Every fixture is synthetic: a 96-pixel-wide, 8-pixel-high strip of palette
+indices, two hand-drawn letters plus a comma and a period, one compressed LZ77
+stream and 64 KB of FF space. No game data is involved.
+"""
+from __future__ import annotations
+
+import pytest
+
+from glyphwerk.gfx.asset import decode_tiles, encode_tiles
+from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+from glyphwerk.gfx.ribbon import (
+    RibbonJob,
+    apply,
+    compose,
+    harvest,
+    ink_runs,
+    load_jobs_from_dict,
+    load_ribbon,
+    self_check,
+)
+
+WIDTH, HEIGHT = 96, 8
+FIELD, WHITE, SHADOW, DIM, BORDER = 1, 15, 9, 13, 0
+
+
+def _job(**overrides) -> RibbonJob:
+    row = {
+        "name": "ribbon", "sheet": 0x1000,
+        "source": "AB A",
+        "parts": [{"text": "AB"}],
+        "start": 4, "space": 3,
+        "ink": [WHITE, SHADOW, DIM], "field": FIELD, "transparent": BORDER,
+        "normalise": {"13": 15},
+    }
+    row.update(overrides)
+    return RibbonJob.from_dict(row, "test")
+
+
+#: letter -> (ink rows, cell advance); ``#`` is white, ``s`` the shadow.
+#: Only ``#``/``s`` are ink, a gap column in the art is part of the cell.
+LETTERS = {
+    "A": (("##", "#s", "##"), 3),
+    "B": (("##", "##", "##"), 3),
+    ",": ((".", ".", "."), 3),
+    ".": (("###", "...", "..."), 4),
+}
+
+#: The comma sits one pixel inside its cell, so its measured run starts late.
+COMMA_ROWS = (".#", ".#", ".#")
+PERIOD_ROWS = ("###", "...", "...")
+
+
+def _draw(pixels: bytearray, x0: int, text: str, *, space: int = 3) -> int:
+    """Paint ``text`` from ``x0`` and return the x after the last cell."""
+    x = x0
+    for char in text:
+        if char == " ":
+            x += space
+            continue
+        rows, advance = LETTERS[char]
+        if char == ",":
+            rows = COMMA_ROWS
+        elif char == ".":
+            rows = PERIOD_ROWS
+        for y, row in enumerate(rows):
+            for dx, cell in enumerate(row):
+                if cell == ".":
+                    continue
+                pixels[y * WIDTH + x + dx] = WHITE if cell == "#" else SHADOW
+        # The comma's advance includes its one-pixel inset.
+        x += advance + (1 if char == "," else 0)
+    return x
+
+
+def _image(text: str = "AB A", **kwargs) -> bytearray:
+    pixels = bytearray([FIELD] * (WIDTH * HEIGHT))
+    pixels[0] = BORDER
+    _draw(pixels, 4, text, **kwargs)
+    return pixels
+
+
+def _rom(pixels: bytearray, *, sheet: int = 0x1000, size: int = 0x10000) -> bytearray:
+    rom = bytearray(b"\xff" * size)
+    blob = compress_lz77(encode_tiles(bytes(pixels), 4, WIDTH // 8, 1))
+    rom[sheet:sheet + len(blob)] = blob
+    return rom
+
+
+def _decompose(rom: bytes, sheet: int = 0x1000) -> bytes:
+    raw, _ = decompress_lz77(rom, sheet)
+    return bytes(decode_tiles(raw, 4, len(raw) // 32, 1))
+
+
+def test_harvest_reads_the_proportional_advance_from_the_gap() -> None:
+    job = _job(source="AB A", parts=[{"text": ""}])
+    pixels = _image("AB A")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    # A is two pixels of ink and touches B, so it advances two plus one.
+    assert font.glyphs["A"].advance == 3
+    assert font.glyphs["B"].advance == 3
+    # The shadow is art at its fixed palette index, not the redrawn ink.
+    assert any("9" in row for row in font.glyphs["A"].rows)
+
+
+def test_a_word_boundary_does_not_widen_the_advance() -> None:
+    tight = _image("AB")
+    wide = _image("AB A")
+    job = _job(source="AB", parts=[{"text": ""}])
+    assert harvest(job, tight, width=WIDTH, height=HEIGHT).glyphs["B"].advance == 3
+    job = _job(source="AB A", parts=[{"text": ""}])
+    # B is followed by a word space of three plus the usual one-pixel gap; the
+    # space is removed from the advance, so it stays three.
+    assert harvest(job, wide, width=WIDTH, height=HEIGHT).glyphs["B"].advance == 3
+
+
+def test_an_inset_letter_is_shifted_and_advances_wider() -> None:
+    job = _job(source="A,", parts=[{"text": ""}], inset={",": 1})
+    pixels = _image("A,")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    assert font.glyphs[","].rows[0].startswith(".")
+    assert font.glyphs[","].advance == len(font.glyphs[","].rows[0]) + 1
+    # A in front of the inset comma keeps the tight advance.
+    assert font.glyphs["A"].advance == 3
+
+
+def test_two_arts_for_one_letter_are_refused() -> None:
+    pixels = _image("AB A")
+    # Damage the second A at x=13: same letter, different art.
+    pixels[4 * WIDTH + 13] = WHITE
+    job = _job(source="AB A", parts=[{"text": ""}])
+    with pytest.raises(ValueError, match="differs between occurrences"):
+        harvest(job, pixels, width=WIDTH, height=HEIGHT)
+
+
+def test_a_letter_may_not_overrun_the_first_copied_span() -> None:
+    pixels = _image("AB A")
+    job = _job(source="AB A", parts=[{"keep": [8, 12]}])
+    with pytest.raises(ValueError, match="runs past the first copied span"):
+        harvest(job, pixels, width=WIDTH, height=HEIGHT)
+
+
+def test_an_extra_glyph_comes_from_a_measured_span() -> None:
+    pixels = _image("AB A")
+    _draw(pixels, 40, ".")
+    job = _job(source="AB A", parts=[{"text": "AB."}], extra_glyphs={".": [40, 43]})
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    assert font.glyphs["."].advance == 4
+
+
+def test_self_check_rejects_a_source_that_does_not_match() -> None:
+    job = _job(source="AB A", parts=[{"text": ""}])
+    pixels = _image("AB A")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    out, end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+    with pytest.raises(ValueError, match="english retype differs"):
+        self_check(font, _job(source="BA A", parts=[{"text": ""}]), pixels, out, end,
+                   width=WIDTH, height=HEIGHT)
+
+
+def test_apply_retypes_in_place_and_keeps_the_copied_span() -> None:
+    pixels = _image("AB A")
+    _draw(pixels, 40, "A")
+    job = _job(source="AB A", parts=[{"text": "AB"}, {"gap": 3}, {"keep": [40, 43]}],
+               limit=0x2000)
+    rom = _rom(pixels)
+    patched, reports = apply(bytes(rom), [job])
+    assert len(reports) == 1
+    back, tiles = load_ribbon(patched, 0x1000)
+    assert tiles == WIDTH // 8
+    assert bytes(back) == _decompose(patched)
+    # The copied span survives exactly, even though the clear pass wiped the ink:
+    # it is pasted at x=13 after "AB" and the gap of three.
+    assert bytes(back)[2 * WIDTH + 13] == WHITE
+    assert bytes(back)[1 * WIDTH + 14] == SHADOW
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    out, _end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+    assert bytes(back) == bytes(out)
+
+
+def test_apply_refuses_a_ribbon_that_outgrows_the_slot() -> None:
+    pixels = _image("AB A")
+    job = _job(source="AB A", parts=[{"text": "AB A"}], limit=0x1001)
+    with pytest.raises(ValueError, match="do not fit"):
+        apply(bytes(_rom(pixels)), [job])
+
+
+def test_manifest_defaults_reach_the_job() -> None:
+    data = {
+        "start": 7, "space": 4, "limit": "0x2000", "ink": [15, 9],
+        "jobs": [{"name": "one", "sheet": "0x1000", "source": "A",
+                  "parts": [{"text": "A"}]}],
+    }
+    _manifest, jobs = load_jobs_from_dict(data, "test.json")
+    assert jobs[0].start == 7
+    assert jobs[0].space == 4
+    assert jobs[0].limit == 0x2000
+    assert jobs[0].ink == (15, 9)
+
+
+def test_ink_runs_ignore_blank_columns() -> None:
+    pixels = _image("AB")
+    assert ink_runs(pixels, WIDTH, HEIGHT, _job()) == [(4, 6), (7, 9)]
+
+
+def test_a_tile_short_stream_is_refused() -> None:
+    rom = bytearray(b"\xff" * 0x1000)
+    blob = compress_lz77(b"\x01\x02\x03")
+    rom[0x100:0x100 + len(blob)] = blob
+    with pytest.raises(ValueError, match="whole number of 4bpp tiles"):
+        load_ribbon(rom, 0x100)
