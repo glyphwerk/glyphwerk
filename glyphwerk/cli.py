@@ -801,8 +801,6 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
     from glyphwerk.gfx.png import IndexedImage, read_png, write_png
 
     if args.action == "obj-frames":
-        import hashlib
-
         from glyphwerk.gfx.objframes import scan, summarize
 
         rom = Path(args.rom).read_bytes()
@@ -828,8 +826,6 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "inventory":
-        import hashlib
-
         from glyphwerk.gfx.inventory import SizeWindow, scan, summarize
 
         data_bytes = Path(args.rom).read_bytes()
