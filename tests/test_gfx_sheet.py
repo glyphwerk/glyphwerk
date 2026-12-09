@@ -379,6 +379,29 @@ def test_ink_clear_keeps_scenery_inside_the_box_and_still_clears_the_old_word():
     assert pixel(patched, 4, 2) == SHADES[0]      # the new "A" is there (start 2, ink +2)
 
 
+def test_ink_clear_also_erases_a_fixed_highlight_index() -> None:
+    """A palette index that is not in ``shades`` must not survive as a ghost.
+
+    The old "B" carries one highlight pixel (index 9). The new text is only
+    "A", so the whole B cell has to become background; with the ink set taken
+    from ``shades`` alone the 9 would stay behind.
+    """
+    explicit = {"top": TOP, "height": 5, "shades": list(SHADES), "space": 4, "start": 2}
+    raw, _ = decompress_lz77(make_rom(), SHEET)
+    raw = bytearray(raw)
+    at = (14 // 8) * 32 + 3 * 4 + (14 % 8) // 2   # x=14, y=3: B's right stem
+    raw[at] = (raw[at] & 0xF0) | 9
+    packed = compress_lz77(bytes(raw))
+    rom = bytearray(make_blank_rom())
+    rom[SHEET:SHEET + len(packed)] = packed
+    job = label(text="AB", new_text="A", clear="ink", font=explicit,
+                glyphs={"A": sh.Glyph(ART["A"], 6),
+                        "B": sh.Glyph(("####.", "#...#", "####.", "#..9#", "####."), 8)})
+    patched, _ = sh.apply(bytes(rom), [job])
+    assert pixel(patched, 14, 3) == BG
+    assert pixel(patched, 4, 2) == SHADES[0]
+
+
 def test_a_manifest_shares_one_font_and_glyph_table():
     data = {"font": {"top": TOP, "height": 5, "shades": list(SHADES), "space": 4},
             "glyphs": {"A": list(ART["A"])},

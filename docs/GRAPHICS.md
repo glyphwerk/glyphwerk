@@ -143,7 +143,9 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
   `keep_rows` protects a border that runs through the text band. Defaults are
   the measured text box, so a frame outside the band is never touched.
   `align: "center"` centres the line in `clear_cols` instead of starting at
-  `start`. `clear: "ink"` repaints only pixels of the old letterforms, which
+  `start`. `clear: "ink"` repaints only pixels of the old letterforms (the
+  font's shades plus every index found in the measured old art, so a fixed
+  highlight index cannot survive as a ghost), which
   keeps a plaque's rounded corners and any scenery colour inside the box while
   a longer word may still grow over the background.
 - **Shared letterforms:** `font` and `glyphs` at the top level are defaults for

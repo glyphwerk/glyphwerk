@@ -947,12 +947,10 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
                    "jobs": [str(Path(job).name) for job in args.job],
                    "labels": [report.row() for report in reports]}
         if not args.dry_run:
-            Path(args.out_rom).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.out_rom).write_bytes(patched)
+            _out(args.out_rom).write_bytes(patched)
             payload["out"] = str(args.out_rom)
         if args.report:
-            Path(args.report).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.report).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+            _out(args.report).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                                          encoding="utf-8")
         print(json.dumps(payload, ensure_ascii=False))
         return 0
@@ -977,8 +975,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         payload = {"ok": True, "input_sha256": digest, "letters": "".join(sorted(fragment)),
                    "donors": [report.row() for report in reports]}
         if args.out:
-            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.out).write_text(
+            _out(args.out).write_text(
                 json.dumps({"glyphs": fragment}, ensure_ascii=False, indent=1) + "\n",
                 encoding="utf-8")
             payload["out"] = str(args.out)
@@ -1273,7 +1270,8 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--letters", help="harvest-glyphs: letters to collect from the donor strips")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
-    pg.add_argument("--report", help="stripfont-batch/-scan: JSON report to write")
+    pg.add_argument("--report",
+                    help="sheet-label/stripfont-batch/-scan/harvest-glyphs: JSON report to write")
     pg.add_argument("--dry-run", action="store_true",
                     help="stripfont-batch: validate and report without writing PNGs")
     pg.add_argument("--min-height", type=int, default=5,

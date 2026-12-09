@@ -272,6 +272,11 @@ def paint(strip: Strip, font, label: SheetLabel) -> Strip:
     patch. ``clear="ink"`` only repaints pixels that belong to the old glyphs,
     so a plaque keeps its rounded corners and any scenery colour inside the
     box; new ink is still written over them, which lets a longer word grow.
+
+    The ink set is the font's shades plus every palette index that actually
+    appears in the measured art of the old text. A highlight baked with a fixed
+    hex index is not in ``shades``; without the second source it would survive
+    as a ghost pixel next to the new word.
     """
     patch = render(font, label.new_text, width=strip.width, height=strip.height)
     top, bottom = label.clear_rows or (font.top, font.top + font.height)
@@ -281,7 +286,20 @@ def paint(strip: Strip, font, label: SheetLabel) -> Strip:
             top, bottom = min(top, first), max(bottom, font.top + font.height)
     left, right = label.clear_cols or (0, strip.width)
     columns = [list(column) for column in strip.columns]
-    ink = set(font.shades) if label.clear == "ink" else set()
+    ink: set[int] = set()
+    if label.clear == "ink":
+        ink.update(font.shades)
+        for char in label.text or "":
+            glyph = font.glyphs.get(char)
+            if not glyph:
+                continue
+            first = font.top + font.height - len(glyph.rows)
+            for gy, row in enumerate(glyph.rows):
+                for cell in row:
+                    if cell == ".":
+                        continue
+                    ink.add(font.shade_at(first + gy) if cell == "#" else int(cell, 16))
+        ink.discard(strip.background)
     for x in range(max(0, left), min(strip.width, right)):
         for y in range(max(0, top), min(strip.height, bottom)):
             if y in label.keep_rows:
