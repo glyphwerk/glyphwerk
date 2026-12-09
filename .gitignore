@@ -21,6 +21,10 @@
 *.sqlite
 *.sqlite3
 
+# Workshop cards hold game text; only the page code belongs in the repository
+web/review/cards.json
+web/review/review_decisions.json
+
 # Python artifacts
 __pycache__/
 *.py[cod]

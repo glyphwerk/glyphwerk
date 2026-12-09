@@ -568,6 +568,27 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
                                    consensus=args.consensus)
         review.serve(workshop, port=args.port, open_browser=args.open)
         return 0
+    if args.action == "review-pack":
+        if not args.out:
+            raise SystemExit("l10n review-pack needs --out")
+        skip: set[str] = set()
+        for path in args.skip or ():
+            skip |= review.decided_ids(path)
+        payload = review.review_cards(
+            catalog, sha256(Path(args.catalog).read_bytes()),
+            limit=args.limit, skip=skip)
+        _out(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                                  encoding="utf-8", newline="\n")
+        print(json.dumps({
+            "ok": True,
+            "out": str(args.out),
+            "cards": len(payload["cards"]),
+            "translated": payload["translated"],
+            "entries": payload["entries"],
+            "skipped": payload["skipped"],
+            "catalog_sha256": payload["catalog_sha256"],
+        }, ensure_ascii=False))
+        return 0
     if args.action == "stats":
         previous = json.loads(Path(args.previous).read_text(encoding="utf-8")) if args.previous else None
         result = stats.catalog_stats(catalog, load_profile(args.profile),
@@ -1135,7 +1156,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pl = sub.add_parser("l10n", help="Exchange translations as gettext PO and check them against the game")
     pl.add_argument("action", choices=["export", "import", "check", "glossary", "fill", "stats", "review",
-                                       "coverage", "width", "build"])
+                                       "review-pack", "coverage", "width", "build"])
     pl.add_argument("--catalog", help="Translation catalog JSON (see docs/LOCALIZATION_PIPELINE.md)")
     pl.add_argument("--glossary", help="check/fill: term base JSON; translations must use its target terms")
     pl.add_argument("--pokeapi-csv", help="glossary: folder with the PokeAPI CSV export (data/v2/csv)")
@@ -1182,6 +1203,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--style", help="check/review: team style rules JSON (sentence length, avoid, prefer)")
     pl.add_argument("--reviewer", default="reviewer", help="review: your name, recorded in reviewed_by")
     pl.add_argument("--consensus", type=int, default=1, help="review: approvals needed before review: ai is cleared")
+    pl.add_argument("--limit", type=int,
+                    help="review-pack: ship only the first N cards of the shuffled queue")
+    pl.add_argument("--skip", type=Path, action="append", metavar="JSON",
+                    help="review-pack: export/list of ids already decided (repeatable)")
     pl.add_argument("--port", type=int, default=8765, help="review: local port (binds 127.0.0.1 only)")
     pl.add_argument("--open", action="store_true", help="review: open the browser")
     pl.set_defaults(func=_cmd_l10n)
@@ -1357,7 +1382,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "l10n":
         needed = {"export": ["catalog", "out"], "import": ["catalog", "out", "po"], "check": ["catalog", "profile"],
                   "stats": ["catalog", "profile"], "fill": ["catalog", "glossary", "out"],
-                  "review": ["catalog", "profile", "out"], "glossary": ["pokeapi_csv", "out"],
+                  "review": ["catalog", "profile", "out"],
+                  "review-pack": ["catalog", "out"], "glossary": ["pokeapi_csv", "out"],
                   "coverage": ["catalog"], "width": ["catalog", "profile"],
                   "build": ["catalog", "rom", "manifest", "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:

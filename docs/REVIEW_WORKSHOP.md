@@ -1,0 +1,103 @@
+# Review workshop without installation
+
+`web/review/` is the community side of review: a static page, ten cards, two
+verdicts (`Passt` / `Ändern`), no account, no download, no Python.
+
+The local workshop (`glyphwerk l10n review`) is the opposite: it runs on the
+reviewer's machine and can show live checks. It is the better tool for a team.
+The static page is for people who will never install anything, which is most
+of a community.
+
+```
+cards.json  ──►  web/review/index.html  ──►  review_decisions.json
+(private)        (public page code)           (the reviewer sends it back)
+```
+
+## The split
+
+| part | where | in git? |
+| --- | --- | --- |
+| page, styles, logic, tests | `web/review/` | yes |
+| invented demo cards | `web/review/demo-cards.json` | yes |
+| real cards | built per deployment, next to the page | **no** – game text |
+
+The page must never contain game text, so it fetches `cards.json` from its own
+directory. Without that file it falls back to `demo-cards.json` and shows a
+banner, so the page can be opened from a checkout and still works.
+
+## Build the cards
+
+```sh
+python -m glyphwerk.cli l10n review-pack \
+    --catalog l10n/radicalred_v41/catalog.de.json \
+    --out /srv/review/cards.json
+```
+
+Only entries with a target become cards: a card without a translation has
+nothing to judge. The order is a stable pseudo-random spread keyed by the
+catalog hash – digesting the id separates neighbours, so the first ten cards
+are not ten variations of the same phrase, and an unchanged catalog keeps the
+order a reviewer can resume.
+
+Ship fewer cards or skip what an export already decided:
+
+```sh
+python -m glyphwerk.cli l10n review-pack --catalog … --out cards.json \
+    --skip review_decisions.json --limit 500
+```
+
+`--skip` accepts the workshop export (`{"decisions": {...}}`) and a plain id
+list (`["str.…"]`), so the next deployment does not show the same cards again.
+Only ids that exist in the catalog are counted.
+
+## What the page does
+
+- One sitting is ten cards, then a summary and the button for the next ten.
+- The German draft is shown twice: raw escapes (`\n`, `\l`, `\p`, `[#FD01]`)
+  and laid out the way the game breaks lines and pages.
+- The English source is hidden behind *Quelle (EN) anzeigen*. A reviewer who
+  knows the scene can judge the German alone and reveal only when unsure.
+- `Ändern` opens a comment field, because "needs work" without a proposal is
+  not actionable.
+- Verdicts and comments live in `localStorage` under one key; a rebuilt catalog
+  (different `catalog_sha256`) drops the verdicts and keeps the name.
+- Nothing leaves the browser until the reviewer downloads the JSON and sends
+  it back through the channel they were invited on. There is no upload.
+
+## Export format
+
+```json
+{
+ "format": "glyphwerk-review-decisions/1",
+ "catalog_sha256": "…64 hex…",
+ "language": "de",
+ "counts": {"ok": 12, "fix": 3},
+ "decided": 15,
+ "entries": 12780,
+ "reviewer": "name for the credits",
+ "decisions": {"str.018c4b": "ok", "str.094e12": "fix"},
+ "comments": {"str.094e12": "freiwillig, nicht Pflicht"}
+}
+```
+
+`decisions` is the part the apply step needs: id → `ok` or `fix`, plus the
+catalog hash so a decision set can never be applied to a different catalog by
+accident. Extra keys are informational and may be ignored.
+
+## Serving it
+
+Any static host. Keep `index.html`, `review.js`, `cards.json` and optionally
+`demo-cards.json` in one directory; the page only fetches those two names.
+No cookies, no third-party requests, no analytics.
+
+The page carries `noindex`: a workshop is a link for invited reviewers, not a
+search result.
+
+## Tests
+
+```sh
+node web/review/review.test.mjs          # escapes, layout, session, export shape
+pytest tests/test_review_cards.py        # ordering, skip, limit, no aliasing
+```
+
+Both use synthetic strings only.

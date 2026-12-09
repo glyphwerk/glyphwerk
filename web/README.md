@@ -9,6 +9,7 @@ web/
   patcher.js            BPS apply + CRC32 + SHA-1 (ES module, also runs in Node)
   selftest.mjs          Node cross-check used by tests/test_release.py
   releases/index.json   release list; patches are siblings of this file
+  review/               zero-install review workshop (see ../docs/REVIEW_WORKSHOP.md)
 ```
 
 ## Release layout
