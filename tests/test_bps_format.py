@@ -7,6 +7,7 @@ byte strings instead of a self round-trip.
 """
 import struct
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -129,3 +130,48 @@ def test_rejects_legacy_leb128_patch():
     legacy += b"\x80"  # metadata size 0
     with pytest.raises((BpsError, IndexError, ValueError)):
         decode_bps(b"x" * 4, bytes(legacy) + b"\x00" * 12)
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bps"
+
+
+def _instructions(patch: bytes):
+    """Yield ``(mode, length)`` for every body instruction of a patch."""
+    pos = 4
+    _, pos = _read_varint(patch, pos)  # source size
+    _, pos = _read_varint(patch, pos)  # target size
+    metadata_size, pos = _read_varint(patch, pos)
+    pos += metadata_size
+    end = len(patch) - 12
+    while pos < end:
+        raw, pos = _read_varint(patch, pos)
+        mode, length = raw & 3, (raw >> 2) + 1
+        if mode == 1:  # TargetRead carries its payload
+            pos += length
+        elif mode in (2, 3):  # SourceCopy / TargetCopy carry an offset
+            _, pos = _read_varint(patch, pos)
+        yield mode, length
+
+
+def test_flips_linear_patch_decodes():
+    """A patch written by Alcaro's libbps must decode byte-exactly (issue #89).
+
+    ``flips_linear.bps`` was produced by ``bps_create_linear`` of the reference
+    implementation on the two fixture files; Glyphwerk did not write it.
+    """
+    base = (FIXTURES / "base.bin").read_bytes()
+    target = (FIXTURES / "target.bin").read_bytes()
+    patch = (FIXTURES / "flips_linear.bps").read_bytes()
+    assert decode_bps(base, patch) == target
+
+
+def test_flips_linear_patch_repeats_a_byte_run_past_the_output():
+    """The fixture's TargetCopy writes past the bytes produced so far.
+
+    The reference allows that (RLE: it repeats the region it reads while
+    writing); a decoder that bounds the copy by ``len(output)`` rejects this
+    real patch.
+    """
+    patch = (FIXTURES / "flips_linear.bps").read_bytes()
+    copies = [length for mode, length in _instructions(patch) if mode == 3]
+    assert copies and max(copies) > 1

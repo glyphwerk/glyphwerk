@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### BPS patches in the reference format (#89)
+- `encode_bps`/`decode_bps` use the number format of Floating IPS (bit 7 marks the last byte, sign-magnitude offsets). A patch written by Alcaro's libbps now decodes byte-exactly, and libbps applies Glyphwerk's patches to the same SHA-256 - proven with `tests/fixtures/bps/flips_linear.bps` and a locally built libbps.
+- `decode_bps` lets a `TargetCopy` repeat a run past the bytes written so far, as the reference RLE does; the browser patcher got the same bound.
+- `web/patcher.js` speaks the same format; `node web/patcher.test.mjs` pins fixed byte vectors and applies a patch written by libbps.
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 

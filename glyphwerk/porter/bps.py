@@ -239,9 +239,13 @@ def decode_bps(base: bytes, patch: bytes) -> bytes:
             delta, pos = _read_signed(patch, pos)
             target_offset += delta
             start = target_offset
-            if start < 0:
+            if start < 0 or start >= len(output):
                 raise BpsError("TargetCopy before the start of the output")
-            if start + length > len(output):
+            # A TargetCopy may read past the bytes written so far (RLE): it
+            # repeats the region it reads while writing, so only the target
+            # size bounds the end of the copy - the reference checks
+            # ``outreadat + length > outend``, not the current output length.
+            if start + length > target_size:
                 raise BpsError("TargetCopy past the end of the output")
             # Byte-wise on purpose: copies may overlap the region being written.
             for index in range(length):

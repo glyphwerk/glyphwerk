@@ -89,6 +89,18 @@ def test_release_refuses_identical_roms(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_web_patcher_number_format_and_flips_interop() -> None:
+    """The browser patcher must speak the reference number format (issue #89)."""
+    run = subprocess.run(
+        [shutil.which("node"), str(ROOT / "web" / "patcher.test.mjs")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_web_patcher_applies_python_encoded_patch(tmp_path: Path) -> None:
     base, target = base_and_target()
     patch = encode_bps(base, target, metadata=b'{"id":"web"}')

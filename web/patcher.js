@@ -26,7 +26,7 @@ export function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function readVarint(data, pos) {
+export function readVarint(data, pos) {
   // BPS marks the last byte with bit 7 and adds 1 << shift after every
   // non-final byte. This is not LEB128; see issue #89.
   let value = 0;
@@ -116,7 +116,10 @@ export function applyBps(base, patch) {
       const delta = rawDelta & 1 ? -(rawDelta >>> 1) : rawDelta >>> 1;
       targetOffset += delta;
       const start = targetOffset;
-      if (start < 0) throw new Error("TargetCopy vor dem Anfang der Ausgabe.");
+      if (start < 0 || start >= outPos) throw new Error("TargetCopy vor dem Anfang der Ausgabe.");
+      // The copy may read past the bytes written so far: it repeats the region
+      // it reads while writing (RLE). Only the target size bounds its end.
+      if (start + length > output.length) throw new Error("TargetCopy hinter das Ziel.");
       for (let i = 0; i < length; i++) output[outPos + i] = output[start + i];
       targetOffset += length;
       outPos += length;
