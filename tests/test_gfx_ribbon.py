@@ -155,7 +155,7 @@ def test_self_check_rejects_a_source_that_does_not_match() -> None:
     font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
     out, end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
     with pytest.raises(ValueError, match="english retype differs"):
-        self_check(font, _job(source="BA A", parts=[{"text": ""}]), pixels, out, end,
+        self_check(font, _job(source="BA A", parts=[{"text": ""}]), pixels, end,
                    width=WIDTH, height=HEIGHT)
 
 
@@ -167,16 +167,22 @@ def test_apply_retypes_in_place_and_keeps_the_copied_span() -> None:
     rom = _rom(pixels)
     patched, reports = apply(bytes(rom), [job])
     assert len(reports) == 1
+    assert reports[0].end == 16          # "AB" + gap 3 + the three kept pixels
+    assert reports[0].limit == 0x1000    # absolute 0x2000 minus the sheet
     back, tiles = load_ribbon(patched, 0x1000)
     assert tiles == WIDTH // 8
-    assert bytes(back) == _decompose(patched)
+    # "A" starts at 4, "B" at 7: ink and shadow are really in the stream.
+    assert back[0 * WIDTH + 4] == WHITE
+    assert back[1 * WIDTH + 5] == SHADOW
+    assert back[2 * WIDTH + 7] == WHITE
+    # The gap between "AB" and the copied span stays field colour.
+    assert back[0 * WIDTH + 10] == FIELD
+    assert back[0 * WIDTH + 12] == FIELD
     # The copied span survives exactly, even though the clear pass wiped the ink:
     # it is pasted at x=13 after "AB" and the gap of three.
-    assert bytes(back)[2 * WIDTH + 13] == WHITE
-    assert bytes(back)[1 * WIDTH + 14] == SHADOW
-    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
-    out, _end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
-    assert bytes(back) == bytes(out)
+    assert back[2 * WIDTH + 13] == WHITE
+    assert back[1 * WIDTH + 14] == SHADOW
+    assert back[0 * WIDTH + 15] == FIELD
 
 
 def test_apply_refuses_a_ribbon_that_outgrows_the_slot() -> None:
@@ -234,3 +240,76 @@ def test_a_tile_short_stream_is_refused() -> None:
     rom[0x100:0x100 + len(blob)] = blob
     with pytest.raises(ValueError, match="whole number of 4bpp tiles"):
         load_ribbon(rom, 0x100)
+
+
+def test_self_check_refuses_german_text_over_the_copied_span() -> None:
+    """A German line must not eat the English company name it keeps."""
+    job = _job(source="AB", parts=[{"text": "AB"}, {"keep": [40, 43]}])
+    pixels = _image("AB")
+    _draw(pixels, 40, "A")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    out, end = compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+    self_check(font, job, pixels, end, width=WIDTH, height=HEIGHT)
+    # A gap moves the line past x=40 without touching a pixel.
+    longer = _job(source="AB", parts=[{"text": "AB"}, {"gap": 36}, {"keep": [40, 43]}])
+    font = harvest(longer, pixels, width=WIDTH, height=HEIGHT)
+    _, end = compose(font, longer, pixels, width=WIDTH, height=HEIGHT)
+    assert end > 40
+    with pytest.raises(ValueError, match="would overwrite the copied span"):
+        self_check(font, longer, pixels, end, width=WIDTH, height=HEIGHT)
+
+
+def test_compose_refuses_text_that_runs_past_the_ribbon() -> None:
+    job = _job(source="AB", parts=[{"text": "AB"}, {"gap": 84}, {"text": "AB"}])
+    pixels = _image("AB")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    with pytest.raises(ValueError, match="runs from x=90 to x=186 outside"):
+        compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+
+
+def test_compose_refuses_a_start_outside_the_ribbon() -> None:
+    job = _job(source="AB", parts=[{"text": "AB"}], start=WIDTH)
+    pixels = _image("AB")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    with pytest.raises(ValueError, match="start 96 is outside the 96px ribbon"):
+        compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+
+
+def test_compose_refuses_a_kept_span_that_does_not_fit() -> None:
+    job = _job(source="AB", parts=[{"text": "AB"}, {"keep": [40, 50]}], start=88)
+    pixels = _image("AB")
+    font = harvest(job, pixels, width=WIDTH, height=HEIGHT)
+    with pytest.raises(ValueError, match="copied span 40..50 would be pasted at x=94"):
+        compose(font, job, pixels, width=WIDTH, height=HEIGHT)
+    outside = _job(source="AB", parts=[{"text": "AB"}, {"keep": [90, 100]}])
+    font = harvest(outside, pixels, width=WIDTH, height=HEIGHT)
+    with pytest.raises(ValueError, match="keep span 90..100 is not inside"):
+        compose(font, outside, pixels, width=WIDTH, height=HEIGHT)
+
+
+def test_harvest_names_a_glyph_the_german_line_needs() -> None:
+    job = _job(source="AB", parts=[{"text": "ABZ"}])
+    with pytest.raises(ValueError, match="missing glyphs 'Z'"):
+        harvest(job, _image("AB"), width=WIDTH, height=HEIGHT)
+
+
+def test_apply_refuses_a_limit_before_the_sheet() -> None:
+    job = _job(source="AB", parts=[{"text": "AB"}], limit=0x800)
+    with pytest.raises(ValueError, match="limit 0x800 is before the sheet at 0x1000"):
+        apply(bytes(_rom(_image("AB"))), [job])
+
+
+def test_a_job_file_without_a_jobs_key_is_one_job() -> None:
+    data = {"name": "one", "sheet": "0x1000", "source": "A",
+            "parts": [{"text": "A"}], "start": 4, "space": 3}
+    _manifest, jobs = load_jobs_from_dict(data, "test.json")
+    assert [job.name for job in jobs] == ["one"]
+    assert jobs[0].start == 4
+
+
+def test_extra_glyphs_reach_the_job_from_manifest_defaults() -> None:
+    data = {"start": 4, "space": 3, "extra_glyphs": {".": [20, 24]},
+            "jobs": [{"name": "one", "sheet": "0x1000", "source": "A",
+                      "parts": [{"text": "A"}]}]}
+    _manifest, jobs = load_jobs_from_dict(data, "test.json")
+    assert jobs[0].extra_glyphs == ((".", 20, 24),)

@@ -62,6 +62,8 @@ class RibbonJob:
     normalise: dict[int, int] | None = None
     inset: dict[str, int] | None = None
     extra_glyphs: tuple[tuple[str, int, int], ...] = ()
+    #: Absolute ROM address where the sheet's slot ends (not a length); the
+    #: report converts it to ``limit_bytes`` relative to the sheet.
     limit: int | None = None
     retype: str | None = None
 
@@ -90,9 +92,12 @@ class RibbonJob:
 def load_jobs_from_dict(data: dict, name: str = "jobs") -> tuple[dict, list[RibbonJob]]:
     defaults = {key: data[key] for key in
                 ("start", "space", "ink", "field", "transparent", "normalise",
-                 "inset", "limit") if key in data}
+                 "inset", "extra_glyphs", "limit") if key in data}
+    # A file that names one ribbon directly (no ``jobs`` wrapper) is a one-job
+    # manifest; the wrapper is only needed to share defaults or chain several.
+    rows = data["jobs"] if "jobs" in data else [data]
     jobs = []
-    for index, row in enumerate(data.get("jobs", [])):
+    for index, row in enumerate(rows):
         merged = dict(defaults)
         merged.update(row)
         jobs.append(RibbonJob.from_dict(merged, f"{name}: job {index + 1}"))
@@ -212,8 +217,14 @@ def harvest(job: RibbonJob, pixels: bytes | bytearray, *, width: int,
     for char, left, right in job.extra_glyphs:
         art = _art(pixels, width, height, left, right, job)
         glyphs[char] = Glyph(art, len(art[0]) + 1)
-    return StripFont(glyphs, 0, height, (job.ink[0],) * height, job.field,
+    font = StripFont(glyphs, 0, height, (job.ink[0],) * height, job.field,
                      job.space, job.start)
+    missing = font.missing("".join(str(part["text"]) for part in job.parts
+                                   if "text" in part))
+    if missing:
+        # Compositing would die with a KeyError halfway through the line.
+        raise ValueError(f"{job.name}: missing glyphs {''.join(missing)!r}")
+    return font
 
 
 def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
@@ -226,14 +237,20 @@ def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
                 out[y * width + x] = job.field
 
     x = job.start
+    if not 0 <= x < width:
+        raise ValueError(f"{job.name}: start {x} is outside the {width}px ribbon")
 
     def text(piece: str) -> None:
         nonlocal x
         columns = render(font, piece, width=width, height=height)
+        left = x - font.start
+        if left < 0 or left + len(columns) > width:
+            raise ValueError(f"{job.name}: text {piece!r} runs from x={left} "
+                             f"to x={left + len(columns)} outside the {width}px ribbon")
         for dx, column in enumerate(columns):
             for y, value in enumerate(column):
                 if value != job.field:
-                    out[y * width + x + dx - font.start] = value
+                    out[y * width + left + dx] = value
         x += font.measure(piece)
 
     for part in job.parts:
@@ -243,6 +260,12 @@ def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
             x += int(part["gap"])
         elif "keep" in part:
             left, right = (int(v) for v in part["keep"])
+            if not 0 <= left <= right <= width:
+                raise ValueError(f"{job.name}: keep span {left}..{right} is not "
+                                 f"inside the {width}px ribbon")
+            if x < 0 or x + (right - left) > width:
+                raise ValueError(f"{job.name}: copied span {left}..{right} would be "
+                                 f"pasted at x={x} outside the {width}px ribbon")
             for dx in range(left, right):
                 for y in range(height):
                     value = pixels[y * width + dx]
@@ -255,7 +278,7 @@ def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
 
 
 def self_check(font: StripFont, job: RibbonJob, pixels: bytes | bytearray,
-               out: bytes | bytearray, end: int, *, width: int, height: int) -> None:
+               end: int, *, width: int, height: int) -> None:
     """The English text must retype the original up to the first copied span."""
     retype = job.retype if job.retype is not None else job.source
     left = copied_start(job, width)
@@ -270,6 +293,9 @@ def self_check(font: StripFont, job: RibbonJob, pixels: bytes | bytearray,
                                  f"{original:#x} != {value:#x}")
     if end > width:
         raise ValueError(f"{job.name}: german text ends at {end}, ribbon is {width}px")
+    if any("keep" in part for part in job.parts) and end > left:
+        raise ValueError(f"{job.name}: german text ends at {end} and would overwrite "
+                         f"the copied span that starts at {left}")
     missing = font.missing("".join(str(part["text"]) for part in job.parts if "text" in part))
     if missing:
         raise ValueError(f"{job.name}: missing glyphs {''.join(missing)!r}")
@@ -301,13 +327,16 @@ def apply(rom: bytes, jobs: list[RibbonJob]) -> tuple[bytes, list[RibbonReport]]
         width, height = tiles * TILE, TILE
         font = harvest(job, pixels, width=width, height=height)
         out, end = compose(font, job, pixels, width=width, height=height)
-        self_check(font, job, pixels, out, end, width=width, height=height)
+        self_check(font, job, pixels, end, width=width, height=height)
 
         blob = compress_lz77(encode_tiles(out, 4, tiles, 1))
         # Without an explicit limit the slot is the space the stored stream
         # occupies: writing past it would overwrite the next asset, and the
         # round-trip check below only reads the ribbon itself.
         _, stored = decompress_lz77(patched, job.sheet)
+        if job.limit is not None and job.limit < job.sheet:
+            raise ValueError(f"{job.name}: limit {job.limit:#x} is before the sheet "
+                             f"at {job.sheet:#x}")
         limit = stored if job.limit is None else job.limit - job.sheet
         if len(blob) > limit:
             raise ValueError(f"{job.name}: compressed {len(blob)} bytes do not fit "
@@ -340,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
             pixels, tiles = load_ribbon(rom, job.sheet)
             font = harvest(job, pixels, width=tiles * TILE, height=TILE)
             out, end = compose(font, job, pixels, width=tiles * TILE, height=TILE)
-            self_check(font, job, pixels, out, end, width=tiles * TILE, height=TILE)
+            self_check(font, job, pixels, end, width=tiles * TILE, height=TILE)
             print(f"{job.name}: {tiles} tiles, german ends at {end}, "
                   f"{len(font.glyphs)} glyphs")
         return 0
