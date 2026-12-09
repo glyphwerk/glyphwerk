@@ -186,6 +186,30 @@ def test_apply_refuses_a_ribbon_that_outgrows_the_slot() -> None:
         apply(bytes(_rom(pixels)), [job])
 
 
+def test_apply_without_a_limit_uses_the_stored_slot() -> None:
+    """No ``limit`` in the job must not mean "write into the next asset".
+
+    The English strip compresses to 69 bytes; "ABAB" needs 70, so the default
+    slot is the stored length and the grown ribbon is refused.
+    """
+    pixels = _image("AB A")
+    job = _job(source="AB A", parts=[{"text": "ABAB"}])
+    with pytest.raises(ValueError, match="do not fit the 69-byte slot"):
+        apply(bytes(_rom(pixels)), [job])
+
+
+def test_compose_clears_ghost_ink_in_column_zero() -> None:
+    """The clear pass covers the whole strip, not only from ``field`` on."""
+    job = _job(source="AB A", parts=[{"text": "AB"}], start=8)
+    clean = _image("AB A")
+    font = harvest(job, clean, width=WIDTH, height=HEIGHT)
+    dirty = bytearray(clean)
+    dirty[3 * WIDTH] = WHITE
+    out, _end = compose(font, job, dirty, width=WIDTH, height=HEIGHT)
+    assert out[3 * WIDTH] == FIELD
+
+
+
 def test_manifest_defaults_reach_the_job() -> None:
     data = {
         "start": 7, "space": 4, "limit": "0x2000", "ink": [15, 9],

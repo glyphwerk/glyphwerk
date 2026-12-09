@@ -221,7 +221,7 @@ def compose(font: StripFont, job: RibbonJob, pixels: bytes | bytearray, *,
     """Paint the German pieces left to right; ``keep`` copies a pixel span."""
     out = bytearray(pixels)
     for y in range(height):
-        for x in range(job.field, width):
+        for x in range(width):
             if _ink(job, out[y * width + x]):
                 out[y * width + x] = job.field
 
@@ -304,8 +304,12 @@ def apply(rom: bytes, jobs: list[RibbonJob]) -> tuple[bytes, list[RibbonReport]]
         self_check(font, job, pixels, out, end, width=width, height=height)
 
         blob = compress_lz77(encode_tiles(out, 4, tiles, 1))
-        limit = None if job.limit is None else job.limit - job.sheet
-        if limit is not None and len(blob) > limit:
+        # Without an explicit limit the slot is the space the stored stream
+        # occupies: writing past it would overwrite the next asset, and the
+        # round-trip check below only reads the ribbon itself.
+        _, stored = decompress_lz77(patched, job.sheet)
+        limit = stored if job.limit is None else job.limit - job.sheet
+        if len(blob) > limit:
             raise ValueError(f"{job.name}: compressed {len(blob)} bytes do not fit "
                              f"the {limit}-byte slot")
         patched[job.sheet:job.sheet + len(blob)] = blob
@@ -343,12 +347,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.out_rom:
         parser.error("--out-rom is required unless --check is used")
     patched, reports = apply(args.rom.read_bytes(), jobs)
-    args.out_rom.write_bytes(patched)
+    from glyphwerk.cli import _out
+
+    _out(args.out_rom).write_bytes(patched)
     for report in reports:
         print(f"{report.name}: {report.compressed}/{report.limit} compressed bytes, "
               f"german ends at {report.end}/{report.width}")
     if args.report:
-        args.report.write_text(json.dumps(
+        _out(args.report).write_text(json.dumps(
             {"ok": True, "ribbons": [row.row() for row in reports]},
             indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
