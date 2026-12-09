@@ -67,6 +67,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 
 ### Text extraction and new games (#63, #66)
 - `glyphwerk extract` turns pointer-referenced text into a private catalog plus a pointer-site manifest, with strict validation and deduplication. The output stays in your private project (#66, Maria).
+- A script-referenced field prompt directly behind a bytecode operand is extracted as its own message when it starts like a sentence and no longer accepted string covers it. `0x02` is both an operand and the letter `Á`, so the old boundary check dropped such text.
 - `glyphwerk onboard` drafts a planning profile for a ROM hack from structural facts. The report holds only counts, sizes and the input SHA-256; planning profiles cannot patch a ROM (#63, Maria).
 
 ### Languages (#45, #62)

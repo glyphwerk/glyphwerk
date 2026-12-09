@@ -244,6 +244,53 @@ def test_inner_starts_are_skipped_by_default():
     assert inner.inner_starts == 1
 
 
+def test_a_message_right_after_bytecode_is_extracted():
+    """A script operand before a message is not proof of a sentence fragment.
+
+    Hacks often keep field prompts directly behind the operand of the script
+    command that shows them. 0x02 is both an operand and the letter "Á", so the
+    old boundary check dropped the message. An XSE site, a sentence-like start
+    and no longer accepted string covering the target identify it safely.
+    """
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0x02  # operand of a preceding script command
+    _put_string(rom, 0x200, "Sample prompt")
+    rom[0x400] = 0x67  # xse_msgbox
+    _put_pointer(rom, 0x401, 0x200)
+
+    assert extract.has_clean_start(rom, 0x200) is False
+    result = extract.extract_rom(rom)
+    assert [entry["source"] for entry in result.catalog["entries"]] == ["Sample prompt"]
+    assert result.inner_starts == 1
+    assert result.rejected_boundary == 0
+
+
+def test_an_xse_pointer_into_a_sentence_tail_is_still_rejected():
+    """The longer message may have no pointer of its own and still cover the tail."""
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Say Hello there")
+    rom[0x400] = 0x67  # xse_msgbox
+    _put_pointer(rom, 0x401, 0x204)  # tail "Hello there"
+
+    assert extract.has_clean_start(rom, 0x204) is False
+    result = extract.extract_rom(rom)
+    assert result.catalog["entries"] == []
+    assert result.rejected_boundary == 1
+
+
+def test_a_data_pointer_into_text_is_still_a_boundary_rejection():
+    """Only XSE sites may start behind bytecode; aligned words stay suspicious."""
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0x02
+    _put_string(rom, 0x200, "Sample prompt")
+    _put_pointer(rom, 0x400, 0x200)
+
+    result = extract.extract_rom(rom)
+    assert result.catalog["entries"] == []
+    assert result.rejected_boundary == 1
+
+
 def test_a_plausible_string_over_max_bytes_is_counted_apart_from_noise():
     """A long dialogue must not vanish inside ``rejected_invalid``.
 
