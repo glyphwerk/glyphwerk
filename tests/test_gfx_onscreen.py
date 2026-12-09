@@ -12,6 +12,9 @@ from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
 from glyphwerk.gfx.onscreen import (
     TILE_4BPP,
     TILE_8BPP,
+    ScreenSeen,
+    coverage_across,
+    coverage_summary,
     match_sheet,
     match_tiles,
     rank_streams,
@@ -323,3 +326,69 @@ def test_cli_ranking_prints_the_matches_without_a_report(tmp_path, capsys) -> No
     payload = json.loads(capsys.readouterr().out)
     assert payload["top"][0]["offset"] == "0x0000200"
     assert payload["top"][0]["hits"] == 2
+
+
+def test_coverage_across_counts_the_screens_a_sheet_appeared_on() -> None:
+    sheet = tile(seed=1) + tile(seed=2) + tile(seed=3) + tile(seed=4)
+    rom = TinyRom({}).put(0x100, sheet)
+    # Two of three screens hold the sheet completely, the third only half.
+    first = tile(seed=1) + tile(seed=2) + tile(seed=3) + tile(seed=4)
+    second = tile(seed=9) + tile(seed=1) + tile(seed=2) + tile(seed=3) + tile(seed=4)
+    half = tile(seed=1) + tile(seed=2) + tile(seed=50)
+    rows = coverage_across(rom.bytes, [stream(0x100, len(sheet))],
+                           [first, second, half])
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.screens_seen, row.best_hits, row.sheet_tiles) == (2, 4, 4)
+    assert row.best_ratio == 1.0
+    assert "pixels" not in json.dumps(row.as_dict())
+
+
+def test_coverage_across_skips_sheets_without_useful_tiles() -> None:
+    rom = TinyRom({}).put(0x100, tile(0) + tile(3))
+    rows = coverage_across(rom.bytes, [stream(0x100, 64)], [tile(seed=1)])
+    assert rows == []
+
+
+def test_coverage_summary_splits_seen_from_never_seen() -> None:
+    rows = [
+        ScreenSeen(offset=0x100, sheet_tiles=4, best_hits=4, best_ratio=1.0, screens_seen=2),
+        ScreenSeen(offset=0x200, sheet_tiles=4, best_hits=3, best_ratio=0.75, screens_seen=0),
+    ]
+    summary = coverage_summary(rows, screened=10)
+    assert summary == {"screened_streams": 10, "streams_with_tiles": 2,
+                       "seen_on_a_screen": 1, "seen_fully": 1, "never_seen": 1}
+
+
+def test_cli_screens_reads_a_directory_of_dumps(tmp_path, capsys) -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(TinyRom({}).put(0x200, sheet).bytes)
+    dumps = tmp_path / "dumps"
+    dumps.mkdir()
+    (dumps / "overworld_VRAM.bin").write_bytes(sheet)
+    (dumps / "menu_VRAM.bin").write_bytes(tile(seed=7))
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"assets": [
+        {"offset": 0x200, "unpacked_bytes": len(sheet), "compressed_bytes": 8,
+         "pointer_sites": 1},
+    ]}), encoding="utf-8")
+    assert main(["gfx", "screens", "--rom", str(rom_path), "--dump", str(dumps),
+                 "--inventory", str(inventory)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["screens"] == ["menu_VRAM.bin", "overworld_VRAM.bin"]
+    assert payload["screened_streams"] == 1
+    assert payload["seen_on_a_screen"] == 1
+    assert payload["top"][0]["screens_seen"] == 1
+
+
+def test_cli_screens_refuses_a_summary_only_inventory(tmp_path, capsys) -> None:
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(TinyRom({}).bytes)
+    dump = tmp_path / "state_VRAM.bin"
+    dump.write_bytes(tile(seed=1))
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"top_by_pointer_sites": []}), encoding="utf-8")
+    assert main(["gfx", "screens", "--rom", str(rom_path), "--dump", str(dump),
+                 "--inventory", str(inventory)]) == 2
+    assert "no 'assets' list" in capsys.readouterr().err

@@ -980,6 +980,56 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
                 encoding="utf-8", newline="\n")
         return 0 if payload["ok"] else 1
 
+    if args.action == "screens":
+        from glyphwerk.gfx.inventory import Stream, scan
+        from glyphwerk.gfx.onscreen import coverage_across, coverage_summary
+
+        rom_bytes = Path(args.rom).read_bytes()
+        if not args.dump:
+            raise ValueError("screens needs at least one --dump (a dump file or a directory)")
+        dumps: list[Path] = []
+        for item in args.dump:
+            path = Path(item)
+            if path.is_dir():
+                dumps.extend(sorted(path.glob("*_VRAM.bin")))
+            else:
+                dumps.append(path)
+        if not dumps:
+            raise ValueError("no *_VRAM.bin dump found in " + ", ".join(args.dump))
+        if args.inventory:
+            inventory = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+            if "assets" not in inventory:
+                raise ValueError(
+                    f"{args.inventory} has no 'assets' list: it holds only the busiest streams, "
+                    "so a coverage count would claim to screen the ROM while seeing a fraction of it. "
+                    "Write the report with 'gfx inventory --assets'")
+            streams = [
+                Stream(offset=int(str(row["offset"]), 0), unpacked_bytes=row["unpacked_bytes"],
+                       compressed_bytes=row.get("compressed_bytes", 0),
+                       pointer_sites=row.get("pointer_sites", 0))
+                for row in inventory["assets"]
+            ]
+        else:
+            streams = scan(rom_bytes)
+        tile_size = args.tile_size or 32
+        screen_bytes = [Path(path).read_bytes() for path in dumps]
+        rows = coverage_across(rom_bytes, streams, screen_bytes, size=tile_size,
+                               min_ratio=args.min_ratio or 0.9)
+        summary = coverage_summary(rows, screened=len(streams))
+        payload = {
+            "ok": summary["seen_on_a_screen"] > 0,
+            "screens": [path.name for path in dumps],
+            "min_ratio": args.min_ratio or 0.9,
+            **summary,
+            "top": [row.as_dict() for row in rows[:args.top]],
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+        if args.report:
+            Path(args.report).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8", newline="\n")
+        return 0 if payload["ok"] else 1
+
     if args.action == "stripfont":
         from glyphwerk.gfx.stripfont import Strip, build_font, render
 
@@ -1375,7 +1425,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
                                        "stripfont", "stripfont-batch", "stripfont-scan",
                                        "harvest-glyphs", "font-lint", "obj-frames",
-                                       "inventory", "on-screen"])
+                                       "inventory", "on-screen", "screens"])
     pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
@@ -1434,6 +1484,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="obj-frames: biggest tables to list; inventory: busiest streams to list (default 10); "
                          "on-screen: best matches to report (default 10)")
     pg.add_argument("--vram", help="on-screen: raw VRAM dump (mgba_vramdump writes <prefix>_VRAM.bin)")
+    pg.add_argument("--dump", action="append", default=[],
+                    help="screens: a VRAM dump or a directory of *_VRAM.bin dumps; repeatable")
     pg.add_argument("--sheet", help="on-screen: one LZ77 offset to prove on screen (hex or dec)")
     pg.add_argument("--inventory", help="on-screen: inventory JSON to rank instead of scanning the ROM")
     pg.add_argument("--pointer", action="store_true",
@@ -1606,7 +1658,8 @@ def main(argv: list[str] | None = None) -> int:
                   "font-lint": ["rom", "table_offset", "codepoints"],
                   "obj-frames": ["rom"],
                   "inventory": ["rom"],
-                  "on-screen": ["rom", "vram"]}[args.action]
+                  "on-screen": ["rom", "vram"],
+                  "screens": ["rom"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":

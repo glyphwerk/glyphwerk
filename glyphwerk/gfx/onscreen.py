@@ -147,3 +147,92 @@ def rank_streams(
             bpp=best_bpp,
         ))
     return sorted(ranked, key=lambda m: (m.hits, m.ratio), reverse=True)
+
+
+@dataclass(frozen=True)
+class ScreenSeen:
+    """How far one referenced sheet got across a set of real screens."""
+
+    offset: int
+    sheet_tiles: int
+    best_hits: int
+    best_ratio: float
+    screens_seen: int
+    unpacked_bytes: int = 0
+    pointer_sites: int = 0
+
+    def as_dict(self) -> dict:
+        return {
+            "offset": f"0x{self.offset:07X}",
+            "best_hits": self.best_hits,
+            "sheet_tiles": self.sheet_tiles,
+            "best_ratio": round(self.best_ratio, 4),
+            "screens_seen": self.screens_seen,
+            "unpacked_bytes": self.unpacked_bytes,
+            "pointer_sites": self.pointer_sites,
+        }
+
+
+def coverage_across(
+    rom: bytes,
+    streams: Sequence[Stream],
+    screens: Sequence[bytes],
+    *,
+    size: int = TILE_4BPP,
+    min_ratio: float = 0.9,
+    min_tiles: int = 1,
+) -> list[ScreenSeen]:
+    """Count, per referenced sheet, on how many real screens it was present.
+
+    One VRAM dump answers "is this sheet loaded right now"; a set of dumps
+    answers "was this sheet ever loaded", which is the question a coverage
+    claim needs. A sheet counts for a screen when at least ``min_ratio`` of its
+    useful tiles are in that screen's VRAM - a 560-tile tileset never sits
+    completely in 798 tile slots, so a full match would hide it.
+
+    Only whole tiles are compared, so the result stays a presence proof and
+    never a copy of the artwork.
+    """
+    if not 0.0 < min_ratio <= 1.0:
+        raise ValueError("min_ratio must be in (0, 1]")
+    if not screens:
+        raise ValueError("coverage needs at least one screen")
+    screen_tiles = [useful_tiles(vram, size=size) for vram in screens]
+    rows: list[ScreenSeen] = []
+    for stream in streams:
+        try:
+            unpacked, _ = decompress_lz77(rom, stream.offset)
+        except (IndexError, ValueError):
+            continue
+        sheet = useful_tiles(unpacked, size=size)
+        if len(sheet) < min_tiles:
+            continue
+        best_hits, seen = 0, 0
+        for tiles in screen_tiles:
+            hits = len(sheet & tiles)
+            best_hits = max(best_hits, hits)
+            if hits / len(sheet) >= min_ratio:
+                seen += 1
+        rows.append(ScreenSeen(
+            offset=stream.offset,
+            sheet_tiles=len(sheet),
+            best_hits=best_hits,
+            best_ratio=best_hits / len(sheet),
+            screens_seen=seen,
+            unpacked_bytes=stream.unpacked_bytes,
+            pointer_sites=stream.pointer_sites,
+        ))
+    return sorted(rows, key=lambda r: (r.screens_seen, r.best_ratio, r.best_hits),
+                  reverse=True)
+
+
+def coverage_summary(rows: Sequence[ScreenSeen], *, screened: int) -> dict:
+    """Counts for a coverage claim: screened streams, seen sheets, gaps."""
+    seen = [row for row in rows if row.screens_seen]
+    return {
+        "screened_streams": screened,
+        "streams_with_tiles": len(rows),
+        "seen_on_a_screen": len(seen),
+        "seen_fully": sum(1 for row in seen if row.best_ratio >= 1.0),
+        "never_seen": len(rows) - len(seen),
+    }

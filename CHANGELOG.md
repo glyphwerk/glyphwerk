@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### `gfx screens`: which referenced sheets were ever on a screen
+- New `glyphwerk gfx screens` runs the on-screen tile comparison over a set of VRAM dumps (`--dump` repeatable, file or directory) instead of one, and reports coverage counts: `screened_streams`, `streams_with_tiles`, `seen_on_a_screen`, `seen_fully`, `never_seen`, plus the screens by name and the best rows. A sheet counts for a screen when `--min-ratio` (default `0.9`) of its useful tiles are present, because a 560-tile tileset never fits completely into the 798 available tile slots.
+- `--inventory` needs the full `assets` list, exactly like `on-screen`: counting coverage from the ten-row summary would claim a ROM-wide result while seeing a fraction of the ROM. Reports offsets and counts only.
+- Measured on Radical Red 4.1 with eight dumps (overworld, battle, party list, party actions, item pocket, key-items pocket, Poké Ball pocket, Pokédex): 15 of 9,998 sheets with tiles on at least one screen, 14 of them completely; 9,983 never seen, which is expected because VRAM only holds one screen's worth of tiles.
+
 ### `gfx on-screen`: prove a sheet is loaded
 - New `glyphwerk gfx on-screen` compares a decoded sheet with a VRAM dump and counts how many of its non-flat tiles are present. Used as the machine-checked half of "this label was seen on a real screen": `--sheet` gates one stream (optionally with `--min-ratio`), `--inventory` ranks every referenced stream, and `--sheet-bytes` reads the few uncompressed sheets that have no LZ77 header. Reports offsets and counts only, never pixels. On a Pewter City dump the top hit is the map tileset (519 of 560 tiles); a short cable-club dialog cannot fake a match because blank and flat tiles are ignored.
 - One-sheet mode needs two matching tiles by default: a single non-flat tile occurs on any busy screen by accident. `--min-hits 1` lowers the bar for a genuinely one-tile sheet. `--tile-size 64` compares 8bpp tiles. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` are refused without `--sheet`, and the ranking now prints the same `top` list it writes into `--report` instead of dropping it.

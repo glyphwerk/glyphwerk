@@ -237,6 +237,22 @@ Only *useful* tiles count: blank tiles and single flat colours are on every scre
 
 The report names offsets, hit counts and ratios only - no pixels, so it can be attached to a public progress report. A high count is the machine-checked half of "this label may enter the manifest"; the other half is a 1:1 render of the loaded sheet, read by OCR.
 
+## 7. Coverage: which sheets were ever on a screen
+
+One dump answers "is this sheet loaded right now". `gfx screens` answers the coverage question instead, over a whole set of dumps:
+
+```
+# every *_VRAM.bin in the directory counts as one screen
+glyphwerk gfx screens --rom game.gba --dump dumps/ \
+    --inventory inventory.json --min-ratio 0.9 --top 10 --report screens.json
+```
+
+A sheet counts for a screen when at least `--min-ratio` (default `0.9`) of its useful tiles are in that screen's VRAM - a 560-tile tileset never fits completely into 798 tile slots, so demanding a full match would hide exactly the sheets that matter. `--dump` is repeatable and takes either a file or a directory of `*_VRAM.bin` files; `--inventory` needs the same `assets` list as `on-screen` and is refused otherwise.
+
+The report separates what a coverage claim needs: `screened_streams`, `streams_with_tiles`, `seen_on_a_screen`, `seen_fully` and `never_seen`, plus the screens by file name and the best rows. Counts and offsets only, no pixels.
+
+Example from Radical Red 4.1 with eight dumps (overworld, battle, party list, party actions, item pocket, key-items pocket, Poké Ball pocket, Pokédex): 15 of 9,998 sheets with tiles appear on at least one screen, 14 of them completely. The large remainder is expected and is not a defect: VRAM holds 798 tiles at a time, so most of the 10,010 referenced streams belong to maps, trainers and menus that were never visited. The number is honest in both directions - it grows when more screens are sampled and it never claims a sheet was seen that nobody loaded.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.
