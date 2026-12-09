@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### CI: the browser self-tests run on every push
+- `web/review/review.test.mjs` and `web/detection.test.mjs` are pure Node self-tests for the review workshop and the ROM detector, but nothing ran them. A `web-selftests` job now does, so a change to the workshop page or the detector turns a check red instead of shipping silently.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
