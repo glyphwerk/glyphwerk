@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Strings that share a suffix
+- The game sometimes reuses the tail of a longer message as a message of its own (`…
+  reserved by` inside `All Rights Reserved by …`). Writing both where they are overwrites one
+  copy, so an entry whose copy starts inside another changed copy is now always relocated and
+  counted as `shared_suffix_entries`. The relocation phase treats it as needing a copy even when
+  the German text is shorter, and the interior-reference check only counts copies whose pointer
+  sites were really retargeted (a copy that kept the source text is still an interior reference).
+  Tests cover the nested start, the shorter translated suffix and the pointer reader.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
