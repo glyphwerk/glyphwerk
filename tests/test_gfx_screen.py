@@ -26,6 +26,7 @@ from glyphwerk.gfx.screen import (
     load_jobs_from_dict,
     merge,
     render_line,
+    replay,
 )
 
 SIZE = 256
@@ -423,3 +424,44 @@ def test_the_cli_refuses_a_screen_run_without_an_output_rom(tmp_path) -> None:
     with pytest.raises(SystemExit):
         main(["gfx", "screen", "--rom", str(tmp_path / "rom.gba"),
               "--job", str(tmp_path / "job.json")])
+
+
+def test_a_short_band_ignores_the_next_lines_ascenders() -> None:
+    """A 12-row band is one text line; the next line starts 16 rows lower."""
+    pixels = _blank_pixels()
+    for dy in range(12):
+        pixels[(8 + dy) * SIZE + 8] = GREY
+    for dy in range(12, 16):          # ascenders of the line 16 rows below
+        pixels[(8 + dy) * SIZE + 24] = GREY
+    assert core_runs(pixels, SIZE, 8, GREY, 12) == [(8, 9)]
+    assert core_runs(pixels, SIZE, 8, GREY, 16) == [(8, 9), (24, 25)]
+    glyphs, _measured = harvest([Line(8, "A", "A", GREY, GREY_SHADOW)],
+                                pixels, height=12, field=BACKGROUND)
+    assert len(glyphs["A"]) == 12 and glyphs["A"][0][0] == "1"
+
+
+def test_a_clipped_last_shadow_is_one_art_per_letter() -> None:
+    """The line's last letter loses its shadow column; it is still that letter."""
+    pixels = _blank_pixels()
+    _draw(pixels, 8, "A", GREY, GREY_SHADOW)
+    second = _draw(pixels, 24, "A", GREY, GREY_SHADOW)
+    clip = second - 1                 # the shadow column of the last A
+    for dy in range(16):
+        if pixels[(24 + dy) * SIZE + clip] == GREY_SHADOW:
+            pixels[(24 + dy) * SIZE + clip] = BACKGROUND
+    full = Line(8, "A", "A", GREY, GREY_SHADOW)
+    clipped = Line(24, "A", "A", GREY, GREY_SHADOW)
+    forward, measured = harvest([full, clipped], pixels, field=BACKGROUND)
+    backward, _ = harvest([clipped, full], pixels, field=BACKGROUND)
+    assert forward["A"] == LETTERS["A"] == backward["A"]
+    replay(forward, measured, pixels, field=BACKGROUND)
+
+
+def test_a_shadow_difference_inside_the_art_is_still_refused() -> None:
+    """Only the trailing column is clipping; a real shape difference stops."""
+    pixels = _blank_pixels()
+    _draw(pixels, 8, "A", GREY, GREY_SHADOW)
+    _draw(pixels, 24, "B", GREY, GREY_SHADOW)
+    with pytest.raises(ValueError, match="two arts"):
+        harvest([Line(8, "A", "A", GREY, GREY_SHADOW),
+                 Line(24, "A", "A", GREY, GREY_SHADOW)], pixels, field=BACKGROUND)

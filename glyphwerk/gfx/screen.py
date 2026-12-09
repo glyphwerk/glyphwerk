@@ -47,10 +47,15 @@ TILE_BYTES = 32
 GBA_BASE = 0x08000000
 DEFAULT_SIZE = 256
 DEFAULT_PER_ROW = 16
+# A text line is about 12 rows tall (ascender to descender) while the next line
+# starts 16 rows lower. Reading a whole lead picks up the next line's ascenders
+# and splits words into bogus ink runs, so a job states its own band height.
+DEFAULT_HEIGHT = 16
 MAX_TILES = 0x3FF  # 10 bits; bit 10 is the x-flip
 DEFAULT_SPACE = 6
 DEFAULT_START = 8
 DEFAULT_GAP = 1
+DEFAULT_BACKGROUND = 1
 
 
 def _offset(value: int | str) -> int:
@@ -121,6 +126,7 @@ class ScreenJob:
     space: int = DEFAULT_SPACE
     start: int = DEFAULT_START
     gap: int = DEFAULT_GAP
+    height: int = DEFAULT_HEIGHT
     box: tuple[int, int] | None = None
     relocate: bool = False
     source_sha256: str | None = None
@@ -137,6 +143,9 @@ class ScreenJob:
         if not lines:
             raise ValueError(f"{where}: no lines")
         box = merged.get("box")
+        height = int(merged.get("height", DEFAULT_HEIGHT))
+        if not 1 <= height <= DEFAULT_PER_ROW:
+            raise ValueError(f"{where}: height must be 1..{DEFAULT_PER_ROW}, got {height}")
         return cls(
             name=str(merged["name"]), sheet=_offset(merged["sheet"]),
             map=_offset(merged["map"]), lines=lines,
@@ -146,6 +155,7 @@ class ScreenJob:
             space=int(merged.get("space", DEFAULT_SPACE)),
             start=int(merged.get("start", DEFAULT_START)),
             gap=int(merged.get("gap", DEFAULT_GAP)),
+            height=height,
             box=tuple(box) if box else None,
             relocate=bool(merged.get("relocate", False)),
             source_sha256=merged.get("source_sha256"),
@@ -154,7 +164,7 @@ class ScreenJob:
 
 def load_jobs_from_dict(data: dict, name: str = "jobs") -> tuple[dict, list[ScreenJob]]:
     defaults = {key: data[key] for key in
-                ("background", "space", "start", "gap", "box", "source_sha256")
+                ("background", "space", "start", "gap", "height", "box", "source_sha256")
                 if key in data}
     jobs = []
     for index, row in enumerate(data.get("jobs", [])):
@@ -227,6 +237,34 @@ def _normalised(value: int, core: int, edge: int) -> str:
     return "."
 
 
+def _shadow_only(previous: tuple[str, ...], art: tuple[str, ...]) -> bool:
+    """True when two arts differ only in their right drop-shadow column.
+
+    A letter's column to the right is its one-pixel drop shadow. Letters set
+    tight end their ink run before that column, and a line's last letter has it
+    clipped by the game, so the same letter is harvested with and without the
+    shadow. Any difference left of that column is a different shape.
+    """
+    if len(previous) != len(art) or len(previous[0]) != len(art[0]):
+        return False
+    width = len(previous[0])
+    return all(previous[dy][dx] == art[dy][dx]
+               for dy in range(len(previous)) for dx in range(width - 1))
+
+
+def _with_more_shadow(previous: tuple[str, ...], art: tuple[str, ...]) -> tuple[str, ...]:
+    """Keep the art whose shadow column is complete, independent of order.
+
+    Which screen is measured first must not decide the font: the fullest
+    shadow column wins, and a tie is broken by the column itself so two runs
+    with the same screens always agree.
+    """
+    def rank(item: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
+        column = tuple(row[-1] for row in item)
+        return (column.count("2"), column)
+    return art if rank(art) > rank(previous) else previous
+
+
 def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             size: int = DEFAULT_SIZE, height: int = 16,
             field: int | None = None) -> tuple[dict, list]:
@@ -265,6 +303,9 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
                                 for dx in range(width)) for dy in range(height))
             previous = glyphs.get(char)
             if previous is not None and previous != art:
+                if char != "." and _shadow_only(previous, art):
+                    glyphs[char] = _with_more_shadow(previous, art)
+                    continue
                 if char != ".":
                     raise ValueError(f"letter {char!r} has two arts "
                                      f"({line.top}, {start})")
@@ -294,6 +335,9 @@ def merge(glyphs: dict[str, tuple[str, ...]],
         if char in (".", ".final"):
             continue
         if char in glyphs and glyphs[char] != art:
+            if _shadow_only(glyphs[char], art):
+                glyphs[char] = _with_more_shadow(glyphs[char], art)
+                continue
             raise ValueError(f"letter {char!r} differs between the measured screens")
         glyphs.setdefault(char, art)
     if periods:
@@ -313,7 +357,8 @@ def advances(glyphs: dict[str, tuple[str, ...]], gap: int = DEFAULT_GAP) -> dict
 
 
 def replay(glyphs: dict[str, tuple[str, ...]], measured, pixels: bytes | bytearray, *,
-           size: int = DEFAULT_SIZE, height: int = 16) -> None:
+           size: int = DEFAULT_SIZE, height: int = 16,
+           field: int = DEFAULT_BACKGROUND) -> None:
     """Prove that the harvested art at the measured positions is the source."""
     for line, runs, letters in measured:
         for i, (start, _end) in enumerate(runs):
@@ -321,14 +366,22 @@ def replay(glyphs: dict[str, tuple[str, ...]], measured, pixels: bytes | bytearr
             final = char == "." and i + 1 == len(letters) and line.text.endswith(".") \
                 and not line.text.endswith("...")
             art = glyphs[".final" if final and ".final" in glyphs else char]
+            last = i + 1 == len(letters)
+            width = len(art[0])
             for dy, row in enumerate(art):
                 for dx, cell in enumerate(row):
                     if cell == ".":
                         continue
                     value = pixels[(line.top + dy) * size + start + dx]
-                    if value != (line.core if cell == "1" else line.edge):
-                        raise ValueError(f"replay differs at {char!r} "
-                                         f"x={start + dx} y={line.top + dy}")
+                    if value == (line.core if cell == "1" else line.edge):
+                        continue
+                    # The shadow column of a line's last letter is clipped by the
+                    # game when the line runs into the box edge; the harvested art
+                    # keeps the shadow, the screen does not show it.
+                    if last and dx == width - 1 and value == field:
+                        continue
+                    raise ValueError(f"replay differs at {char!r} "
+                                     f"x={start + dx} y={line.top + dy}")
 
 
 def clear_line(pixels: bytearray, line: Line, *, size: int = DEFAULT_SIZE,
@@ -509,8 +562,10 @@ def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
         pixels, stored, map_stored = decode_screen(patched, job.sheet, job.map,
                                                    per_row=per_row, size=size)
         _verify_screen(pixels, job)
-        found, measured = harvest(job.lines, pixels, size=size, field=job.background)
-        replay(found, measured, pixels, size=size)
+        found, measured = harvest(job.lines, pixels, size=size, height=job.height,
+                                  field=job.background)
+        replay(found, measured, pixels, size=size, height=job.height,
+               field=job.background)
         merge(glyphs, found)
         composed.append((job, pixels, stored, map_stored, found, {}))
     gaps = {job.gap for job in jobs}
@@ -524,9 +579,9 @@ def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
         line_rows = []
         for line in job.lines:
             clear_line(pixels, line, size=size, start=job.start, box=job.box,
-                       background=job.background)
+                       background=job.background, height=job.height)
             end = render_line(glyphs, adv, pixels, line, line.new_text, size=size,
-                              start=job.start, space=job.space)
+                              start=job.start, space=job.space, height=job.height)
             left, right = job.box or (job.start, size)
             if end > right:
                 raise ValueError(f"{job.name}/{line.new_text!r} ends at {end}, box ends at {right}")
@@ -592,8 +647,10 @@ def main(argv: list[str] | None = None) -> int:
                 _expect_pointer(rom, site, job.map)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
             _verify_screen(pixels, job)
-            found, measured = harvest(job.lines, pixels, field=job.background)
-            replay(found, measured, pixels)
+            found, measured = harvest(job.lines, pixels, height=job.height,
+                                      field=job.background)
+            replay(found, measured, pixels, height=job.height,
+                   field=job.background)
             merge(glyphs, found)
         print(f"{len(glyphs)} arts, {len(jobs)} screen(s), {sum(len(j.lines) for j in jobs)} lines")
         return 0
