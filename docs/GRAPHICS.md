@@ -86,6 +86,22 @@ glyphwerk gfx label --png bag_caption.png --font-sheet font_sheet.png --cell 16x
 
 Then `gfx import` as above. A caption change becomes three commands, with no drawing.
 
+### Whole-screen baked text
+
+A whole background is two LZ77 streams: one tile block and one 32x32 tilemap.
+`glyphwerk gfx screen` (module `glyphwerk.gfx.screen`) decodes both, measures
+each line against its English text, replays the harvested alphabet, and
+recomposes only the cells whose 8x8 pattern changed. The job pins the decoded
+256x256 image by SHA-256, so a different English screen is refused instead of
+repainted blindly.
+
+A stream that grows only moves when the job sets `relocate: true` **and** lists
+the pointer sites in `sheet_pointers` / `map_pointers`. Exactly those words are
+rewritten; an aligned word outside the list that still points at the old block
+fails the build by name. The report's `rewritten` field names the sites. Tile
+indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
+silently turn a tile into a mirrored one.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`). No game graphics are in the repository.

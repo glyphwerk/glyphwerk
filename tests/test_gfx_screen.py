@@ -12,6 +12,7 @@ import pytest
 
 from glyphwerk.gfx.lz77 import compress_lz77
 from glyphwerk.gfx.screen import (
+    TILE_BYTES,
     Line,
     ScreenJob,
     _expect_pointer,
@@ -116,11 +117,12 @@ def _rom(images: list[bytearray], *, size: int = 0x40000) -> tuple[bytearray, li
 
 
 def _job(name: str, sheet: int, map_offset: int, lines: list[Line], *,
-         sheet_site: int, map_site: int, gap: int = 1) -> ScreenJob:
+         sheet_site: int, map_site: int, gap: int = 1,
+         relocate: bool = False) -> ScreenJob:
     return ScreenJob(name, sheet, map_offset, tuple(lines),
                      sheet_pointers=(sheet_site,), map_pointers=(map_site,),
                      background=BACKGROUND, space=6, start=8, gap=gap,
-                     box=(8, 232))
+                     box=(8, 232), relocate=relocate)
 
 
 def _lines() -> list[Line]:
@@ -200,9 +202,9 @@ def test_apply_repaints_relocates_and_round_trips() -> None:
     images = [_image(), _image()]
     rom, meta = _rom(images)
     jobs = [_job("warn", meta[0][0], meta[0][1], _lines(), sheet_site=meta[0][2],
-                 map_site=meta[0][3]),
+                 map_site=meta[0][3], relocate=True),
             _job("error", meta[1][0], meta[1][1], _lines(), sheet_site=meta[1][2],
-                 map_site=meta[1][3])]
+                 map_site=meta[1][3], relocate=True)]
     patched, reports = apply(bytes(rom), jobs)
     assert [report.name for report in reports] == ["warn", "error"]
     # The German text is longer than the English placeholder, so at least one
@@ -218,6 +220,9 @@ def test_apply_repaints_relocates_and_round_trips() -> None:
         map_target = target(report.map_place)
         assert int.from_bytes(patched[site:site + 4], "little") == 0x08000000 + sheet_target
         assert int.from_bytes(patched[map_site:map_site + 4], "little") == 0x08000000 + map_target
+        # The report names the sites that were rewritten by the move.
+        assert report.rewritten == {"sheet": [site] if "->" in report.sheet_place else [],
+                                    "map": [map_site] if "->" in report.map_place else []}
         decoded, _stored, _map = decode_screen(patched, sheet_target, map_target)
         # The German line keeps the same number of ink runs as its letters.
         assert len(core_runs(decoded, SIZE, 8, GREY)) == len("B...")
@@ -265,3 +270,43 @@ def test_a_pinned_source_hash_is_enforced() -> None:
                     source_sha256="0" * 64)
     with pytest.raises(ValueError, match="job expects"):
         apply(bytes(rom), [job])
+
+
+def test_growth_without_relocate_is_refused() -> None:
+    """A grown stream must not be moved by accident: the job has to opt in."""
+    rom, meta = _rom([_image()])
+    job = _job("warn", meta[0][0], meta[0][1], _lines(), sheet_site=meta[0][2],
+               map_site=meta[0][3])
+    with pytest.raises(ValueError, match="grows from .* to .*relocate"):
+        apply(bytes(rom), [job])
+
+
+def test_growth_without_listed_pointers_is_refused() -> None:
+    """Relocation without a pointer list would rewrite nothing and orphan the text."""
+    rom, meta = _rom([_image()])
+    job = ScreenJob("warn", meta[0][0], meta[0][1], tuple(_lines()),
+                    background=BACKGROUND, space=6, start=8,
+                    box=(8, 232), relocate=True)
+    with pytest.raises(ValueError, match="lists no sheet_pointers"):
+        apply(bytes(rom), [job])
+
+
+def test_relocation_refuses_a_decoy_word_equal_to_the_old_address() -> None:
+    """A second aligned word on the old block means the inventory is incomplete."""
+    rom, meta = _rom([_image()])
+    sheet, _map_offset, site, map_site = meta[0]
+    decoy = 0x180
+    struct.pack_into("<I", rom, decoy, 0x08000000 + sheet)
+    job = _job("warn", sheet, meta[0][1], _lines(), sheet_site=site,
+               map_site=map_site, relocate=True)
+    with pytest.raises(ValueError, match=f"word at {decoy:#x} also points at"):
+        apply(bytes(rom), [job])
+
+
+def test_compose_tiles_refuses_an_index_that_reaches_the_flip_bit() -> None:
+    """Tile 0x400 would set the x-flip bit instead of a tile index."""
+    pixels = bytearray(SIZE * SIZE)
+    pixels[0] = 1
+    tiles = bytes(0x00 for _ in range(1030 * TILE_BYTES))
+    with pytest.raises(ValueError, match="10-bit"):
+        compose_tiles(pixels, tiles, [0] * 1024, size=SIZE)

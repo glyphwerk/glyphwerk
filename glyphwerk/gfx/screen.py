@@ -47,6 +47,7 @@ TILE_BYTES = 32
 GBA_BASE = 0x08000000
 DEFAULT_SIZE = 256
 DEFAULT_PER_ROW = 16
+MAX_TILES = 0x3FF  # 10 bits; bit 10 is the x-flip
 DEFAULT_SPACE = 6
 DEFAULT_START = 8
 DEFAULT_GAP = 1
@@ -396,6 +397,9 @@ def compose_tiles(pixels: bytes | bytearray, tiles: bytes | bytearray,
             tile = lookup.get(grid)
             if tile is None:
                 tile = count
+                if tile > MAX_TILES:
+                    raise ValueError(f"tile index {tile} does not fit the 10-bit "
+                                     f"tilemap field; the next bit is the x-flip")
                 count += 1
                 lookup[grid] = tile
                 tile_block += _pack_grid(grid, count)
@@ -405,15 +409,39 @@ def compose_tiles(pixels: bytes | bytearray, tiles: bytes | bytearray,
     return bytes(tile_block), new_map, added
 
 
-def _place(rom: bytearray, at_offset: int, blob: bytes, consumed: int) -> tuple[int, str]:
-    """Write ``blob`` in place or into free space; rewrite every pointer to it."""
-    pointer = (GBA_BASE + at_offset).to_bytes(4, "little")
-    sites = [at for at in range(0, len(rom) - 3, 4) if rom[at:at + 4] == pointer]
-    if not sites:
-        raise ValueError(f"no pointer to {at_offset:#x}; run this on the text build")
+def _place(rom: bytearray, at_offset: int, blob: bytes, consumed: int, *,
+           name: str, kind: str, relocate: bool,
+           listed: tuple[int, ...]) -> tuple[int, str, tuple[int, ...]]:
+    """Write ``blob`` in place, or move a grown stream onto its listed pointers.
+
+    A stream only moves when the job says ``relocate: true`` and names the
+    pointer sites; the rewrite set is exactly that list, never a scan. The scan
+    still runs as a guard: an aligned word outside the list that points at the
+    old address means the pointer inventory is incomplete, and rewriting only
+    the listed sites would leave a reader on the abandoned English block.
+    """
     if len(blob) <= consumed:
         rom[at_offset:at_offset + len(blob)] = blob
-        return at_offset, f"{at_offset:#x} in place ({len(blob)}<={consumed})"
+        return at_offset, f"{at_offset:#x} in place ({len(blob)}<={consumed})", ()
+    if not relocate:
+        raise ValueError(f"{name}: {kind} stream grows from {consumed} to "
+                         f"{len(blob)} bytes; set \"relocate\": true and list "
+                         f"its pointer sites")
+    if not listed:
+        raise ValueError(f"{name}: {kind} stream must move, but the job lists "
+                         f"no {kind}_pointers; relocation rewrites only listed sites")
+    pointer = (GBA_BASE + at_offset).to_bytes(4, "little")
+    sites = [at for at in range(0, len(rom) - 3, 4) if rom[at:at + 4] == pointer]
+    for site in listed:
+        if site not in sites:
+            raise ValueError(f"{name}: listed {kind} pointer {site:#x} does not "
+                             f"point at {at_offset:#x}")
+    outside = [site for site in sites if site not in listed]
+    if outside:
+        raise ValueError(f"{name}: the aligned word at {outside[0]:#x} also "
+                         f"points at {at_offset:#x} but is not a listed "
+                         f"{kind} pointer; add it or the reader would keep the "
+                         f"old English block")
     allocator = PoolAllocator(bytes(rom), min_run=len(blob) + 64,
                               reserved_ranges=graphic_lock_ranges(bytes(rom)))
     target = allocator.alloc(len(blob) + 32, align=4) + 16
@@ -421,9 +449,10 @@ def _place(rom: bytearray, at_offset: int, blob: bytes, consumed: int) -> tuple[
         raise ValueError(f"relocation target {target:#x} is outside the ROM")
     rom[target:target + len(blob)] = blob
     new_pointer = (GBA_BASE + target).to_bytes(4, "little")
-    for site in sites:
+    for site in listed:
         rom[site:site + 4] = new_pointer
-    return target, f"{at_offset:#x} -> {target:#x} ({len(blob)}>{consumed}, {len(sites)} pointer)"
+    return (target, f"{at_offset:#x} -> {target:#x} ({len(blob)}>{consumed}, "
+                    f"{len(listed)} pointer)", tuple(listed))
 
 
 @dataclass(frozen=True)
@@ -434,11 +463,13 @@ class ScreenReport:
     map_place: str
     tiles: int
     added: int
+    rewritten: dict[str, list[int]] | None = None
 
     def row(self) -> dict:
         return {"name": self.name, "lines": list(self.lines),
                 "sheet": self.sheet_place, "map": self.map_place,
-                "tiles": self.tiles, "added": self.added}
+                "tiles": self.tiles, "added": self.added,
+                "rewritten": self.rewritten or {"sheet": [], "map": []}}
 
 
 def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
@@ -489,11 +520,17 @@ def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
         tiles, new_map, added = compose_tiles(pixels, raw, entries, size=size)
         packed = compress_lz77(tiles)
         packed_map = compress_lz77(new_map)
-        sheet_target, sheet_place = _place(patched, job.sheet, packed, stored)
-        map_target, map_place = _place(patched, job.map, packed_map, map_stored)
+        sheet_target, sheet_place, sheet_sites = _place(
+            patched, job.sheet, packed, stored, name=job.name, kind="sheet",
+            relocate=job.relocate, listed=job.sheet_pointers)
+        map_target, map_place, map_sites = _place(
+            patched, job.map, packed_map, map_stored, name=job.name, kind="map",
+            relocate=job.relocate, listed=job.map_pointers)
         effective.append((job, sheet_target, map_target))
         reports.append(ScreenReport(job.name, tuple(line_rows), sheet_place, map_place,
-                                    len(tiles) // TILE_BYTES, added))
+                                    len(tiles) // TILE_BYTES, added,
+                                    {"sheet": list(sheet_sites),
+                                     "map": list(map_sites)}))
 
     # Prove the written ROM decodes back to the composed pixels.
     for job, sheet_target, map_target in effective:
