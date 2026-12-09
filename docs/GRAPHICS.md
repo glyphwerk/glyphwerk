@@ -155,9 +155,10 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
   sheet is still addressed where the job expects. Both refuse a wrong ROM or a
   second run.
 - **Fit:** the repainted sheet is recompressed and must fit in its old space.
-  With `relocate` it may move into verified free `FF` space; every aligned
-  pointer to the old offset is rewritten and the old block stays. The report
-  names the new offset. All jobs on one sheet are painted before that sheet is
+  With `relocate` it may move into verified free `FF` space; only the job's
+  listed `pointers` are rewritten, an unlisted aligned word that still
+  addresses the old block fails the job by name, and the old block stays. The
+  report names the new offset and the rewritten sites. All jobs on one sheet are painted before that sheet is
   compressed and placed **once**, so a label that shrinks the stream cannot
   make a later label look too big for a sheet whose final stream still fits.
   A growing sheet names every job that forgot `relocate`.
@@ -195,6 +196,22 @@ hand-written script (`TRAINER CARD`→`TRAINERPASS`, `PRESS START`→`DRÜCKE ST
 `BADGES`→`ORDEN`) reproduce the scripts' ROM byte for byte from three job files,
 including the relocation of the badge sheet that the script used to compute.
 `tests/test_gfx_sheet.py` covers the same paths on generated tiles.
+
+### Whole-screen baked text
+
+A whole background is two LZ77 streams: one tile block and one 32x32 tilemap.
+`python -m glyphwerk.gfx.screen` (not a `glyphwerk gfx` action yet) decodes both, measures
+each line against its English text, replays the harvested alphabet, and
+recomposes only the cells whose 8x8 pattern changed. The job pins the decoded
+256x256 image by SHA-256, so a different English screen is refused instead of
+repainted blindly.
+
+A stream that grows only moves when the job sets `relocate: true` **and** lists
+the pointer sites in `sheet_pointers` / `map_pointers`. Exactly those words are
+rewritten; an aligned word outside the list that still points at the old block
+fails the build by name. The report's `rewritten` field names the sites. Tile
+indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
+silently turn a tile into a mirrored one.
 
 ## Tests
 
