@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Review-Werkstatt: eine volle Demo-Runde
+- The public demo payload carries twelve invented cards instead of four, one per shape the page tells apart: `\n`/`\l` line breaks, `\p` page break, `[left]`/`[right]` and `{#0001}` tags, `{POKEMON}` placeholders, battle lines and a self-wrapped sentence. A round is now visible without a cards payload.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 

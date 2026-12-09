@@ -2,8 +2,8 @@
  "format": "glyphwerk-review-cards/1",
  "catalog_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
  "language": "de",
- "entries": 4,
- "translated": 4,
+ "entries": 12,
+ "translated": 12,
  "skipped": 0,
  "cards": [
   {
@@ -29,6 +29,54 @@
    "category": "Schild",
    "source": "ROUTE 1\\n[left] CITY   [right] FOREST",
    "target": "ROUTE 1\\n[left] STADT   [right] WALD"
+  },
+  {
+   "id": "demo.menu.1",
+   "category": "Menü",
+   "source": "Save the game?\\n[yes]   [no]",
+   "target": "Spiel speichern?\\n[ja]   [nein]"
+  },
+  {
+   "id": "demo.trainer.1",
+   "category": "Trainer",
+   "source": "TRAINER TIM wants to battle!\\nTRAINER TIM sent out {POKEMON}!",
+   "target": "TRAINER TIM will kämpfen!\\nTRAINER TIM schickt {POKEMON} in den Kampf!"
+  },
+  {
+   "id": "demo.move.1",
+   "category": "Attacke",
+   "source": "A strong hit that may\\nmake the target flinch.",
+   "target": "Ein harter Treffer, der das\\nZiel zurückschrecken lässt."
+  },
+  {
+   "id": "demo.level.1",
+   "category": "Level",
+   "source": "{POKEMON} grew to LV. 17!\\n[#0001] learned a new move.",
+   "target": "{POKEMON} erreicht LV. 17!\\n[#0001] erlernt eine neue Attacke."
+  },
+  {
+   "id": "demo.status.1",
+   "category": "Status",
+   "source": "The foe's {POKEMON} is\\lparalysed! It may not move.\\pUse a healing item?",
+   "target": "Das gegnerische {POKEMON}\\list gelähmt! Es setzt vielleicht aus.\\pHeilmittel benutzen?"
+  },
+  {
+   "id": "demo.pc.1",
+   "category": "PC",
+   "source": "Which PC should be used?\\n[withdraw] [deposit]",
+   "target": "Welcher PC soll benutzt werden?\\n[holen] [ablegen]"
+  },
+  {
+   "id": "demo.map.1",
+   "category": "Karte",
+   "source": "CITY MAP\\nYou are here: OLD TOWN",
+   "target": "STADTKARTE\\nDu bist hier: ALTSTADT"
+  },
+  {
+   "id": "demo.wrap.1",
+   "category": "Fließtext",
+   "source": "A long sentence that the game\\lbreaks by itself and keeps\\lgoing for three lines.",
+   "target": "Ein langer Satz, den das Spiel\\lselbst umbricht und über\\ldrei Zeilen weiterführt."
   }
  ]
 }

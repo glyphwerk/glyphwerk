@@ -40,3 +40,9 @@ node web/review/review.test.mjs
 Prüft unter anderem, dass der Payload vor dem Modul steht, dass `</script>`
 aus Kartendaten nicht ausbrechen kann und dass die Demo-Karten das Präfix
 `demo.` tragen. Erfundene Sätze, kein Spieltext.
+
+Die zwölf Demo-Karten decken die Formen ab, die die Seite unterscheiden muss:
+`\n` und `\l` als Zeilenwechsel, `\p` als neue Seite, `[left]`/`[right]` und
+`{#0001}`-Tags, `{POKEMON}`-Platzhalter, kurze Kampfzeilen und ein Satz, den
+das Spiel selbst umbricht. Damit zeigt die Seite eine ganze Runde, ohne dass
+ein Kartenpaket oder eine ROM nötig ist.
