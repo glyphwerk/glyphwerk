@@ -20,7 +20,10 @@ glyphwerk extract game.gba \
 A pointer target is accepted only when all of these hold:
 
 1. A 4-byte aligned word or a known XSE operand holds `0x08000000 + target`.
-2. The byte before the target is not part of another printable character.
+2. No longer accepted string covers the target, and the target is not a cut
+   into a sentence. A hack may keep a field prompt right after a script operand;
+   such a target is accepted when an XSE site points at it, it starts like a
+   sentence (capital letter and a space) and no other message covers it.
 3. The run is valid PCS: known characters and control codes, exact `0xFC`
    argument lengths, and a `0xFF` terminator within `--max-bytes`.
 4. It has at least `--min-letters` letters (default 3).
@@ -35,6 +38,27 @@ glyphwerk extract game.gba --out private/catalog.json --min-offset 0x100000
 
 `--min-offset` and `--max-offset` restrict targets when a ROM keeps code and
 data in separate regions. Offsets accept decimal or `0x` notation.
+
+### Strings that are longer than `--max-bytes`
+
+`--max-bytes` (default 512) is a window, not a judgement about the text. When
+the window ends before the `0xFF` terminator while every byte so far was a
+plausible character, the summary reports it as `rejected_too_long` instead of
+just adding it to `rejected_invalid`. That number is the one to look at when a
+screen still shows English: raise the window and rerun.
+
+```bash
+glyphwerk extract game.gba --out private/catalog.json \
+  --min-offset 0x100000 --budget slot --max-bytes 1024
+```
+
+The Radical Red catalog needed exactly this: six pointer-referenced dialogues
+measured 543 to 743 bytes, including the Union Room tour that a player sees on
+the second floor of every Pokémon Center. They were not binary noise; the
+default window was simply smaller than the text.
+
+`rejected_too_long` is a subset of `rejected_invalid`, so both numbers stay
+comparable with older reports.
 
 ### Budgets: source bytes or table slots
 

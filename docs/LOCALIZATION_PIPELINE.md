@@ -102,9 +102,13 @@ The policy is **in-place first, relocate only what grew**:
 | Target encodes to the same length or shorter than its source | Written at every pointer-derived copy, padded with `0xFF` inside the string's **own** source footprint. |
 | Target is longer | One shared stream per catalog entry is allocated in a free ROM region; every safe pointer site of every copy is retargeted to it. |
 | Copy bytes differ from the catalog `source` | The build stops with a problem instead of overwriting a neighbour. |
-| Pointer site is in the ROM header, a detected table-base literal or an LZ77 graphic block | The site is skipped and counted (`relocated_sites_skipped`); a grown entry with no safe site is an error. |
+| The free-space pool cannot fit a grown entry | The entry becomes a problem (`<id>: no free space for N bytes`) and is listed in `no_space_entries`. The build goes on with the other entries, so one run shows every entry that needs space; no ROM is written, the report is. |
+| A retargeted pointer lands outside the pools found at the start, or on bytes that were not `0xFF` in the base ROM | The `pool_targets` gate reports it (`outside_pool`, `not_free`). `glyphwerk.gates.pool_targets` can also check builds made with other tools: pass the changed sites (`changed_pointer_sites` finds aligned ones) and the declared pools; reviewed exceptions that no longer match are findings too. |
+| Pointer site is in the ROM header, a detected table-base literal or an LZ77 graphic block | The site is skipped and listed per entry with its reason (`relocations.<id>.skipped`: `header`, `table_base`, `gfx`, `stale`); a grown entry with no safe site is an error. |
+| A skipped site is still read by the game (`header`, `table_base`) | It keeps pointing at the old copy, which still holds the source text. It is listed in `missing_relocations` (entry, site, reason, copy). With `--strict-relocations` each one is a problem; use that switch for release builds. Words inside LZ77 graphics are not readers and are not listed. |
+| Another ROM word points *into* a changed string (not at its first byte) | Listed in `interior_references` and a problem, because that reader would get a cut or untranslated tail. This covers in-place copies and copies left behind by a relocation. Review a proven incidental byte pattern as `data` with `--pointer-review review.json` (format as in [`GUARDED_RELEASE.md`](GUARDED_RELEASE.md)); real readers (`script`, `table`, `literal`) and unreviewed words keep blocking, and a review that no longer matches is a problem. |
 
-Manifest budgets such as `max_bytes` or `inplace_budget` are **not** trusted for writes: for merged duplicate strings they can come from a larger copy and reach into the next string. Only the encoded source length is used. Every changed entry is read back byte for byte afterwards, and `gfx_pointers` and `rom_header` run as binary gates.
+Manifest budgets such as `max_bytes` or `inplace_budget` are **not** trusted for writes: for merged duplicate strings they can come from a larger copy and reach into the next string. Only the encoded source length is used. Every changed entry is read back byte for byte afterwards, and `gfx_pointers`, `rom_header` and `pool_targets` run as binary gates.
 
 The report is deterministic JSON: input/output SHA-256, per-category counts, allocator bytes, relocation destinations, skipped sites, table-base findings and the problem list. Two builds from the same input produce the same output hash.
 
@@ -123,11 +127,18 @@ glyphwerk l10n width \
 | --- | --- |
 | `--window NAME` | Window for entries without a `window` field. An entry's own window still wins. |
 | `--limit-px N` | Overrides the usable width for every entry, for calibrating a box against a screenshot. |
+| `--max-lines N` | Overrides the line limit for every entry, for calibrating a box against a screenshot. |
 | `--exclude-category NAME` | Skips a category (repeatable), for example untranslated binary text. |
 | `--worst N` | How many of the widest entries the report lists (default 25). |
 | `--strict` | Exit 1 when any line is too wide, a window is unknown or a character is unencodable. |
 
-The JSON report groups overflows by category and lists the widest entries with page, line and pixel width. Line *counts* are not audited on purpose: a scrolling text (`\l`) may use more lines than the box shows at once.
+The JSON report groups overflows by category and lists the widest entries with page, line and pixel width. It also counts pages that hold more lines than the window shows (`overfull_page_entries`, listed in `overfull_pages`): a fixed page written with `\n` does not scroll, so a third line is simply cut off. A page that contains `\l` scrolls on purpose and is never flagged. A page is only flagged when it holds more lines than the source page at the same position, so an English page that already uses more lines shows what the box can display.
+
+```bash
+glyphwerk l10n width --catalog catalog.json --profile profile.json \
+  --limit-px 208 --max-lines 2 --exclude-category item_descriptions \
+  --exclude-category move_descriptions --out width.json
+```
 
 A native screen test calibrates the threshold: in FireRed the standard message box draws text from x=16 to about x=224, so a line may be 208 px wide. A 241 px German line was cut mid-word at the box edge on hardware-accurate mGBA. Keep full-screen help text below its own wider limit; audit it with `--limit-px 232`.
 
