@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Asset QA demo
+- `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
+
 ### Hosted workshop: work package and demo atlas (#113)
 - [docs/HOSTED_WORKSHOP.md](docs/HOSTED_WORKSHOP.md) maps the hosted review workshop: goal and limits, what already exists, the data model inside and outside the atlas, the consensus rule and 19 numbered tasks with acceptance criteria, including schema migrations and a concurrent-write load test for the atlas.
 - `glyphwerk atlas demo ATLAS [--texts N] [--seed S]` writes a synthetic atlas without a ROM: all text statuses, AI drafts, context with and without the required fields, open suggestions and weighted votes. Rows go through `import_jsonl`, the same seed gives the same rows.
