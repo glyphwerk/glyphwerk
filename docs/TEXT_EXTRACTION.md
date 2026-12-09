@@ -20,7 +20,10 @@ glyphwerk extract game.gba \
 A pointer target is accepted only when all of these hold:
 
 1. A 4-byte aligned word or a known XSE operand holds `0x08000000 + target`.
-2. The byte before the target is not part of another printable character.
+2. No longer accepted string covers the target, and the target is not a cut
+   into a sentence. A hack may keep a field prompt right after a script operand;
+   such a target is accepted when an XSE site points at it, it starts like a
+   sentence (capital letter and a space) and no other message covers it.
 3. The run is valid PCS: known characters and control codes, exact `0xFC`
    argument lengths, and a `0xFF` terminator within `--max-bytes`.
 4. It has at least `--min-letters` letters (default 3).

@@ -197,8 +197,9 @@ def has_clean_start(rom: bytes | bytearray, offset: int) -> bool:
 
     A clean start follows a terminator directly, or follows zero padding whose
     first non-zero byte is a terminator. A target in the middle of a sentence
-    (for example after an inner space) is not a clean start and is skipped by
-    default: the full string is normally extracted at its real start.
+    (for example after an inner space) is not a clean start. ``extract_rom``
+    keeps such a target only when it is script-referenced, sentence-like and no
+    longer accepted string covers it.
     """
     if offset <= 0:
         return True
@@ -415,21 +416,13 @@ def extract_rom(
         raise ValueError("slot_cap must be at least 2")
 
     targets = discover_pointer_targets(rom, min_offset=min_offset, max_offset=hi)
-    accepted: list[ExtractedString] = []
-    rejected_boundary = 0
+    parsed_targets: list[tuple[int, str, int, tuple[PointerSite, ...], bool]] = []
     rejected_invalid = 0
     rejected_too_long = 0
-    inner_starts = 0
     for target in sorted(targets):
         sites = targets[target]
         if not any(site.kind in selected for site in sites):
             continue
-        clean = has_clean_start(rom, target)
-        if not clean:
-            if not allow_inner:
-                rejected_boundary += 1
-                continue
-            inner_starts += 1
         parsed, reason = _scan_strict_pcs(
             rom,
             target,
@@ -443,7 +436,30 @@ def extract_rom(
                 rejected_too_long += 1
             continue
         text, byte_length = parsed
-        accepted.append(ExtractedString(offset=target, byte_length=byte_length, text=text, sites=tuple(sites)))
+        parsed_targets.append((target, text, byte_length, tuple(sites), has_clean_start(rom, target)))
+
+    accepted: list[ExtractedString] = []
+    rejected_boundary = 0
+    inner_starts = 0
+    covered: list[tuple[int, int]] = []
+    for target, text, byte_length, sites, clean in parsed_targets:
+        if not clean and not allow_inner:
+            # Hacks keep field prompts right behind the operand of the script
+            # command that shows them (0x02 is both an operand and "Á"), so the
+            # preceding byte alone cannot tell a message from a fragment. Take
+            # only script-referenced, sentence-like text that no longer accepted
+            # string covers.
+            xse_site = any(site.kind.startswith("xse_") for site in sites)
+            sentence_like = "A" <= text[:1] <= "Z" and " " in text
+            if not (xse_site and sentence_like) or any(
+                start < target < end for start, end in covered
+            ):
+                rejected_boundary += 1
+                continue
+        if not clean:
+            inner_starts += 1
+        accepted.append(ExtractedString(offset=target, byte_length=byte_length, text=text, sites=sites))
+        covered.append((target, target + byte_length))
 
     if budget == "slot" and accepted:
         accepted = slot_budgets(rom, accepted, cap=slot_cap)
