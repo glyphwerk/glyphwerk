@@ -8,6 +8,10 @@
 - Card order is a stable pseudo-random spread keyed by the catalog hash; `--skip` drops ids a previous export decided and `--limit` bounds the shipment.
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
 
+### `gfx ribbon`: repaint a proportional baked ribbon
+- `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
+- Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
+
 ### `l10n width`: pages taller than the window
 - `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
 
