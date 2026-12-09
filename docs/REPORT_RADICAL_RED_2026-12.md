@@ -98,10 +98,10 @@ readings. The PC atlas' other four words (`PKMN DATA`, `PARTY POKéMON`,
 repaint cannot reproduce, so only its one flat plaque was changed and the rest
 is documented instead of forced.
 
-Most edits stay **in place** (the regenerated streams are smaller than the
-originals) and a pixel diff shows the change is confined to the text strip;
-where the German label is longer, the sheet moves into verified free space and
-the aligned pointer is rewritten while the old block stays. The method that
+Most of the four label edits stay **in place** because the regenerated stream
+is no larger than the original; the badge label grows, so its sheet moves into
+verified free space and the listed pointer is rewritten while the old block
+stays. A pixel diff shows every change is confined to the text strip. The method that
 made this safe is documented below.
 
 Two findings from the second pass are worth stating because they change how

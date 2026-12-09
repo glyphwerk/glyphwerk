@@ -200,9 +200,15 @@ including the relocation of the badge sheet that the script used to compute.
 ### Whole-screen baked text
 
 A whole background is two LZ77 streams: one tile block and one 32x32 tilemap.
-`glyphwerk gfx screen` (module `glyphwerk.gfx.screen`) decodes both, measures
-each line against its English text, replays the harvested alphabet, and
-recomposes only the cells whose 8x8 pattern changed. The job pins the decoded
+The module `glyphwerk.gfx.screen` (no CLI subcommand yet) decodes both,
+measures each line against its English text, replays the harvested alphabet,
+and recomposes only the cells whose 8x8 pattern changed:
+
+```bash
+PYTHONPATH=. python -m glyphwerk.gfx.screen --rom base.gba --job screens/jobs.json \
+  --out-rom out.gba --report reports/screens.json
+```
+ The job pins the decoded
 256x256 image by SHA-256, so a different English screen is refused instead of
 repainted blindly.
 
