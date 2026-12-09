@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+### `gfx screen`: bake whole-screen text as a job file
+- `glyphwerk gfx screen --rom IN.gba --job screens.json --out-rom OUT.gba [--check]` repaints a 256x256 background whose text is pixels, not strings: it decodes the LZ77 tile block and the 32x32 tilemap, measures each English line, harvests the alphabet and recomposes only the cells whose 8x8 pattern changed. `--check` measures without writing. A job pins the decoded image by SHA-256, growth needs `relocate: true` plus the exact pointer sites, and a tile index at or above `0x400` is refused (that bit is the x-flip).
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 

@@ -6,6 +6,7 @@ tilemap and a 256-KB ROM of free ``FF`` space. No game data is involved.
 """
 from __future__ import annotations
 
+import json
 import struct
 
 import pytest
@@ -370,3 +371,55 @@ def test_harvest_without_a_field_keeps_working() -> None:
     """Callers that only measure art (no job background) are not forced to guess."""
     glyphs, _measured = harvest([Line(8, "AA.", "", GREY, GREY_SHADOW)], _image())
     assert "A" in glyphs
+
+
+def test_the_cli_runs_the_screen_check(tmp_path, capsys) -> None:
+    """``glyphwerk gfx screen --check`` is the documented entry point."""
+    from glyphwerk.cli import main
+
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    job = {"jobs": [{
+        "name": "warn",
+        "sheet": f"0x{sheet:X}",
+        "map": f"0x{map_offset:X}",
+        "sheet_pointers": [f"0x{sheet_site:X}"],
+        "map_pointers": [f"0x{map_site:X}"],
+        "background": BACKGROUND,
+        "space": 6,
+        "start": 8,
+        "gap": 1,
+        "box": [8, 232],
+        "lines": [
+            {"top": 8, "text": "AA.", "new_text": "B...", "core": GREY, "edge": GREY_SHADOW},
+            {"top": 32, "text": "B...", "new_text": "AA.", "core": RED, "edge": RED_SHADOW},
+        ],
+    }]}
+    (tmp_path / "rom.gba").write_bytes(rom)
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+
+    code = main(["gfx", "screen", "--rom", str(tmp_path / "rom.gba"),
+                 "--job", str(tmp_path / "job.json"), "--check"])
+
+    assert code == 0
+    assert "arts" in capsys.readouterr().out
+
+
+def test_the_cli_refuses_a_screen_run_without_an_output_rom(tmp_path) -> None:
+    from glyphwerk.cli import main
+
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    job = {"jobs": [{
+        "name": "warn", "sheet": f"0x{sheet:X}", "map": f"0x{map_offset:X}",
+        "sheet_pointers": [f"0x{sheet_site:X}"], "map_pointers": [f"0x{map_site:X}"],
+        "lines": [{"top": 8, "text": "AA.", "new_text": "B...",
+                   "core": GREY, "edge": GREY_SHADOW,
+                   "source_sha256": ""}],
+    }]}
+    (tmp_path / "rom.gba").write_bytes(rom)
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        main(["gfx", "screen", "--rom", str(tmp_path / "rom.gba"),
+              "--job", str(tmp_path / "job.json")])
