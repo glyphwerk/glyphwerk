@@ -145,8 +145,10 @@ def test_grid_keys_walk_a_2x2_menu() -> None:
     assert grid_keys(2, 1) == ("up", "right")
 
 
-def test_text_probe_presses_exactly_one_a() -> None:
-    assert menu_step_keys(Probe(0, 0, 0, 0)) == ("a",)
+def test_text_probe_presses_exactly_one_b() -> None:
+    # B advances a message box *and* cancels a move menu the probe could not
+    # see, so a misread screen cannot fire an unwanted move.
+    assert menu_step_keys(Probe(0, 0, 0, 0)) == ("b",)
 
 
 def test_action_probe_walks_back_to_fight() -> None:

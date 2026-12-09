@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Bot: a misread battle screen can no longer fire a move
+- `battle.menu_step_keys` now answers `("b",)` for a screen the probe calls `TEXT`. The probe decides by tapping Down and watching two cursor addresses; the move cursor lives at a per-build address, and where it does not match, the tap clamps and a move menu reads as `TEXT`. With A that step fired the highlighted move - in a measured Radical Red fight slot 0 every round, so a planned heal turned into a self-buff while the foe kept attacking. B advances a message box and cancels a move menu without spending PP, which took the measured loop from 35 key presses per battle round to 4.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
