@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Glyphwerk – Werkstatt</title>
+<style>
+:root { color-scheme: light dark; --ink:#1b1b1b; --muted:#6a6a6a; --line:#dcdcdc;
+        --bg:#fbfaf8; --card:#fff; --ok:#1a7f37; --fix:#b34a00; --accent:#2f5d9a; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink:#eaeaea; --muted:#a0a0a0; --line:#333; --bg:#161616; --card:#1f1f1f; }
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:0 0 4rem; background:var(--bg); color:var(--ink);
+       font:16px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 46rem; margin:0 auto; padding: 1.5rem 1rem 0; }
+h1 { font-size:1.35rem; margin:0 0 .25rem; }
+h1 small { font-weight:400; color:var(--muted); font-size:.85rem; display:block; margin-top:.35rem; }
+.banner { margin:1rem 0; padding:.7rem .8rem; border-left:4px solid var(--fix);
+          background:var(--card); font-size:.9rem; }
+.meter { display:flex; align-items:center; gap:.7rem; margin:1.2rem 0 .2rem;
+         font-size:.85rem; color:var(--muted); }
+progress { flex:1; height:.6rem; }
+[data-status] { white-space:nowrap; }
+[data-cards] { display:grid; gap:1rem; margin-top:1.2rem; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:.6rem; padding:1rem; }
+.head { display:flex; justify-content:space-between; align-items:center; gap:.5rem;
+        font-size:.75rem; color:var(--muted); }
+.chip { border:1px solid var(--line); border-radius:999px; padding:.05rem .5rem; }
+.id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+.text .raw { font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+             font-size:.95rem; margin:.6rem 0 .4rem; white-space:pre-wrap; word-break:break-word; }
+.esc { color:var(--accent); }
+.tag { color:var(--muted); opacity:.8; font-size:.8em; }
+.preview { border-top:1px dashed var(--line); padding-top:.5rem; margin:.4rem 0 0; }
+.pline { margin:0; min-height:1.3em; white-space:pre-wrap; word-break:break-word; }
+.pagebreak { font-size:.7rem; color:var(--muted); text-transform:uppercase;
+             letter-spacing:.08em; margin:.4rem 0 .2rem; }
+button { font:inherit; border-radius:.45rem; border:1px solid var(--line);
+         background:transparent; color:inherit; padding:.45rem .8rem; cursor:pointer; }
+button:hover { border-color:var(--muted); }
+button.link { border:0; padding:.2rem 0; color:var(--accent); font-size:.85rem; }
+button.ok[aria-pressed="true"] { border-color:var(--ok); color:var(--ok); font-weight:600; }
+button.fix[aria-pressed="true"] { border-color:var(--fix); color:var(--fix); font-weight:600; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.verdicts { display:flex; gap:.5rem; margin:.6rem 0 0; }
+.source { margin-top:.5rem; font-size:.9rem; }
+textarea { width:100%; min-height:4.5rem; margin-top:.6rem; font:inherit; padding:.5rem;
+           border-radius:.45rem; border:1px solid var(--line); background:transparent; color:inherit; }
+.session { text-align:center; display:grid; gap:.7rem; justify-items:center; }
+.hint { color:var(--muted); font-size:.85rem; margin:0; }
+[data-summary] { margin-top:1.5rem; background:var(--card); border:1px solid var(--line);
+                 border-radius:.6rem; padding:1rem; display:grid; gap:.6rem; }
+[data-summary] h2 { font-size:1.05rem; margin:0; }
+[data-summary] input { font:inherit; padding:.5rem; border-radius:.45rem;
+                       border:1px solid var(--line); background:transparent; color:inherit; }
+footer { max-width:46rem; margin:2rem auto 0; padding:0 1rem; font-size:.8rem; color:var(--muted); }
+footer p { margin:.3rem 0; }
+</style>
+</head>
+<body>
+<main data-workshop>
+  <h1>Glyphwerk – Werkstatt
+    <small>Zehn Karten, zwei Urteile, kein Konto, keine Installation. Du siehst
+      deutsche Zeilen aus einer Fan-Übersetzung, die noch von Menschen geprüft
+      werden muss.</small>
+  </h1>
+
+  <p class="banner" data-banner hidden></p>
+
+  <div class="meter">
+    <progress value="0" max="1" data-progress></progress>
+    <span data-status>lädt …</span>
+  </div>
+
+  <div data-cards></div>
+  <section data-summary hidden></section>
+</main>
+
+<footer>
+  <p><strong>Was du hier tust:</strong> „Passt“ heißt, die Zeile ist in Ordnung.
+    „Ändern“ heißt, sie braucht einen besseren Vorschlag – schreib ihn dazu,
+    wenn du magst.</p>
+  <p><strong>Was hier nicht passiert:</strong> kein Download, kein Upload, kein
+    Konto. Urteile bleiben in deinem Browser, bis du sie exportierst und selbst
+    weiterschickst. <button class="link" data-finish>Runde beenden und Urteile exportieren</button></p>
+  <p><strong>Herkunft:</strong> Textentwürfe stammen von einem Sprachmodell und
+    sind als solche markiert; jede Bestätigung durch Menschen zählt einzeln.</p>
+</footer>
+
+<script type="module" src="review.js"></script>
+</body>
+</html>

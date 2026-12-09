@@ -20,11 +20,13 @@ header, so other websites in the same browser cannot write to the catalog.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
 import secrets
 import threading
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -93,6 +95,78 @@ def style_findings(entry_id: str, target: str, rules: StyleRules) -> list[Findin
             out.append(Finding(entry_id, "style-prefer",
                                f"Prefer {replacement!r} over {match.group(0)!r}. {hint}".strip(), "warning"))
     return out
+
+
+# --- zero-install workshop ---------------------------------------------------
+#
+# ``glyphwerk l10n review`` needs a Python process on the reviewer's machine.
+# The community workshop is the opposite: a static page (``web/review/``) that
+# shows ten cards and asks for two verdicts. The page cannot carry game text,
+# so it loads a ``cards.json`` built here; the file is private, the page is not.
+
+CARD_FORMAT = "glyphwerk-review-cards/1"
+
+
+def card_order_key(catalog_sha: str, entry_id: str) -> str:
+    """Stable per-catalog order for the workshop cards.
+
+    Digesting the id separates neighbours, so the first ten cards of an
+    alphabetical catalog are not ten variations of the same phrase. The key
+    includes the catalog hash: an edited catalog reshuffles, an unchanged one
+    keeps an order a reviewer can resume.
+    """
+    return hashlib.sha256(f"{catalog_sha}:{entry_id}".encode()).hexdigest()
+
+
+def decided_ids(path: str | Path) -> set[str]:
+    """Read decided ids from a workshop export (``decisions``) or an ``ids`` list."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, list):
+        return {str(item) for item in data}
+    if isinstance(data, dict) and isinstance(data.get("decisions"), dict):
+        return {str(key) for key in data["decisions"]}
+    if isinstance(data, dict) and isinstance(data.get("ids"), list):
+        return {str(item) for item in data["ids"]}
+    raise ValueError(f"{path}: no 'decisions' or 'ids' key")
+
+
+def review_cards(catalog: dict, catalog_sha: str, *, limit: int | None = None,
+                 skip: Collection[str] = ()) -> dict:
+    """Build the cards payload the static page fetches.
+
+    Only entries with a target are shipped: a card without a translation has
+    nothing to judge. ``skip`` drops ids a previous export already decided, so
+    the next deployment does not show the same cards again.
+    """
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be at least 1")
+    entries = catalog["entries"]
+    skip = set(skip)
+    cards = [
+        {
+            "id": entry["id"],
+            "category": entry.get("category", ""),
+            "source": entry.get("source", ""),
+            "target": entry["target"],
+        }
+        for entry in entries
+        if (entry.get("target") or "").strip() and entry["id"] not in skip
+    ]
+    cards.sort(key=lambda card: card_order_key(catalog_sha, card["id"]))
+    translated = len(cards)
+    if limit is not None:
+        cards = cards[:limit]
+    return {
+        "format": CARD_FORMAT,
+        "catalog_sha256": catalog_sha,
+        "language": catalog.get("language") or "de",
+        "entries": len(entries),
+        "translated": translated,
+        "skipped": sum(1 for entry in entries if entry["id"] in skip),
+        "cards": cards,
+        "note": ("private: contains game text; serve next to web/review/index.html, "
+                 "do not commit"),
+    }
 
 
 class Workshop:
