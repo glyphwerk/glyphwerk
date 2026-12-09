@@ -10,8 +10,8 @@ taught the toolchain.
 
 ## The short version
 
-- **Text:** 12,749 of 12,749 entries translated into German — **100 % drafted,
-  0 % human-reviewed**. 17 of them are extraction artifacts, listed separately.
+- **Text:** 12,780 of 12,780 entries translated into German — **100 % drafted,
+  0 % human-reviewed**. 4 of them hold only extracted symbol tables and no letter.
 - **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB, two
   builds give the same SHA-256.
 - **Graphics:** **8 of 13** known baked-word graphics translated, 5 `skip`
@@ -23,7 +23,7 @@ taught the toolchain.
   beat the forced forest trainer, crossed Viridian Forest, reached **Pewter
   City** and healed at the Pewter centre, but has not won a badge and has not
   reached the end of the game. Text coverage measured by the bot is **364 of
-  12,749 entries (2.855 %)**.
+  12,780 entries (2.848 %)**.
 - **Overall:** no single percentage. The measurable parts are listed below;
   the rest is human review, unassessed graphics and an unfinished playthrough,
   and inventing weights for those would only hide that.
@@ -34,22 +34,22 @@ taught the toolchain.
 
 | Metric | Value |
 | --- | --- |
-| Catalog entries | 12,749 (17 extraction artifacts counted separately) |
-| Transcribed characters | 847,585 (≈ 106,225 words) |
-| Entries translated | 12,749 (100 %) |
+| Catalog entries | 12,780 (4 hold only extraction symbols) |
+| German target characters | 841,818 (103,748 words; 787,538 English source characters) |
+| Entries translated | 12,780 (100 %) |
 | Entries reviewed by a human | 0 |
 | `l10n check` errors | 0 |
-| Entries that must be relocated (grow beyond their slot) | 8,195 |
-| Pointer sites retargeted by the builder | 12,073 |
-| Relocated bytes | 615,904 of 1,375,712 free |
+| Entries that must be relocated (grow beyond their slot) | 7,978 |
+| Pointer sites retargeted by the builder | 11,793 |
+| Relocated bytes | 578,162 of 1,375,712 free |
 | Skipped pointer sites (unsafe: graphics block, table base, header) | 3 |
 
 Translation was done in 222 reviewed batches with a pinned PokeAPI glossary
 for official Nintendo terms. Every entry still carries `review: "ai"` and the
 batch that produced it; nothing pretends to be reviewed.
 
-German is **10.6 % longer** than the English source on average (median +7.6 %).
-That is the whole problem in one number: **64 % of the entries no longer fit
+German is **7.1 % longer** than the English source on average (median +7.0 %).
+That is the whole problem in one number: **62.4 % of the entries no longer fit
 their original byte slot**, so two thirds of the translation depends on the
 relocator and on retargeting pointers correctly.
 
@@ -58,9 +58,9 @@ relocator and on retargeting pointers correctly.
 `glyphwerk l10n build` turns the checked catalog into a ROM:
 
 - in-place whenever the encoded target fits the string's **own** source
-  footprint (3,794 entries, 4,195 copies),
+  footprint (4,100 entries, 4,513 copies),
 - otherwise one shared relocated stream per entry, with only verified pointer
-  sites retargeted (8,195 entries, 8,716 copies),
+  sites retargeted (7,981 entries, 8,493 copies),
 - binary gates (`gfx_pointers`, `rom_header`) both at zero,
 - byte-for-byte read-back of every changed entry,
 - deterministic output: two runs → `caefb7d2…5ece`.
@@ -150,8 +150,8 @@ a ROM.
 ### Automated text coverage: what the bot can and cannot prove
 
 The bot instruments record every terminated PCS string that passes through
-RAM. The current union covers **89 traces**: **364 of 12,741 catalog entries
-(2.857 %)** are matched, 76 of them as a whole buffer. That is page-level
+RAM. The current union covers **89 traces**: **364 of the 12,741-entry catalog
+of that trace set (2.857 %)** are matched; the catalog has since grown to 12,780, 76 of them as a whole buffer. That is page-level
 coverage — an upper bound, because a short page such as “Danke!” can match
 several entries at once. The number is deliberately strict:
 
@@ -310,13 +310,13 @@ It is removed. What can be measured is this:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Text drafted | 12,749 / 12,749 | build reproduces byte for byte |
-| Text human-reviewed | 0 / 12,749 | every entry is `review: "ai"` |
+| Text drafted | 12,780 / 12,780 | build reproduces byte for byte |
+| Text human-reviewed | 0 / 12,780 | every entry is `review: "ai"` |
 | Build | deterministic, 0 errors | two runs, same SHA-256; binary gates at zero |
 | Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
 | Graphics | 8 of 13 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 3 proven on a native screen | in-ROM sheet replay per asset, framebuffer proof where a screen was reachable |
 | Bot playthrough | start → Viridian Forest → **Pewter City**, forced forest trainer beaten, healed at two centres, no badge yet | state chain, no savestate per action |
-| Text coverage seen in play | 364 / 12,749 entries (2.855 %); measured against the 12,741 catalog of that trace set | 89 traces, union |
+| Text coverage seen in play | 364 / 12,780 entries (2.848 %); measured against the 12,741 catalog of that trace set | 89 traces, union |
 | Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
 | Hardware test | none | — |
 
@@ -329,17 +329,17 @@ Read it as two independent statements:
   as not editable or not needing an edit, and nobody has played the German
   build to the end. Those are three separate projects, not three percentages.
 
-The 12,749 translations being `review: "ai"` is not a formality: no German
+The 12,780 translations being `review: "ai"` is not a formality: no German
 player should see this build before a person has read it.
 
 ## Time: what was really saved
 
-- 106,225 words at a professional 2,000 words/day ≈ **53 translator-days** of
+- 103,748 words at a professional 2,000 words/day ≈ **52 translator-days** of
   drafting.
 - The draft, the build and the audit took **~2 days** of orchestration.
-- Reviewing 106,225 words at 4,000 words/day ≈ **27 reviewer-days** — cheaper
+- Reviewing 103,748 words at 4,000 words/day ≈ **26 reviewer-days** — cheaper
   than drafting, but still weeks of work.
-- 12,074 pointer retargetings and 8,196 relocations are not work a human should
+- 11,793 pointer retargetings and 8,493 relocations are not work a human should
   do by hand at all; at 30 s per site that alone would be ~100 hours of
   error-prone hex editing.
 

@@ -10,16 +10,16 @@ reader has to supply.
 
 | Metric | Value |
 | --- | --- |
-| Catalog entries | 12,741 |
-| Source characters | 761,235 |
-| Source words | ~140,115 |
-| Translated entries | 12,741 (100 %) |
+| Catalog entries | 12,780 |
+| Source characters | 787,538 |
+| Source words | 116,649 |
+| Translated entries | 12,780 (100 %) |
 | Untranslated entries | 0 |
 | Review status | every entry `review: "ai"` |
 
-By category: dialogue 5,838, UI 2,663, move descriptions 879, item
-descriptions 719, battle 687, trainer dialogue 661, ROM text 463, ability
-descriptions 293, location names 128, move names 107, ability names 96,
+By category: dialogue 5,851, UI 2,664 (incl. 2 UI names), move descriptions
+879, item descriptions 721, battle 687, trainer dialogue 661, ROM text 485,
+ability descriptions 295, location names 128, move names 107, ability names 96,
 character names 79, item names 54, species names 35, nature names 24, type
 names 12.
 
