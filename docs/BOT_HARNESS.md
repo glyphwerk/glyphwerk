@@ -169,8 +169,10 @@ FireRed, Emerald and CFRU use the same one — `pret/pokefirered`
 EAST 4, DIVE 5, EMERGE 6`. There is no 4-byte or zero-based variant in that
 source, so the reader has one layout and no flag; a hack that changes the
 struct needs its own reader, because a wrong one yields plausible garbage.
-Measured on the Pewter dump, map `3.2` reads `D 12 -> 3.20` and `R 10 -> 3.21`,
-matching the two real exits. `to_world()` records the seams, so merging two
+Measured on real Radical Red dumps, map `3.2` reads `D 12 -> 3.20` and
+`R 10 -> 3.21`, matching the two real exits, and `3.20` reads the same seam
+back as `U -12 -> 3.2` next to `D -12 -> 3.1` — equal magnitude, opposite
+sign, which is why the router subtracts the offset. `to_world()` records the seams, so merging two
 live maps in one `World` is enough to route across the border; the missing
 destination rows are a `notes` entry, not an error, and a `dive`/`emerge` seam
 is named there too because the grid router cannot cross it.
