@@ -854,8 +854,6 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "inventory":
-        import hashlib
-
         from glyphwerk.gfx.inventory import SizeWindow, asset_rows, scan, summarize
 
         data_bytes = Path(args.rom).read_bytes()
@@ -982,7 +980,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
 
     if args.action == "screens":
         from glyphwerk.gfx.inventory import Stream, scan
-        from glyphwerk.gfx.onscreen import coverage_across, coverage_summary
+        from glyphwerk.gfx.onscreen import coverage_across, coverage_markdown, coverage_summary
 
         rom_bytes = Path(args.rom).read_bytes()
         if not args.dump:
@@ -1014,7 +1012,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         tile_size = args.tile_size or 32
         screen_bytes = [Path(path).read_bytes() for path in dumps]
         rows = coverage_across(rom_bytes, streams, screen_bytes, size=tile_size,
-                               min_ratio=args.min_ratio or 0.9)
+                               min_ratio=args.min_ratio or 0.9,
+                               names=[path.name for path in dumps])
         summary = coverage_summary(rows, screened=len(streams))
         payload = {
             "ok": summary["seen_on_a_screen"] > 0,
@@ -1027,6 +1026,11 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         if args.report:
             Path(args.report).write_text(
                 json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8", newline="\n")
+        if args.report_md:
+            Path(args.report_md).write_text(
+                coverage_markdown(rows, summary, screens=payload["screens"],
+                                  limit=args.top),
                 encoding="utf-8", newline="\n")
         return 0 if payload["ok"] else 1
 
@@ -1450,8 +1454,10 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--letters", help="harvest-glyphs: letters to collect from the donor strips")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
-    pg.add_argument("--report",
-                    help="sheet-label/stripfont-batch/-scan/harvest-glyphs: JSON report to write")
+    pg.add_argument("--report", help="sheet-label/stripfont-batch/-scan/harvest-glyphs: JSON report to write; "
+                                     "screens: coverage report JSON to write")
+    pg.add_argument("--report-md",
+                    help="screens: write the coverage table as Markdown a reviewer can check")
     pg.add_argument("--dry-run", action="store_true",
                     help="stripfont-batch: validate and report without writing PNGs")
     pg.add_argument("--min-height", type=int, default=5,

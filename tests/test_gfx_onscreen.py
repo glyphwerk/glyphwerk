@@ -14,6 +14,7 @@ from glyphwerk.gfx.onscreen import (
     TILE_8BPP,
     ScreenSeen,
     coverage_across,
+    coverage_markdown,
     coverage_summary,
     match_sheet,
     match_tiles,
@@ -344,6 +345,44 @@ def test_coverage_across_counts_the_screens_a_sheet_appeared_on() -> None:
     assert "pixels" not in json.dumps(row.as_dict())
 
 
+def test_coverage_across_names_the_screens_a_sheet_was_seen_on() -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x100, sheet)
+    rows = coverage_across(rom.bytes, [stream(0x100, len(sheet))],
+                           [sheet, tile(seed=7), sheet], names=["title", "menu", "card"])
+    assert rows[0].screens == ("title", "card")
+    assert rows[0].as_dict()["screens"] == ["title", "card"]
+
+
+def test_coverage_across_rejects_names_that_do_not_cover_every_screen() -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x100, sheet)
+    with pytest.raises(ValueError):
+        coverage_across(rom.bytes, [stream(0x100, len(sheet))], [sheet, sheet],
+                        names=["only-one"])
+
+
+def test_coverage_markdown_shows_the_dumps_behind_each_hit() -> None:
+    rows = [
+        ScreenSeen(offset=0x26D9C0, sheet_tiles=85, best_hits=85, best_ratio=1.0,
+                   screens_seen=2, screens=("overworld_VRAM.bin", "menu_VRAM.bin")),
+        ScreenSeen(offset=0xEA1D68, sheet_tiles=560, best_hits=523,
+                   best_ratio=523 / 560, screens_seen=0),
+    ]
+    summary = coverage_summary(rows, screened=10010)
+    text = coverage_markdown(rows, summary, screens=["overworld_VRAM.bin", "menu_VRAM.bin"])
+    assert "0x026D9C0" in text and "`overworld_VRAM.bin`, `menu_VRAM.bin`" in text
+    assert "0x0EA1D68" not in text  # never seen: counted, not listed as proof
+    assert "Screened 10010 referenced sheets against 2 real screens" in text
+    assert "no pixels" in text
+
+
+def test_coverage_markdown_says_so_when_no_sheet_was_seen() -> None:
+    summary = coverage_summary([], screened=4)
+    text = coverage_markdown([], summary, screens=["a_VRAM.bin"])
+    assert "no sheet was seen" in text
+
+
 def test_coverage_across_skips_sheets_without_useful_tiles() -> None:
     rom = TinyRom({}).put(0x100, tile(0) + tile(3))
     rows = coverage_across(rom.bytes, [stream(0x100, 64)], [tile(seed=1)])
@@ -380,6 +419,25 @@ def test_cli_screens_reads_a_directory_of_dumps(tmp_path, capsys) -> None:
     assert payload["screened_streams"] == 1
     assert payload["seen_on_a_screen"] == 1
     assert payload["top"][0]["screens_seen"] == 1
+
+
+def test_cli_screens_writes_a_markdown_table_with_the_dump_names(tmp_path, capsys) -> None:
+    sheet = tile(seed=1) + tile(seed=2)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(TinyRom({}).put(0x200, sheet).bytes)
+    dump = tmp_path / "title_VRAM.bin"
+    dump.write_bytes(sheet)
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"assets": [
+        {"offset": 0x200, "unpacked_bytes": len(sheet), "compressed_bytes": 8,
+         "pointer_sites": 1},
+    ]}), encoding="utf-8")
+    table = tmp_path / "coverage.md"
+    assert main(["gfx", "screens", "--rom", str(rom_path), "--dump", str(dump),
+                 "--inventory", str(inventory), "--report-md", str(table)]) == 0
+    text = table.read_text(encoding="utf-8")
+    assert "`title_VRAM.bin`" in text
+    assert "| `0x0000200` |" in text
 
 
 def test_cli_screens_refuses_a_summary_only_inventory(tmp_path, capsys) -> None:

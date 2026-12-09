@@ -160,6 +160,7 @@ class ScreenSeen:
     screens_seen: int
     unpacked_bytes: int = 0
     pointer_sites: int = 0
+    screens: tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -170,6 +171,7 @@ class ScreenSeen:
             "screens_seen": self.screens_seen,
             "unpacked_bytes": self.unpacked_bytes,
             "pointer_sites": self.pointer_sites,
+            "screens": list(self.screens),
         }
 
 
@@ -181,6 +183,7 @@ def coverage_across(
     size: int = TILE_4BPP,
     min_ratio: float = 0.9,
     min_tiles: int = 1,
+    names: Sequence[str] | None = None,
 ) -> list[ScreenSeen]:
     """Count, per referenced sheet, on how many real screens it was present.
 
@@ -190,6 +193,9 @@ def coverage_across(
     useful tiles are in that screen's VRAM - a 560-tile tileset never sits
     completely in 798 tile slots, so a full match would hide it.
 
+    ``names`` labels the dumps so each row can say *which* screens it was on;
+    a hit count alone is not checkable by a reader.
+
     Only whole tiles are compared, so the result stays a presence proof and
     never a copy of the artwork.
     """
@@ -197,6 +203,8 @@ def coverage_across(
         raise ValueError("min_ratio must be in (0, 1]")
     if not screens:
         raise ValueError("coverage needs at least one screen")
+    if names is not None and len(names) != len(screens):
+        raise ValueError("names must label every screen")
     screen_tiles = [useful_tiles(vram, size=size) for vram in screens]
     rows: list[ScreenSeen] = []
     for stream in streams:
@@ -207,12 +215,14 @@ def coverage_across(
         sheet = useful_tiles(unpacked, size=size)
         if len(sheet) < min_tiles:
             continue
-        best_hits, seen = 0, 0
-        for tiles in screen_tiles:
+        best_hits, seen, where = 0, 0, []
+        for index, tiles in enumerate(screen_tiles):
             hits = len(sheet & tiles)
             best_hits = max(best_hits, hits)
             if hits / len(sheet) >= min_ratio:
                 seen += 1
+                if names is not None:
+                    where.append(names[index])
         rows.append(ScreenSeen(
             offset=stream.offset,
             sheet_tiles=len(sheet),
@@ -221,6 +231,7 @@ def coverage_across(
             screens_seen=seen,
             unpacked_bytes=stream.unpacked_bytes,
             pointer_sites=stream.pointer_sites,
+            screens=tuple(where),
         ))
     return sorted(rows, key=lambda r: (r.screens_seen, r.best_ratio, r.best_hits),
                   reverse=True)
@@ -236,3 +247,46 @@ def coverage_summary(rows: Sequence[ScreenSeen], *, screened: int) -> dict:
         "seen_fully": sum(1 for row in seen if row.best_ratio >= 1.0),
         "never_seen": len(rows) - len(seen),
     }
+
+
+def coverage_markdown(
+    rows: Sequence[ScreenSeen],
+    summary: dict,
+    *,
+    screens: Sequence[str],
+    limit: int = 20,
+) -> str:
+    """Render the coverage numbers as a table a reviewer can check by hand.
+
+    Each row names the dumps it was seen on, so the claim "this sheet is in the
+    game" can be followed back to a specific savestate instead of trusting a
+    total. Offsets and counts only, never pixels.
+    """
+    if limit < 0:
+        raise ValueError("limit must not be negative")
+    seen = [row for row in rows if row.screens_seen][:limit]
+    lines = [
+        "# Graphics coverage",
+        "",
+        f"Screened {summary['screened_streams']} referenced sheets against "
+        f"{len(screens)} real screens: {summary['streams_with_tiles']} carry tiles, "
+        f"{summary['seen_on_a_screen']} were seen on a screen "
+        f"({summary['seen_fully']} completely), {summary['never_seen']} were not.",
+        "",
+        "| sheet | tiles | best | ratio | screens |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for row in seen:
+        where = ", ".join(f"`{name}`" for name in row.screens) or "-"
+        lines.append(
+            f"| `0x{row.offset:07X}` | {row.sheet_tiles} | {row.best_hits} | "
+            f"{row.best_ratio:.2f} | {where} |")
+    if not seen:
+        lines.append("| - | - | - | - | no sheet was seen |")
+    lines.extend([
+        "",
+        "Screens: " + ", ".join(f"`{name}`" for name in screens) + ".",
+        "",
+        "Counts only; no pixels and no game bytes are stored here.",
+    ])
+    return "\n".join(lines) + "\n"
