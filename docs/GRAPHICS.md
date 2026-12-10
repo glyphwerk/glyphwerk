@@ -224,9 +224,11 @@ not matter) and `replay` tolerates exactly that one cell.
 LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block
 holds, and prints the records as JSON. A sheet without its tilemap renders as a
 scrambled grid and never reads as text, so the pair is the unit that is worth
-looking for. `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` finds 18
-screens in the Radical Red build that a pointer inventory alone reports as 0
-readable text sheets.
+looking for. `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` finds 18 screens in
+the Radical Red build, 7 of which draw text; a pointer inventory of the same ROM
+reports 0 readable text sheets, because it never pairs a sheet with its map.
+The same 7 are the only screens whose sheet carries a whole letterform family,
+which is the independent second check (see the CHANGELOG entry).
 
 ## Tests
 
