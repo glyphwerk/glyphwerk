@@ -1,6 +1,6 @@
 # Radical Red in German: an honest progress report
 
-*2026-12-07, updated 2026-12-08 — status of a full German localization of a
+*2026-12-07, updated 2026-12-10 — status of a full German localization of a
 32 MB FireRed hack, and what the work did to Glyphwerk.*
 
 This report exists because "it works" is easy to say and hard to check. It
