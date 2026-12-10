@@ -134,6 +134,15 @@ readings. The PC atlas' other four words (`PKMN DATA`, `PARTY POKéMON`,
 repaint cannot reproduce, so only its one flat plaque was changed and the rest
 is documented instead of forced.
 
+Two of the offline-only sheets are provably one scene. The credits record at
+`0x410CD8` lists the copyright strip (`0x0EAE548`), its 2 KB companion stream,
+two palettes and the `THE END` sheet with its tilemap (`0x0410B20` /
+`0x0410B94`) together. The game loads that record only while the credits play,
+which is exactly why a cold boot never shows either sheet, and why both are
+documented as offline. The German build changes one word in the record: the end
+sheet moves to `0x0E9AF04` and its pointer follows, while the strip keeps its
+original address and its 616x8 output.
+
 Most edits stay **in place** (the regenerated streams are smaller than the
 originals) and a pixel diff shows the change is confined to the text strip;
 where the German label is longer, the sheet moves into verified free space and
