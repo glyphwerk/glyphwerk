@@ -18,9 +18,9 @@ taught the toolchain.
   with a written reason (two need no German, two only contain `A/B/L/R/START/
   SELECT`, one turned out to be a gradient bar). Each translation carries the
   strongest proof its route allows: **6 `played`** from a real frame, **6
-  `decoded`** out of the shipped ROM and read back by OCR (16 of 20 lines), **1
-  `pixel`** composed identically to the English strip (4928 pixels, 0
-  differences). `graphics_complete: false` stays, because not every screen was
+  `decoded`** out of the shipped ROM and transcribed back cell-exactly (20 of
+  20 lines, no OCR), **1 `pixel`** composed identically to the English strip
+  (4928 pixels, 0 differences). `graphics_complete: false` stays, because not every screen was
   reached in play. Letterform scanning separated real text from tilesets that
   only look like text, which is how the six-page Link family was completed
   without a string table.
@@ -82,7 +82,7 @@ number keeps rising: every step is one proven edit, not a rebuild.
 `glyphwerk gfx completion` joins inventory, coverage audit, obj-frame screen
 scan, asset diff and the status file into one verdict, and it does not paint a
 picture prettier than the data: 13 text sheets, 6 `played`, 6 `decoded` out of
-the shipped ROM and read back by OCR, 1 composed pixel-identically against the
+the shipped ROM and transcribed back cell-exactly, 1 composed pixel-identically against the
 English strip, and `graphics_complete: false` as the verdict — because the
 copyright strip needs the credits and five Link pages plus the ending screen need
 a second console or the hall of fame. Every one of the 13 has a per-pixel proof,
@@ -97,8 +97,10 @@ is a scrambled grid, which is why the first pass reported zero readable text
 screens. `glyphwerk.gfx.screen.find_screens` finds the pair by shape (two adjacent
 pointers; the second stream exactly `0x800` bytes; every entry naming a tile the
 first stream holds). On the shipped build it finds 18 screens, 7 of which read
-back as text, and all 7 are translated: 16 of their 20 German lines come back out
-of the OCR at up to 1.000 confidence. The other 11 screens are pictures and diagrams
+back as text, and all 7 are translated: all 20 German lines come back out for
+exactly the letters that were painted, because one 41-letter alphabet measured on
+the English build reads them run by run and reports the x of any letter it cannot
+match instead of a confidence score. The other 11 screens are pictures and diagrams
 (the copyright strip among them, proven at pixel level), not misses.
 
 ### Graphics
@@ -115,12 +117,12 @@ allowing an edit:
 | Summary labels | `PKMN` / `INFO` … | `POKéMON` / `DATEN` … | framebuffer + tile match against the sheet |
 | Summary field plaques | `ATTACK` / `DEFENSE` … | `ANGRIFF` / `VERT.` … | in-ROM replay: the German plaques re-render pixel-identically |
 | Copyright strip | `©2004 GAME FREAK inc.` | German line ending at 573 of 616 px | offline only (needs the credits); the strip is *measured*, not hand-set: 65 runs for 65 letters, `fit` reproduces 348 text columns with 0 deviating pixels. The shipped German sheet is also the recipe's own output: recomposing it from the shipped English sheet gives 616x8 pixels with 0 differences, so the sheet is provable without reaching the credits |
-| GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | on screen (VRAM match) + OCR of the sheet decoded back out of the built ROM |
-| GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | OCR of the sheet decoded back out of the built ROM; the screen itself needs a second console, so it stays **offline only** |
-| GBA link power (`START`+`SELECT`) | `Please turn on the power of…` | `Bitte das Pokémon mit START und SELECT einschalten, dann muss das Bild wie oben erscheinen.` | offline only (second console); replay of the shared font reproduces the English source pixel for pixel and OCR reads the recomposed German at 1.000 |
-| GBA link follow | `Please follow the instructions…` | `Bitte den Anweisungen auf dem Bildschirm folgen.` | offline only (second console); same shared font, same replay and OCR proof |
-| GBA link failure | `Transmission failure. / Please try again.` | `Senden fehlgeschlagen. / Bitte erneut probieren.` | offline only (second console); same shared font, same replay and OCR proof |
-| GBA link berry update | `The Berry Program … will be updated.` | `Nun wird das Beerenprogramm im Ruby/Sapphire Paket erneuert. A: Taste nehmen.` | offline only (second console); same shared font, same replay and OCR proof |
+| GBA link warning | `SENDING...` / `PLEASE WAIT.` … | `Es wird gesendet...` / `das Linkkabel trennen.` | on screen (VRAM match) + cell-exact transcript of the sheet decoded back out of the built ROM |
+| GBA link error | `Please connect the systems` … | `Bitte die GBA Systeme wie im Bild oben verbinden.` | cell-exact transcript of the sheet decoded back out of the built ROM; the screen itself needs a second console, so it stays **offline only** |
+| GBA link power (`START`+`SELECT`) | `Please turn on the power of…` | `Bitte das Pokémon mit START und SELECT einschalten, dann muss das Bild wie oben erscheinen.` | offline only (second console); replay of the shared font reproduces the English source pixel for pixel, and the same alphabet reads the recomposed German back letter for letter |
+| GBA link follow | `Please follow the instructions…` | `Bitte den Anweisungen auf dem Bildschirm folgen.` | offline only (second console); same shared font, same replay and transcript proof |
+| GBA link failure | `Transmission failure. / Please try again.` | `Senden fehlgeschlagen. / Bitte erneut probieren.` | offline only (second console); same shared font, same replay and transcript proof |
+| GBA link berry update | `The Berry Program … will be updated.` | `Nun wird das Beerenprogramm im Ruby/Sapphire Paket erneuert. A: Taste nehmen.` | offline only (second console); same shared font, same replay and transcript proof |
 | PC/box atlas | `CLOSE BOX` | `SCHLIESSEN` | harvested 4x7 letters replay the English label pixel for pixel; local vision check reads the German |
 
 Five more are `skip` with a reason: the `PRESENTS` logo and a digit sheet need
