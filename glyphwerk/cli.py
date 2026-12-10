@@ -873,7 +873,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         if args.assets:
             data["assets"] = asset_rows(streams)
         if args.out:
-            Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
+            # A missing parent directory is a typo, not a crash: _out() creates it.
+            _out(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
                                       encoding="utf-8")
         printed = {k: data[k] for k in ("ok", "referenced_lz77_assets", "pointer_sites",
                                         "size_buckets")}
@@ -941,7 +942,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
                 payload["min_ratio"] = args.min_ratio
             print(json.dumps(payload))
             if args.report:
-                Path(args.report).write_text(
+                _out(args.report).write_text(
                     json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                     encoding="utf-8", newline="\n")
             return 0 if payload["ok"] else 1
@@ -973,7 +974,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         # here made the ranking work vanish when nobody named --report.
         print(json.dumps(payload, ensure_ascii=False))
         if args.report:
-            Path(args.report).write_text(
+            _out(args.report).write_text(
                 json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                 encoding="utf-8", newline="\n")
         return 0 if payload["ok"] else 1
@@ -1024,11 +1025,11 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         }
         print(json.dumps(payload, ensure_ascii=False))
         if args.report:
-            Path(args.report).write_text(
+            _out(args.report).write_text(
                 json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                 encoding="utf-8", newline="\n")
         if args.report_md:
-            Path(args.report_md).write_text(
+            _out(args.report_md).write_text(
                 coverage_markdown(rows, summary, screens=payload["screens"],
                                   limit=args.top),
                 encoding="utf-8", newline="\n")

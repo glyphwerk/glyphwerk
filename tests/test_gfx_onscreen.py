@@ -205,6 +205,30 @@ def test_cli_inventory_writes_every_asset_on_request(tmp_path, capsys) -> None:
     assert full["assets"][0]["tiles_4bpp"] == len(tile(seed=1)) // 32
 
 
+def test_the_inventory_command_feeds_the_ranking(tmp_path, capsys) -> None:
+    # The documented pipeline has to work with the real output of the other
+    # command, not with a probe written by hand for the test.
+    sheet = tile(seed=1) + tile(seed=2)
+    rom = TinyRom({}).put(0x200, sheet)
+    struct.pack_into("<I", rom.data, 0x10, 0x08000000 + 0x200)
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(rom.bytes)
+    vram_path = tmp_path / "state_VRAM.bin"
+    vram_path.write_bytes(sheet)
+    inventory = tmp_path / "nested" / "inventory.json"
+
+    assert main(["gfx", "inventory", "--rom", str(rom_path),
+                 "--assets", "--out", str(inventory)]) == 0
+    capsys.readouterr()
+    assert json.loads(inventory.read_text(encoding="utf-8"))["assets"]
+
+    assert main(["gfx", "on-screen", "--rom", str(rom_path),
+                 "--inventory", str(inventory), "--vram", str(vram_path)]) == 0
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert payload["screened_streams"] == 1
+    assert payload["ok"] and payload["top"][0]["offset"] == "0x0000200"
+
+
 def test_cli_ranking_refuses_a_summary_only_inventory(tmp_path, capsys) -> None:
     # The top-ten report of an older run is not a screen-wide screening; ranking
     # it would quietly claim to have looked at the whole ROM.
