@@ -227,6 +227,8 @@ a null byte or surrounding spaces are refused, and so is a name that repeats
 another job's (case-insensitively, since macOS and Windows would write the same
 file). A job file therefore cannot choose where the preview lands.
 
+`examples/screen_preview_demo/run_demo.py` is the smallest runnable proof: it draws block letters into a synthetic screen, writes the job and gets `demo.png` back, without a game ROM.
+
 `--png` alone does not enforce a job's pinned image hash, on purpose: a translated or
 rebuilt screen *is* a different image, and the preview exists to look at that
 one. `--check` still enforces the pin before it harvests.
