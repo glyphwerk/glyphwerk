@@ -213,6 +213,13 @@ fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
 
+`--png DIR` writes one preview per job, so a screen can be looked at and read
+back without an emulator: `--check` says "the alphabet exists", the PNG says
+"this is what the build shows". The palette is a grey ramp (index 0 white,
+higher indices darker), not the game's colours; the pixels are the decoded
+palette indices, and the listed pointers are checked first, so a build that
+moved a sheet is refused instead of previewed under the old name.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.
