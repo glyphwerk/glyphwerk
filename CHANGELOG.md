@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### `gfx screen --read`: read a baked screen back to text
+- `python -m glyphwerk.gfx.screen --check --alphabet out.json` writes the harvested letter art of a job; `--read --alphabet out.json --report r.json` transcribes every line band of a built ROM and compares it to the job's `new_text`. A run that matches no saved letter becomes `?` with its x position in `unknown`, and the command exits 1. A wrong or clipped glyph is named instead of read as "close enough".
+- `alphabet_to_dict` / `alphabet_from_dict` keep the art as validated JSON: one-character keys plus `.final` (the wide sentence period, kept apart from the ellipsis dot), one width per art, only the three cells the model knows. `--height` sets the band rows (default 16, the ending screen's face is 20); `--read` refuses to be combined with `--check` or `--out-rom`.
+- Tests in `tests/test_gfx_screen.py`: round trip through the alphabet, a painted space, an unmatched run at its x, the JSON guard and the CLI report with its exit codes.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 

@@ -19,6 +19,10 @@ This module is that script as a job file:
   tile when its pattern already exists, appending one otherwise), recompresses
   the tile block *and* the tilemap, and places both in the original slot or in
   verified free ``FF`` space with every aligned pointer rewritten.
+* :func:`transcribe` runs the measurement backwards: with a saved alphabet it
+  reads each ink run cell for cell and prints the line. A run that matches no
+  saved letter becomes ``?`` with its x position, so a wrong build fails by name
+  instead of being accepted as "close enough". No OCR, no confidence score.
 
 Nothing about the ROM is hard-coded: offsets, lines, palette pairs and the
 replacement text live in a JSON job file. Everything except the final byte
@@ -28,6 +32,11 @@ Usage::
 
     python -m glyphwerk.gfx.screen --rom IN.gba --job link_screens.json \
         --out-rom OUT.gba --report OUT.json
+
+    python -m glyphwerk.gfx.screen --rom IN.gba --job job.json \
+        --check --alphabet letters.json          # pin the harvested art
+    python -m glyphwerk.gfx.screen --rom OUT.gba --job job.json \
+        --alphabet letters.json --read --report read.json
 """
 from __future__ import annotations
 
@@ -51,6 +60,7 @@ MAX_TILES = 0x3FF  # 10 bits; bit 10 is the x-flip
 DEFAULT_SPACE = 6
 DEFAULT_START = 8
 DEFAULT_GAP = 1
+DEFAULT_BAND = 16   # rows of one baked line; the ending screen's face is 20
 
 
 def _offset(value: int | str) -> int:
@@ -317,6 +327,119 @@ def replay(glyphs: dict[str, tuple[str, ...]], measured, pixels: bytes | bytearr
                                          f"x={start + dx} y={line.top + dy}")
 
 
+@dataclass(frozen=True)
+class TranscribedLine:
+    """What the pixels of one line band actually say."""
+
+    top: int
+    text: str
+    unknown: tuple[int, ...] = ()
+
+
+def alphabet_to_dict(glyphs: dict[str, tuple[str, ...]]) -> dict[str, list[str]]:
+    """Serialise a harvested alphabet as plain JSON-friendly rows."""
+    return {char: list(art) for char, art in sorted(glyphs.items())}
+
+
+def alphabet_from_dict(data: dict, name: str = "alphabet") -> dict[str, tuple[str, ...]]:
+    """Read an alphabet written by :func:`alphabet_to_dict`.
+
+    The rows are the only content of an alphabet, so they are validated instead
+    of trusted: a char key, non-empty rows, one width for all rows, and only the
+    three cells the model knows (``1`` ink, ``2`` shadow, ``.`` field).
+    """
+    if not isinstance(data, dict) or not data:
+        raise ValueError(f"{name}: empty alphabet")
+    glyphs: dict[str, tuple[str, ...]] = {}
+    for char, rows in data.items():
+        # ".final" is the one named art: the wide sentence period, kept apart
+        # from the narrow ellipsis dot because the two are different pixels.
+        if not isinstance(char, str) or (len(char) != 1 and char != ".final"):
+            raise ValueError(f"{name}: {char!r} is not a single character")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"{name}: {char!r} has no rows")
+        if any(not isinstance(row, str) or not row for row in rows):
+            raise ValueError(f"{name}: {char!r} has an empty row")
+        if len({len(row) for row in rows}) != 1:
+            raise ValueError(f"{name}: {char!r} has rows of different widths")
+        bad = {cell for row in rows for cell in row} - {"1", "2", "."}
+        if bad:
+            raise ValueError(f"{name}: {char!r} uses {sorted(bad)}")
+        glyphs[char] = tuple(rows)
+    return glyphs
+
+
+def _read_art(pixels: bytes | bytearray, top: int, start: int, width: int,
+              core: int, edge: int, *, size: int, height: int) -> tuple[str, ...]:
+    return tuple("".join(_normalised(pixels[(top + dy) * size + start + dx], core, edge)
+                         for dx in range(width)) for dy in range(height))
+
+
+def _cell_differences(left: tuple[str, ...],
+                      right: tuple[str, ...]) -> list[tuple[int, int]]:
+    return [(dy, dx) for dy, (a, b) in enumerate(zip(left, right, strict=False))
+            for dx, (x, y) in enumerate(zip(a, b, strict=False)) if x != y]
+
+
+def transcribe(pixels: bytes | bytearray,
+               lines: tuple[Line, ...] | list[Line],
+               glyphs: dict[str, tuple[str, ...]], *,
+               size: int = DEFAULT_SIZE, height: int = DEFAULT_BAND,
+               gap: int = DEFAULT_GAP, space: int = DEFAULT_SPACE) -> list[TranscribedLine]:
+    """Read the words back out of a screen with a known alphabet.
+
+    This is :func:`harvest` and :func:`render_line` run backwards: one ink run is
+    one letter, its art is compared cell for cell with the alphabet, and the gap
+    between two runs becomes spaces. No OCR and no confidence: a run that matches
+    nothing becomes ``?`` and its x position is reported, so a wrong build is
+    named instead of smoothed over.
+
+    The alphabet's ``.final`` (wide sentence period) and ``.`` (ellipsis dot) are
+    both read as ``.``; the width tells them apart, so they must stay two entries.
+    """
+    by_width: dict[int, list[tuple[str, tuple[str, ...]]]] = {}
+    for char, art in glyphs.items():
+        by_width.setdefault(len(art[0]), []).append(
+            ("." if char == ".final" else char, art))
+    advance = advances(glyphs, gap)
+
+    lines_read: list[TranscribedLine] = []
+    for line in lines:
+        runs = core_runs(pixels, size, line.top, line.core, height)
+        text = ""
+        unknown: list[int] = []
+        cursor = None
+        for start, end in runs:
+            # One run is the ink of one letter; the art adds its one-pixel drop
+            # shadow column, exactly as harvest measures it.
+            width = end - start + 1
+            art = _read_art(pixels, line.top, start, width, line.core, line.edge,
+                            size=size, height=height)
+            match = None
+            for char, candidate in by_width.get(width, ()):
+                differences = _cell_differences(candidate, art)
+                if not differences:
+                    match = char
+                    break
+                # The game clips the shadow column of a line's last letter.
+                if match is None and all(dx == width - 1 for _dy, dx in differences):
+                    match = char
+            if match is None:
+                unknown.append(start)
+                text += "?"
+                cursor = start + width + gap
+                continue
+            if cursor is not None:
+                # A space paints `space` pixels and does not add the letter gap,
+                # so whole spaces are what is left after the previous advance.
+                text += " " * max(0, round((start - cursor) / space)) if space else ""
+            text += match
+            cursor = start + advance[match]
+        lines_read.append(TranscribedLine(top=line.top, text=text,
+                                          unknown=tuple(unknown)))
+    return lines_read
+
+
 def clear_line(pixels: bytearray, line: Line, *, size: int = DEFAULT_SIZE,
                start: int = DEFAULT_START, box: tuple[int, int] | None = None,
                background: int = 1, height: int = 16) -> None:
@@ -551,7 +674,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-rom", type=Path, help="write the patched ROM")
     parser.add_argument("--report", type=Path, help="write a JSON report")
     parser.add_argument("--check", action="store_true", help="measure only, write nothing")
+    parser.add_argument("--alphabet", type=Path,
+                        help="read/write the harvested letter art as JSON")
+    parser.add_argument("--read", action="store_true",
+                        help="read the screen with --alphabet and compare to the job's new_text")
+    parser.add_argument("--height", type=int, default=DEFAULT_BAND,
+                        help=f"rows of one line band (default {DEFAULT_BAND})")
     args = parser.parse_args(argv)
+    if args.read and not args.alphabet:
+        parser.error("--read needs --alphabet: the letters are harvested elsewhere")
+    if args.read and (args.check or args.out_rom):
+        parser.error("--read only measures; do not combine it with --check or --out-rom")
 
     jobs: list[ScreenJob] = []
     for path in args.job:
@@ -570,8 +703,38 @@ def main(argv: list[str] | None = None) -> int:
             found, measured = harvest(job.lines, pixels)
             replay(found, measured, pixels)
             merge(glyphs, found)
-        print(f"{len(glyphs)} arts, {len(jobs)} screen(s), {sum(len(j.lines) for j in jobs)} lines")
+        if args.alphabet:
+            args.alphabet.write_text(json.dumps(
+                {"alphabet": alphabet_to_dict(glyphs)}, indent=1) + "\n", encoding="utf-8")
+        print(f"{len(glyphs)} arts, {len(jobs)} screen(s), {sum(len(j.lines) for j in jobs)} lines"
+              + (f", alphabet {args.alphabet}" if args.alphabet else ""))
         return 0
+
+    if args.read:
+        glyphs = alphabet_from_dict(
+            json.loads(args.alphabet.read_text(encoding="utf-8")).get("alphabet"),
+            args.alphabet.name)
+        rom = args.rom.read_bytes()
+        rows = []
+        for job in jobs:
+            pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
+            read = transcribe(pixels, job.lines, glyphs, height=args.height,
+                              gap=job.gap, space=job.space)
+            for line, got in zip(job.lines, read, strict=True):
+                rows.append({"screen": job.name, "top": got.top,
+                             "expected": line.new_text, "read": got.text,
+                             "unknown": list(got.unknown),
+                             "ok": got.text == line.new_text and not got.unknown})
+                status = "ok" if rows[-1]["ok"] else "MISMATCH"
+                print(f"{job.name} {got.top}: {got.text!r} ({status})")
+        matched = sum(1 for row in rows if row["ok"])
+        data = {"ok": matched == len(rows), "lines": len(rows), "matched": matched,
+                "rows": rows}
+        if args.report:
+            args.report.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n",
+                                   encoding="utf-8")
+        print(json.dumps({key: data[key] for key in ("ok", "lines", "matched")}))
+        return 0 if data["ok"] else 1
     if not args.out_rom:
         parser.error("--out-rom is required unless --check is used")
     patched, reports = apply(args.rom.read_bytes(), jobs)

@@ -213,6 +213,17 @@ fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
 
+Reading a shipped screen back is the same measurement run backwards:
+`--check --alphabet LETTERS.json` saves the harvested art, and
+`--read --alphabet LETTERS.json --report READ.json` transcribes every line band
+of the built ROM and compares it to the job's `new_text`. A run that matches no
+saved letter becomes `?` and its x position is reported in `unknown`, and the
+command exits 1 - a build with a wrong or clipped glyph is named instead of
+being read as "close enough". The alphabet is plain JSON (one width per art,
+`.` and `.final` kept apart because the sentence period is wider than an
+ellipsis dot); `--height` sets the band rows, 16 by default and 20 for the
+ending screen's larger face.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.

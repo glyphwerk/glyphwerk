@@ -6,6 +6,7 @@ tilemap and a 256-KB ROM of free ``FF`` space. No game data is involved.
 """
 from __future__ import annotations
 
+import json
 import struct
 
 import pytest
@@ -17,6 +18,8 @@ from glyphwerk.gfx.screen import (
     ScreenJob,
     _expect_pointer,
     advances,
+    alphabet_from_dict,
+    alphabet_to_dict,
     apply,
     compose_tiles,
     core_runs,
@@ -25,7 +28,9 @@ from glyphwerk.gfx.screen import (
     load_jobs_from_dict,
     merge,
     render_line,
+    transcribe,
 )
+from glyphwerk.gfx.screen import main as screen_main
 
 SIZE = 256
 BACKGROUND = 1
@@ -310,3 +315,126 @@ def test_compose_tiles_refuses_an_index_that_reaches_the_flip_bit() -> None:
     tiles = bytes(0x00 for _ in range(1030 * TILE_BYTES))
     with pytest.raises(ValueError, match="10-bit"):
         compose_tiles(pixels, tiles, [0] * 1024, size=SIZE)
+
+
+def _lines_for_read() -> list[Line]:
+    """The two fixture lines with ``new_text`` equal to what is drawn.
+
+    The sentence period of the first line is the wide art (stored as
+    ``.final``), the three dots of the second line are the narrow one.
+    """
+    return [
+        Line(8, "AA.", "AA.", GREY, GREY_SHADOW),
+        Line(32, "B...", "B...", RED, RED_SHADOW),
+    ]
+
+
+def test_transcribe_reads_back_the_drawn_lines() -> None:
+    pixels = _image()
+    lines = _lines_for_read()
+    glyphs, _measured = harvest(lines, pixels)
+    read = transcribe(pixels, lines, glyphs)
+    assert [(line.top, line.text) for line in read] == [(8, "AA."), (32, "B...")]
+    # Both period arts are read as ".", the width keeps them apart.
+    assert ".final" in glyphs
+    assert all(not line.unknown for line in read)
+
+
+def test_transcribe_turns_one_blank_between_runs_into_one_space() -> None:
+    pixels = _image()
+    _draw(pixels, 56, "A A", GREY, GREY_SHADOW)
+    glyphs, _measured = harvest([Line(8, "AAF", "AAF", GREY, GREY_SHADOW)], pixels)
+    read = transcribe(pixels, [Line(56, "A A", "A A", GREY, GREY_SHADOW)], glyphs)
+    # A space is not a wider letter gap: it is painted 6 pixels wide.
+    assert read[0].text == "A A"
+    assert read[0].unknown == ()
+
+
+def test_transcribe_names_the_x_of_a_run_it_cannot_match() -> None:
+    pixels = _image()
+    lines = _lines_for_read()
+    glyphs, _measured = harvest(lines, pixels)
+    partial = {char: art for char, art in glyphs.items() if char != "B"}
+    read = transcribe(pixels, lines, partial)
+    # A missing letter is reported at its x, not guessed and not dropped.
+    assert read[1].text == "?..."
+    assert read[1].unknown == (8,)
+    assert read[0].text == "AA."
+
+
+def test_alphabet_round_trips_through_json() -> None:
+    pixels = _image()
+    glyphs, _measured = harvest(_lines_for_read(), pixels)
+    assert ".final" in glyphs
+    restored = alphabet_from_dict(alphabet_to_dict(glyphs), "round trip")
+    assert restored == glyphs
+    assert ".final" in restored
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({}, "empty alphabet"),
+        ({"AB": ["1."]}, "not a single character"),
+        ({"A": []}, "has no rows"),
+        ({"A": ["1.", ""]}, "empty row"),
+        ({"A": ["1.", "1"]}, "different widths"),
+        ({"A": ["1x"]}, "uses \\['x'\\]"),
+    ],
+)
+def test_alphabet_from_dict_refuses_art_it_cannot_read(data: dict,
+                                                       message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        alphabet_from_dict(data, "test alphabet")
+
+
+def test_read_cli_writes_a_report_and_fails_on_a_mismatch(tmp_path) -> None:
+    rom, meta = _rom([_image()])
+    sheet, map_offset, site, map_site = meta[0]
+    rom_path = tmp_path / "fixture.gba"
+    rom_path.write_bytes(bytes(rom))
+    job = {
+        "name": "demo", "sheet": hex(sheet), "map": hex(map_offset),
+        "sheet_pointers": [hex(site)], "map_pointers": [hex(map_site)],
+        "background": BACKGROUND, "space": 6, "start": 8, "gap": 1,
+        "box": [8, 232],
+        "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
+                   "text": "AA.", "new_text": "AA."},
+                  {"top": 32, "core": RED, "edge": RED_SHADOW,
+                   "text": "B...", "new_text": "B..."}],
+    }
+    job_path = tmp_path / "job.json"
+    job_path.write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+    alphabet_path = tmp_path / "alphabet.json"
+    report_path = tmp_path / "read.json"
+
+    assert screen_main(["--rom", str(rom_path), "--job", str(job_path),
+                        "--check", "--alphabet", str(alphabet_path)]) == 0
+    written = json.loads(alphabet_path.read_text(encoding="utf-8"))
+    assert alphabet_from_dict(written["alphabet"]) == harvest(
+        _lines_for_read(), _image())[0]
+
+    assert screen_main(["--rom", str(rom_path), "--job", str(job_path),
+                        "--alphabet", str(alphabet_path), "--read",
+                        "--report", str(report_path)]) == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is True
+    assert report["matched"] == 2
+
+    job["lines"][0]["new_text"] = "ZZ"
+    job_path.write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+    assert screen_main(["--rom", str(rom_path), "--job", str(job_path),
+                        "--alphabet", str(alphabet_path), "--read",
+                        "--report", str(report_path)]) == 1
+    assert json.loads(report_path.read_text(encoding="utf-8"))["matched"] == 1
+
+
+def test_read_cli_needs_an_alphabet(tmp_path) -> None:
+    job_path = tmp_path / "job.json"
+    job_path.write_text(json.dumps({"jobs": [{"name": "demo", "sheet": "0x1000",
+                                              "map": "0x2000", "lines": [
+                                                  {"top": 8, "core": 2, "edge": 3,
+                                                   "text": "A", "new_text": "A"}]}]}),
+                        encoding="utf-8")
+    with pytest.raises(SystemExit, match="2"):
+        screen_main(["--rom", str(job_path), "--job", str(job_path), "--read"])
