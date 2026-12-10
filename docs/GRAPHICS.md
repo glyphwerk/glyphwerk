@@ -221,6 +221,10 @@ palette indices, and the listed pointers are checked first, so a build that
 moved a sheet is refused instead of previewed under the old name.
 The job name is used as a file name: a name that contains a path separator, is empty or repeats another job's name is refused, so a job file cannot choose where the preview lands.
 
+`--png` alone does not enforce a job's pinned image hash, on purpose: a translated or
+rebuilt screen *is* a different image, and the preview exists to look at that
+one. `--check` still enforces the pin before it harvests.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.
