@@ -82,6 +82,28 @@ def _expect_pointer(rom: bytes | bytearray, site: int, offset: int) -> None:
                          f"expected {GBA_BASE + offset:#010x}")
 
 
+def _pointer(rom: bytes | bytearray, site: int) -> int:
+    """The offset one aligned GBA pointer word addresses."""
+    return int.from_bytes(rom[site:site + 4], "little") - GBA_BASE
+
+
+def _listed_target(rom: bytes | bytearray, sites: tuple[int, ...], fallback: int, *,
+                   kind: str, name: str) -> int:
+    """Resolve a stream through its listed pointer sites.
+
+    A rewritten screen that did not fit in place has been moved and its pointers
+    updated, so reading a built ROM means following the word, not trusting the
+    offset the job measured on the English source.
+    """
+    if not sites:
+        return fallback
+    targets = {_pointer(rom, site) for site in sites}
+    if len(targets) != 1:
+        raise ValueError(f"{name}: {kind} pointers disagree: "
+                         + ", ".join(f"{target:#x}" for target in sorted(targets)))
+    return targets.pop()
+
+
 def _verify_screen(pixels: bytes | bytearray, job: ScreenJob) -> None:
     """Refuse a composed screen that is not the one the lines were measured on.
 
@@ -237,6 +259,19 @@ def _normalised(value: int, core: int, edge: int) -> str:
     return "."
 
 
+def _last_column_only(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    """True when two arts of one width differ only in their shadow column."""
+    width = len(left[0])
+    if not width or len(right[0]) != width:
+        return False
+    return all(a[:-1] == b[:-1] for a, b in zip(left, right, strict=True))
+
+
+def _shadow_cells(art: tuple[str, ...]) -> int:
+    """How many pixels of the last (shadow) column the art paints."""
+    return sum(row[-1] != "." for row in art)
+
+
 def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             size: int = DEFAULT_SIZE, height: int = 16) -> tuple[dict, list]:
     """Letter art (colour-normalised) plus the measured positions of one screen.
@@ -245,8 +280,15 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
     field. Two arts of the same character are only allowed for ``.``: the
     sentence period is wider than a dot of an ellipsis, so the wide one is
     stored as ``.final``.
+
+    The one other tolerance is the shadow column of a line's *last* letter: the
+    game clips it, so a terminal run can be one shadow column short of the same
+    letter mid-line (``"please follow ... your"`` ends in a clipped ``r``). That
+    run keeps the fuller art instead of failing, and the check stays strict for
+    every letter that is not at a line end.
     """
     glyphs: dict[str, tuple[str, ...]] = {}
+    clipped: set[str] = set()        # stored art came from a line's last run
     measured = []
     for line in lines:
         letters = [char for char in line.text if char != " "]
@@ -255,6 +297,7 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             raise ValueError(f"{line.text!r}: {len(runs)} ink runs for {len(letters)} letters")
         for i, (start, end) in enumerate(runs):
             char = letters[i]
+            final = i + 1 == len(runs)
             width = end - start + 1          # ink plus its one-pixel shadow
             art = tuple("".join(_normalised(pixels[(line.top + dy) * size + start + dx],
                                             line.core, line.edge)
@@ -262,13 +305,26 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             previous = glyphs.get(char)
             if previous is not None and previous != art:
                 if char != ".":
-                    raise ValueError(f"letter {char!r} has two arts "
-                                     f"({line.top}, {start})")
-                wide = max((previous, art), key=lambda item: len(item[0]))
-                glyphs[".final"] = wide
-                glyphs["."] = previous if wide is art else art
+                    if not ((final or char in clipped)
+                            and _last_column_only(previous, art)):
+                        raise ValueError(f"letter {char!r} has two arts "
+                                         f"({line.top}, {start})")
+                    # Keep the art with the painted shadow, whatever order the
+                    # lines were measured in.
+                    fuller = art if _shadow_cells(art) > _shadow_cells(previous) else previous
+                    glyphs[char] = fuller
+                    if fuller is art:
+                        clipped.discard(char)
+                else:
+                    wide = max((previous, art), key=lambda item: len(item[0]))
+                    glyphs[".final"] = wide
+                    glyphs["."] = previous if wide is art else art
             else:
                 glyphs[char] = art
+                if final:
+                    clipped.add(char)
+                else:
+                    clipped.discard(char)
         measured.append((line, runs, letters))
     return glyphs, measured
 
@@ -310,16 +366,21 @@ def advances(glyphs: dict[str, tuple[str, ...]], gap: int = DEFAULT_GAP) -> dict
 
 def replay(glyphs: dict[str, tuple[str, ...]], measured, pixels: bytes | bytearray, *,
            size: int = DEFAULT_SIZE, height: int = 16) -> None:
-    """Prove that the harvested art at the measured positions is the source."""
+    """Prove that the harvested art at the measured positions is the source.
+
+    Like :func:`harvest`, the shadow column of a line's last letter is not
+    compared: the game clips it, so that run is allowed to be one column short.
+    """
     for line, runs, letters in measured:
         for i, (start, _end) in enumerate(runs):
             char = letters[i]
+            at_end = i + 1 == len(runs)
             final = char == "." and i + 1 == len(letters) and line.text.endswith(".") \
                 and not line.text.endswith("...")
             art = glyphs[".final" if final and ".final" in glyphs else char]
             for dy, row in enumerate(art):
                 for dx, cell in enumerate(row):
-                    if cell == ".":
+                    if cell == "." or (at_end and dx + 1 == len(row)):
                         continue
                     value = pixels[(line.top + dy) * size + start + dx]
                     if value != (line.core if cell == "1" else line.edge):
@@ -409,20 +470,23 @@ def transcribe(pixels: bytes | bytearray,
         text = ""
         unknown: list[int] = []
         cursor = None
-        for start, end in runs:
+        for index, (start, end) in enumerate(runs):
             # One run is the ink of one letter; the art adds its one-pixel drop
             # shadow column, exactly as harvest measures it.
             width = end - start + 1
             art = _read_art(pixels, line.top, start, width, line.core, line.edge,
                             size=size, height=height)
+            at_end = index + 1 == len(runs)
             match = None
             for char, candidate in by_width.get(width, ()):
                 differences = _cell_differences(candidate, art)
                 if not differences:
                     match = char
                     break
-                # The game clips the shadow column of a line's last letter.
-                if match is None and all(dx == width - 1 for _dy, dx in differences):
+                # The game clips the shadow column of a line's last letter; that
+                # run may differ from the saved art in its last column only.
+                if at_end and match is None and all(dx == width - 1
+                                                    for _dy, dx in differences):
                     match = char
             if match is None:
                 unknown.append(start)
@@ -679,7 +743,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--read", action="store_true",
                         help="read the screen with --alphabet and compare to the job's new_text")
     parser.add_argument("--height", type=int, default=DEFAULT_BAND,
-                        help=f"rows of one line band (default {DEFAULT_BAND})")
+                        help="rows of one line band, used by --check and --read "
+                             f"(default {DEFAULT_BAND}; the Link screens use 12, "
+                             "the ending face 20)")
     args = parser.parse_args(argv)
     if args.read and not args.alphabet:
         parser.error("--read needs --alphabet: the letters are harvested elsewhere")
@@ -700,8 +766,8 @@ def main(argv: list[str] | None = None) -> int:
                 _expect_pointer(rom, site, job.map)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
             _verify_screen(pixels, job)
-            found, measured = harvest(job.lines, pixels)
-            replay(found, measured, pixels)
+            found, measured = harvest(job.lines, pixels, height=args.height)
+            replay(found, measured, pixels, height=args.height)
             merge(glyphs, found)
         if args.alphabet:
             args.alphabet.write_text(json.dumps(
@@ -717,7 +783,13 @@ def main(argv: list[str] | None = None) -> int:
         rom = args.rom.read_bytes()
         rows = []
         for job in jobs:
-            pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
+            # A moved screen is read through its pointer words, exactly like
+            # ``apply`` writes it; a job without sites uses its measured offset.
+            sheet = _listed_target(rom, job.sheet_pointers, job.sheet,
+                                   kind="sheet", name=job.name)
+            mapping = _listed_target(rom, job.map_pointers, job.map,
+                                     kind="map", name=job.name)
+            pixels, _s, _m = decode_screen(rom, sheet, mapping)
             read = transcribe(pixels, job.lines, glyphs, height=args.height,
                               gap=job.gap, space=job.space)
             for line, got in zip(job.lines, read, strict=True):
