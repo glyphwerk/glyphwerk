@@ -4,13 +4,14 @@ import * as play from './js/play.js';
 import * as items from './js/items.js';
 import * as texts from './js/texts.js';
 import * as trainers from './js/trainers.js';
+import * as world from './js/world.js';
 import * as gfx from './js/gfx.js';
 import * as check from './js/check.js';
 import * as profiles from './js/profiles.js';
 import { openPalette } from './js/palette.js';
 
-const VIEWS = { spielen: play, dinge: items, texte: texts, trainer: trainers, grafik: gfx, pruefen: check, profile: profiles };
-const NEEDS_ROM = new Set(['dinge', 'texte', 'trainer', 'grafik', 'pruefen']);
+const VIEWS = { spielen: play, dinge: items, texte: texts, trainer: trainers, welt: world, grafik: gfx, pruefen: check, profile: profiles };
+const NEEDS_ROM = new Set(['dinge', 'texte', 'trainer', 'welt', 'grafik', 'pruefen']);
 const mounted = new Set();
 let current = null;
 

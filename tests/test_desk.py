@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from glyphwerk.codec.pcs import encode
-from glyphwerk.desk import cheats, hackprofile, saves, tables
+from glyphwerk.desk import cheats, hackprofile, maps, saves, tables
 from glyphwerk.desk.content import string_end
 
 
@@ -202,3 +202,52 @@ def test_profiles_live_in_home(tmp_path, monkeypatch):
     assert p.id == "pokemon-testhack" and (tmp_path / "desk/hacks/pokemon-testhack/profil.json").exists()
     found, lang = hackprofile.find_for(ident)
     assert found.id == p.id and lang["sprache"] == "de"
+
+
+def _synthetic_world() -> bytes:
+    rom = bytearray(0x10000)
+    P = 0x08000000
+
+    def w32(o, v):
+        struct.pack_into("<I", rom, o, v)
+
+    w32(0x1000, 10)
+    w32(0x1004, 8)
+    for k in range(4):
+        w32(0x1008 + 4 * k, P + 0x2000)
+    rom[0x1100:0x1104] = bytes([1, 0, 0, 1])
+    w32(0x1104, P + 0x1200)
+    w32(0x1110, P + 0x1300)
+    rom[0x1200] = 1
+    struct.pack_into("<hh", rom, 0x1204, 3, 4)
+    w32(0x1210, P + 0x3000)
+    struct.pack_into("<hh", rom, 0x1300, 5, 6)
+    rom[0x1305] = 7
+    w32(0x1308, 13 | (0x20 << 16) | (1 << 24))
+    for g in range(3):
+        h = 0x1400 + 0x40 * g
+        w32(h, P + 0x1000)
+        w32(h + 4, P + 0x1100)
+        rom[h + 20] = 0x58
+        w32(0x1600 + 0x10 * g, P + h)
+        w32(0x1700 + 4 * g, P + 0x1600 + 0x10 * g)
+    for k in range(20):
+        w32(0x1800 + 4 * k, P + 0x1900 + 8 * k)
+        rom[0x1900 + 8 * k:0x1900 + 8 * k + 4] = bytes([0xBB, 0xBC, 0xBD, 0xFF])
+    rom[0x3000:0x300C] = bytes.fromhex("1a00800d001a018001000901")
+    return bytes(rom)
+
+
+def test_maps_events_and_item_sources():
+    rom = _synthetic_world()
+    res = maps.read_maps(rom)
+    assert res["ok"] and res["offset"] == 0x1700 and len(res["maps"]) == 3
+    m = res["maps"][0]
+    assert (m.width, m.height, m.name) == (10, 8, "ABC")
+    assert m.objects[0]["x"] == 3 and m.objects[0]["script"] == 0x3000
+    assert m.signs[0]["item"] == 13 and m.signs[0]["menge"] == 1
+    src = maps.item_sources(rom, res["maps"])
+    arts = sorted(s["art"] for s in src[13])
+    assert arts.count("versteckt") == 3 and "Fund" in arts
+    fund = next(s for s in src[13] if s["art"] == "Fund")
+    assert fund["sicher"] and fund["wo"].startswith("Figur 1")

@@ -147,6 +147,7 @@ function renderDetail(el) {
   const desc = (r.description || '').replace(/\\n|\\l|\\p/g, '\n');
   const pocketName = r.pocket && r.pocket !== '0' ? r.pocket : 'ohne Tasche';
   const shopBox = h('div', { class: 'shop-usage' }, h('span', { class: 'muted' }, 'Suche in den Läden …'));
+  const placeBox = h('div', { class: 'place-usage' }, h('span', { class: 'muted' }, 'Suche auf den Karten …'));
   const myEdits = edits.filter((e) => e.table === 'items' && Number(e.index) === r.index);
   el.append(
     h('div', { class: 'item-grid' },
@@ -180,6 +181,7 @@ function renderDetail(el) {
             h('span', { class: 'help' }, 'Wirkt sofort im laufenden Spiel. Die ROM-Datei bleibt unberührt.'))),
         h('section', { class: 'item-block' }, h('h3', { class: 'block-head' }, 'Beschreibung'), h('p', { class: 'gametext' }, desc || '–')),
         h('section', { class: 'item-block' }, h('h3', { class: 'block-head' }, 'In Läden'), shopBox),
+        h('section', { class: 'item-block' }, h('h3', { class: 'block-head' }, 'Fundorte und Geschenke'), placeBox),
         h('section', { class: 'item-block' }, h('h3', { class: 'block-head' }, 'Änderungen an diesem Item'),
           myEdits.length ? h('table', { class: 'grid-table compact' },
             h('thead', null, h('tr', null, h('th', null, 'Feld'), h('th', null, 'Original'), h('th', null, 'Neu'), h('th', null, 'Zeit'))),
@@ -190,6 +192,26 @@ function renderDetail(el) {
               h('td', { class: 'mono tnum muted' }, e.zeit || '–')))))
             : h('p', { class: 'muted small' }, 'Keine. Original wie in der ROM.')))));
   fillShopUsage(shopBox, r.index);
+  fillPlaces(placeBox, r.index);
+}
+
+const ART = { versteckt: 'versteckt', Fund: 'Itemball', Geschenk: 'Geschenk' };
+async function fillPlaces(box, index) {
+  try {
+    const d = await api('items/herkunft?item=' + index);
+    clear(box);
+    if (!d.karten_ok) { box.append(h('span', { class: 'muted small' }, 'Karten in dieser ROM nicht gefunden.')); return; }
+    const rows = d.orte || [];
+    if (!rows.length) { box.append(h('span', { class: 'muted small' }, 'Auf keiner Karte gefunden (Skripte ohne Kartenbezug zählen hier nicht).')); return; }
+    box.append(h('table', { class: 'grid-table compact' },
+      h('thead', null, h('tr', null, h('th', null, 'Art'), h('th', null, 'Karte'), h('th', null, 'Stelle'), h('th', null, 'Menge'), h('th', null, ''))),
+      h('tbody', null, rows.map((o) => h('tr', null,
+        h('td', null, ART[o.art] || o.art),
+        h('td', null, o.karte || h('span', { class: 'muted' }, 'Skript ' + (o.adr || ''))),
+        h('td', { class: 'mono muted' }, o.wo || '–'),
+        h('td', { class: 'mono tnum' }, String(o.menge || 1)),
+        h('td', null, o.sicher ? null : h('span', { class: 'badge', title: 'Skript liegt nur in der Nähe eines Karten-Ereignisses' }, 'ungefähr')))))));
+  } catch (e) { clear(box).append(h('span', { class: 'muted small' }, 'Fundorte nicht lesbar: ' + e.message)); }
 }
 
 async function fillShopUsage(box, index) {
@@ -203,7 +225,7 @@ async function fillShopUsage(box, index) {
     if (!hits.length) { box.append(h('span', { class: 'muted small' }, `In keinem der ${num(shops.length)} gefundenen Läden.`)); return; }
     for (const { s, i } of hits) {
       box.append(h('button', { type: 'button', class: 'chip', title: 'Liste ' + hex(s.list, 7), onclick: () => { shopSel = s.list; tab = 'shops'; bar.querySelector('.seg').set('shops'); render(); } },
-        'Laden ' + (i + 1), h('span', { class: 'mono muted' }, hex(s.list, 7))));
+        s.ort ? s.ort.karte : 'Laden ' + (i + 1), h('span', { class: 'mono muted' }, hex(s.list, 7))));
     }
   } catch (e) { clear(box).append(h('span', { class: 'muted small' }, 'Läden nicht lesbar: ' + e.message)); }
 }

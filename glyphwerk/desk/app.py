@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, pokeapi, saves, tables
+from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -150,6 +150,32 @@ class Studio:
             count = it["table"].get("count", 0)
             self.cache["shops"] = tables.find_shops(self.rom, count, names) if count else []
         return self.cache["shops"]
+
+    def world(self) -> dict:
+        """Maps, event index and 'what happens where' (cached per ROM)."""
+        self.need_rom()
+        if "world" not in self.cache:
+            res = maps.read_maps(self.rom)
+            if not res["ok"]:
+                self.cache["world"] = {"ok": False, "reason": res.get("reason", ""), "maps": [], "places": None,
+                                       "items": {}, "trainers": {}}
+            else:
+                pl = maps.Places(res["maps"])
+                self.cache["world"] = {"ok": True, "offset": res["offset"], "names_offset": res["names_offset"],
+                                       "maps": res["maps"], "places": pl,
+                                       "items": maps.item_sources(self.rom, res["maps"], pl),
+                                       "trainers": maps.trainer_places(self.rom, pl)}
+        return self.cache["world"]
+
+    def shop_places(self) -> list[dict]:
+        w = self.world()
+        out = []
+        for s in self.shops():
+            s = dict(s)
+            where = w["places"].where(s["command"]) if w["places"] and isinstance(s.get("command"), int) else None
+            s["ort"] = where
+            out.append(s)
+        return out
 
     def names(self, kind: str) -> list[str]:
         self.need_rom()
@@ -335,9 +361,12 @@ class Handler(BaseHTTPRequestHandler):
             if fn is None:
                 parts = path[5:].split("/")
                 fn = getattr(self, f"api_{method.lower()}_{parts[0]}_{parts[1]}_id", None) if len(parts) >= 3 else None
+                if fn is not None:
+                    return fn(parts[2], q)
+                fn = getattr(self, f"api_{method.lower()}_{parts[0]}_id", None) if len(parts) == 2 else None
                 if fn is None:
                     raise ApiError("unbekannter Pfad", 404)
-                return fn(parts[2], q)
+                return fn(parts[1], q)
             if method == "POST":
                 return fn(q)
             return fn(q)
@@ -653,7 +682,43 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, rgba_png(24, 24, rgba), "image/png", {"Cache-Control": "max-age=3600"})
 
     def api_get_shops(self, q):
-        self._json({"shops": self.studio.shops()})
+        self._json({"shops": self.studio.shop_places()})
+
+    def api_get_items_herkunft(self, q):
+        """Where an item comes from: shops that sell it, hidden spots, item balls and gifts."""
+        st = self.studio
+        idx = int(q.get("item", 0))
+        w = st.world()
+        shops = [{"command": s.get("command"), "ort": s.get("ort")} for s in st.shop_places()
+                 if idx in (s.get("items") or [])]
+        self._json({"item": idx, "laeden": shops, "orte": w["items"].get(idx, []), "karten_ok": w["ok"]})
+
+    # ------------------------------------------------------------ world
+    def api_get_maps(self, q):
+        w = self.studio.world()
+        self._json({"ok": w["ok"], "reason": w.get("reason", ""),
+                    "tabelle": f"{w['offset']:07X}" if w.get("offset") is not None else "",
+                    "maps": [m.short() for m in w["maps"]]})
+
+    def api_get_maps_id(self, mid, q):
+        w = self.studio.world()
+        g, _, n = mid.partition(".")
+        m = next((m for m in w["maps"] if m.group == int(g) and m.num == int(n or 0)), None)
+        if not m:
+            raise ApiError("keine solche Karte", 404)
+        trainers = {o["id"]: tid for tid, ws in w["trainers"].items() for x in ws
+                    if x["group"] == m.group and x["num"] == m.num
+                    for o in m.objects if x["wo"].startswith(f"Figur {o['id']} ")}
+        objs = []
+        for o in m.objects:
+            o = dict(o, script=f"{o['script']:07X}" if o["script"] >= 0 else "")
+            if o["id"] in trainers:
+                o["trainer_id"] = trainers[o["id"]]
+            objs.append(o)
+        signs = [dict(x, script=f"{x['script']:07X}" if x.get("script", -1) >= 0 else "") for x in m.signs]
+        coords = [dict(x, script=f"{x['script']:07X}" if x["script"] >= 0 else "") for x in m.coords]
+        self._json(dict(m.short(), objects_list=objs, warps_list=m.warps, coords_list=coords, signs_list=signs,
+                        map_scripts=[f"{s:07X}" for s in m.map_scripts]))
 
     def api_post_edit(self, q):
         self._json(self.studio.edit(self._body()))
@@ -744,8 +809,11 @@ class Handler(BaseHTTPRequestHandler):
         st.need_rom()
         if "trainers" not in st.cache:
             t = content.find_trainers(st.rom)
-            st.cache["trainers"] = {"table": {k: v for k, v in t.items() if k != "classes"},
-                                    "rows": content.read_trainers(st.rom, t) if t["ok"] else []}
+            rows = content.read_trainers(st.rom, t) if t["ok"] else []
+            places = st.world()["trainers"]
+            for r in rows:
+                r["orte"] = places.get(r["id"], [])
+            st.cache["trainers"] = {"table": {k: v for k, v in t.items() if k != "classes"}, "rows": rows}
         self._json(st.cache["trainers"])
 
     def api_get_gfx(self, q):

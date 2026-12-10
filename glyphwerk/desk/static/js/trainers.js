@@ -78,7 +78,7 @@ function render() {
   const q = search.value.trim().toLowerCase();
   const cls = classSel.value;
   const rows = data.rows.filter((r) => (!cls || r.class_name === cls) && (!onlyFlags.checked || flags.has(r.id)) &&
-    (!q || r.name.toLowerCase().includes(q) || String(r.class_name).toLowerCase().includes(q) || String(r.id) === q || r.team.some((t) => t.name.toLowerCase().includes(q))));
+    (!q || r.name.toLowerCase().includes(q) || String(r.class_name).toLowerCase().includes(q) || String(r.id) === q || r.team.some((t) => t.name.toLowerCase().includes(q)) || (r.orte || []).some((o) => o.karte.toLowerCase().includes(q))));
   const nFlag = [...flags.values()].length;
   const nEmpty = [...flags.values()].filter((f) => f.some((x) => x.kind === 'leer')).length;
   clear(meta).append(
@@ -97,13 +97,14 @@ function render() {
       h('td', { class: 'tr-name' }, r.name.trim() ? r.name : h('span', { class: 'muted' }, '(leer)'),
         r.double ? h('span', { class: 'badge b-blue tr-double', title: 'Doppelkampf' }, 'Doppel') : null),
       h('td', { class: 'tr-class' }, /^\d*$/.test(cls) ? h('span', { class: 'muted' }, 'Klasse ' + (cls || r.class)) : cls),
+      h('td', { class: 'tr-place' }, (r.orte || []).length ? h('span', { title: r.orte.map((o) => o.karte + ' · ' + o.wo).join(' / ') }, r.orte[0].karte.replace(/ \(\d+\.\d+\)$/, ''), r.orte.length > 1 ? h('span', { class: 'muted' }, ' +' + (r.orte.length - 1)) : null) : h('span', { class: 'muted' }, '–')),
       h('td', { class: 'c' }, h('span', { class: 'sex ' + (r.female ? 'w' : 'm'), title: r.female ? 'weiblich' : 'männlich' }, r.female ? 'w' : 'm')),
       h('td', { class: 'tr-hints' }, f.map((x) => h('span', { class: 'badge ' + (x.kind === 'leer' ? 'b-red' : 'b-amber'), title: x.other ? `ähnlich: „${x.other}“` : '' }, x.text + (x.other ? ' · ' + x.other : '')))),
       h('td', null, h('div', { class: 'team' }, r.team.map((t) => h('span', { class: 'mon' }, h('span', null, t.name), h('span', { class: 'lvl mono tnum' }, t.level)))))));
   }
   const tableEl = h('table', { class: 'grid-table sticky trainers' },
-    h('colgroup', null, h('col', { style: { width: '52px' } }), h('col', { style: { width: '190px' } }), h('col', { style: { width: '170px' } }), h('col', { style: { width: '48px' } }), h('col', { style: { width: '230px' } }), h('col')),
-    h('thead', null, h('tr', null, h('th', null, 'Nr.'), h('th', null, 'Name'), h('th', null, 'Klasse'), h('th', { class: 'c' }, 'w/m'), h('th', null, 'Hinweise'), h('th', null, 'Team'))),
+    h('colgroup', null, h('col', { style: { width: '52px' } }), h('col', { style: { width: '190px' } }), h('col', { style: { width: '170px' } }), h('col', { style: { width: '160px' } }), h('col', { style: { width: '48px' } }), h('col', { style: { width: '230px' } }), h('col')),
+    h('thead', null, h('tr', null, h('th', null, 'Nr.'), h('th', null, 'Name'), h('th', null, 'Klasse'), h('th', null, 'Ort'), h('th', { class: 'c' }, 'w/m'), h('th', null, 'Hinweise'), h('th', null, 'Team'))),
     tb);
   clear(body).append(tableEl);
   if (!rows.length) body.append(emptyNote('Kein Trainer passt', 'Suche oder Filter ändern.'));
