@@ -213,13 +213,19 @@ fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
 
-`--png DIR` writes one preview per job, so a screen can be looked at and read
-back without an emulator: `--check` says "the alphabet exists", the PNG says
-"this is what the build shows". The palette is a grey ramp (index 0 white,
-higher indices darker), not the game's colours; the pixels are the decoded
-palette indices, and the listed pointers are checked first, so a build that
-moved a sheet is refused instead of previewed under the old name.
-The job name is used as a file name: a name that contains a path separator, is empty or repeats another job's name is refused, so a job file cannot choose where the preview lands.
+`--png DIR` writes one preview per job, so a screen can be looked at without
+an emulator: `--check` says "the alphabet exists", the PNG says "this is what
+the input ROM shows". That is the ROM the run reads, so with `--out-rom` the
+preview shows the state *before* the run, never the patch. The palette is a
+grey ramp (index 0 white, higher indices darker), not the game's colours; the
+pixels are the decoded palette indices, and the listed pointers are checked
+first, so a build that moved a sheet is refused instead of previewed under the
+old name.
+
+The job name is used as a file name: an empty name, `.`/`..`, a path separator,
+a null byte or surrounding spaces are refused, and so is a name that repeats
+another job's (case-insensitively, since macOS and Windows would write the same
+file). A job file therefore cannot choose where the preview lands.
 
 `--png` alone does not enforce a job's pinned image hash, on purpose: a translated or
 rebuilt screen *is* a different image, and the preview exists to look at that

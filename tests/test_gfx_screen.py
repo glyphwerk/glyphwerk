@@ -271,12 +271,14 @@ def test_the_preview_and_the_check_can_run_together(tmp_path) -> None:
 def test_a_job_name_cannot_leave_the_preview_folder(tmp_path) -> None:
     """A name from the job file is a file name, not a path."""
     assert preview_path(tmp_path, "warn") == tmp_path / "warn.png"
-    for bad in ("", ".", "..", "../warn", "sub/warn", " warn"):
+    for bad in ("", ".", "..", "../warn", "sub/warn", " warn",
+                "warn\\evil", "war\0n"):
         with pytest.raises(ValueError, match="is not a file name"):
             preview_path(tmp_path, bad)
 
 
 def test_two_jobs_with_the_same_name_are_refused(tmp_path) -> None:
+    """Case counts: macOS and Windows would write the same file."""
     rom, meta = _rom([_image()])
     sheet, map_offset, sheet_site, map_site = meta[0]
     row = {"name": "warn", "sheet": hex(sheet), "map": hex(map_offset),
@@ -286,7 +288,8 @@ def test_two_jobs_with_the_same_name_are_refused(tmp_path) -> None:
            "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
                       "text": "AAF", "new_text": "AAF"}]}
     jobs = tmp_path / "jobs.json"
-    jobs.write_text(json.dumps({"jobs": [row, row]}), encoding="utf-8")
+    jobs.write_text(json.dumps({"jobs": [row, dict(row, name="Warn")]}),
+                    encoding="utf-8")
     rom_path = tmp_path / "rom.gba"
     rom_path.write_bytes(bytes(rom))
     with pytest.raises(ValueError, match="two job files"):

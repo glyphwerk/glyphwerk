@@ -243,7 +243,7 @@ def preview_path(directory: Path | str, name: str) -> Path:
     a preview is written.
     """
     if not name or name in (".", "..") or "/" in name or "\\" in name \
-            or name != name.strip():
+            or "\0" in name or name != name.strip():
         raise ValueError(f"job name {name!r} is not a file name")
     return Path(directory) / f"{name}.png"
 
@@ -602,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, help="write a JSON report")
     parser.add_argument("--png", type=Path,
                         help="write one preview PNG per screen into this directory")
-    parser.add_argument("--check", action="store_true", help="measure only, write nothing")
+    parser.add_argument("--check", action="store_true", help="measure only; the preview is only written with --png")
     args = parser.parse_args(argv)
 
     jobs: list[ScreenJob] = []
@@ -612,12 +612,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.png:
         args.png.mkdir(parents=True, exist_ok=True)
         rom = args.rom.read_bytes()
-        written: set[Path] = set()
+        written: set[str] = set()
         for job in jobs:
             target = preview_path(args.png, job.name)
-            if target in written:
+            key = job.name.casefold()
+            if key in written:
                 raise ValueError(f"two job files use the name {job.name!r}")
-            written.add(target)
+            written.add(key)
             _verify_pointers(rom, job)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
             target.write_bytes(screen_png(pixels))
