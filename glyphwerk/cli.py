@@ -1056,10 +1056,24 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_desk(args: argparse.Namespace) -> int:
+    from glyphwerk.desk.app import serve
+
+    serve(args.rom, args.port, not args.no_window, args.save)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="glyphwerk", description=f"Glyphwerk GBA Toolkit v{__version__}")
     p.add_argument("--version", action="version", version=f"glyphwerk {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    pdesk = sub.add_parser("desk", help="Glyphwerk Studio as a desktop app: emulator, saves, cheats, tables, texts")
+    pdesk.add_argument("--rom", help="ROM to open and start")
+    pdesk.add_argument("--save", help="save file to start with (loaded as a temporary save, the file stays untouched)")
+    pdesk.add_argument("--port", type=int, default=0)
+    pdesk.add_argument("--no-window", action="store_true", help="only serve on 127.0.0.1, open no app window")
+    pdesk.set_defaults(func=_cmd_desk)
 
     pe = sub.add_parser("encode", help="Encode source notation into Gen-3 PCS hex bytes")
     pe.add_argument("text")

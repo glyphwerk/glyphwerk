@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Glyphwerk Studio</title>
+<meta name="glyphwerk-token" content="__GLYPHWERK_TOKEN__">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23111317'/%3E%3Cpath fill='%23e6e8eb' d='M3 3h7v3H3zM3 6h3v7H3zM6 10h7v3H6z'/%3E%3Cpath fill='%235fe3b9' d='M10 7h3v3h-3z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<header class="topbar" role="banner">
+  <a class="brand" href="#spielen" aria-label="Glyphwerk Studio, zur Spielansicht">
+    <svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1" y="1" width="9" height="4" />
+      <rect x="1" y="5" width="4" height="10" />
+      <rect x="5" y="11" width="10" height="4" />
+      <rect x="11" y="7" width="4" height="4" class="glyph-accent" />
+    </svg>
+    <span class="brand-name">Glyphwerk <span>Studio</span></span>
+  </a>
+  <nav class="segments" aria-label="Bereiche">
+    <a href="#spielen" data-view="spielen">Spielen</a>
+    <a href="#dinge" data-view="dinge">Dinge</a>
+    <a href="#texte" data-view="texte">Texte</a>
+    <a href="#trainer" data-view="trainer">Trainer</a>
+    <a href="#grafik" data-view="grafik">Grafik</a>
+    <a href="#pruefen" data-view="pruefen">Prüfen</a>
+    <a href="#profile" data-view="profile">Profile</a>
+  </nav>
+  <button class="searchbox" type="button" id="open-palette" aria-label="Befehlspalette öffnen (Strg+K)">
+    <span class="ico" data-icon="search"></span>
+    <span class="searchbox-label">Suchen</span>
+    <kbd>Strg+K</kbd>
+  </button>
+  <div class="topbar-right">
+    <div class="rom-pill-wrap">
+      <button type="button" class="rom-pill" id="rom-pill" aria-haspopup="menu" aria-expanded="false">
+        <span class="dot" id="rom-dot" aria-hidden="true"></span>
+        <span class="rom-pill-name" id="rom-name">Keine ROM</span>
+        <span class="rom-pill-meta mono" id="rom-meta"></span>
+        <span class="ico ico-sm" data-icon="chevron"></span>
+      </button>
+      <div class="menu" id="rom-menu" role="menu" hidden></div>
+    </div>
+    <button type="button" class="btn btn-icon" id="top-pause" aria-label="Pause">
+      <span class="ico" data-icon="pause"></span>
+    </button>
+  </div>
+</header>
+
+<div class="banner" id="emu-error" role="status" hidden></div>
+
+<main id="main" tabindex="-1">
+  <section class="view" id="view-spielen" data-view="spielen" hidden></section>
+  <section class="view" id="view-dinge" data-view="dinge" hidden></section>
+  <section class="view" id="view-texte" data-view="texte" hidden></section>
+  <section class="view" id="view-trainer" data-view="trainer" hidden></section>
+  <section class="view" id="view-grafik" data-view="grafik" hidden></section>
+  <section class="view" id="view-pruefen" data-view="pruefen" hidden></section>
+  <section class="view" id="view-profile" data-view="profile" hidden></section>
+  <section class="view" id="view-leer" data-view="leer" hidden></section>
+</main>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div id="layer"></div>
+</body>
+</html>
