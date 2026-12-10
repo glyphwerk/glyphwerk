@@ -78,10 +78,23 @@ number keeps rising: every step is one proven edit, not a rebuild.
 
 `glyphwerk gfx completion` joins inventory, coverage audit, obj-frame screen
 scan, asset diff and the status file into one verdict, and it does not paint a
-picture prettier than the data: 12 text sheets, 6 proven on a native screen, the
-six remaining ones marked offline-only with their reason (credits, five Link
-pages that need a second console), and `graphics_complete: false` as the
-verdict.
+picture prettier than the data: 13 text sheets, 6 proven on a native screen, the
+seven remaining ones marked offline-only with their reason (the copyright strip
+needs the credits, five Link pages and the ending screen need a second console or
+the hall of fame), and `graphics_complete: false` as the verdict. Every one of
+the 13 still has a per-pixel proof, and the verdict names the tier instead of
+calling an unplayed screen unproven: 6 `played`, 6 decoded out of the shipped
+ROM and read back by OCR, 1 composed pixel-identically against the English strip.
+
+A screen is two compressed streams, a tile block and a 32x32 tilemap, and an
+inventory of sheets alone sees only half of it: rendered without its map a sheet
+is a scrambled grid, which is why the first pass reported zero readable text
+screens. `glyphwerk.gfx.screen.find_screens` finds the pair by shape (two adjacent
+pointers; the second stream exactly `0x800` bytes; every entry naming a tile the
+first stream holds). On the shipped build it finds 18 screens, 7 of which read
+back as text, and all 7 are translated: 16 of their 20 German lines come back out
+of the OCR at up to 1.000 confidence. The 10 screens without text are pictures and
+diagrams, not misses.
 
 ### Graphics
 
