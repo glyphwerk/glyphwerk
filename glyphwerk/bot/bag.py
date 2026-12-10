@@ -40,8 +40,16 @@ pockets are now asserted apart by a test.
 
 The TM/HM and Berry pockets are **not** covered: their offsets were never
 verified against the bag screen, and a guessed offset would answer "you own a
-TM" from unrelated bytes. :func:`read_pocket` takes any offset, so a measured
-one can be passed in without touching this module.
+TM" from unrelated bytes. Every reader takes ``offset`` and ``slots``, so a
+measured pocket can be read without touching this module, and
+``VANILLA_FIRERED`` holds the plain FireRed offsets from
+``pret/pokefirered``'s ``include/global.h`` for a hack that did not move them.
+
+A save can encrypt its quantities. ``src/item.c`` returns
+``gSaveBlock2Ptr->encryptionKey ^ *ptr`` and ``src/money.c`` XORs the wallet by
+the same key, so every reader takes ``encryption_key`` (default ``0``, which is
+what Radical Red 4.1 uses). The key itself lives in ``SaveBlock2``, whose
+pointer this module does not know; pass the value you read from the save.
 
 Item *names* are not shipped with this module on purpose - the reader reports
 ids and quantities only, the same way the party reader reports species and move
@@ -75,6 +83,23 @@ SLOT_SIZE = 4
 #: Gen 3 never stores more than 99 of one item in a bag pocket.
 MAX_STACK = 99
 
+#: The wallet cannot hold more than 999,999 in Gen 3.
+MAX_MONEY = 999_999
+
+#: Offsets of plain FireRed (``BPRE``), from ``pret/pokefirered``
+#: ``include/global.h`` ``struct SaveBlock1``. These are *not* measured on a
+#: running game here - Radical Red 4.1 moved every pocket - so they are only a
+#: starting point for a hack that keeps the vanilla layout.
+VANILLA_FIRERED = {
+    "money": 0x0290,
+    "pc_items": 0x0298,
+    "items": 0x0310,
+    "key_items": 0x03B8,
+    "poke_balls": 0x0430,
+    "tm_hm": 0x0464,
+    "berries": 0x054C,
+}
+
 
 @dataclass(frozen=True)
 class ItemSlot:
@@ -91,6 +116,7 @@ def read_pocket(
     save_block1: int,
     offset: int,
     slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
 ) -> list[ItemSlot]:
     """Return every populated slot of one pocket in ``ewram``.
 
@@ -108,14 +134,18 @@ def read_pocket(
             f"outside the {len(ewram)}-byte EWRAM dump"
         )
 
+    key = encryption_key & 0xFFFF
     items: list[ItemSlot] = []
     for slot in range(slots):
-        item, quantity = struct.unpack_from("<HH", ewram, start + slot * SLOT_SIZE)
+        item, stored = struct.unpack_from("<HH", ewram, start + slot * SLOT_SIZE)
         if item == 0:
             break
+        # src/item.c: GetBagItemQuantity XORs the stored count with the save's
+        # encryption key. The id is stored in the clear.
+        quantity = stored ^ key
         if not 1 <= quantity <= MAX_STACK:
-            # A populated id with an impossible count is a torn write, not an
-            # item; skip it instead of reporting a bogus stack.
+            # A populated id with an impossible count is a torn write or the
+            # wrong key, not an item; skip it instead of reporting a bogus stack.
             continue
         items.append(ItemSlot(slot=slot, item=item, quantity=quantity))
     return items
@@ -127,10 +157,12 @@ def read_items(
     save_block1: int,
     offset: int = ITEMS_OFFSET,
     slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
 ) -> list[ItemSlot]:
     """Return the Items pocket (bag tab "Items")."""
     return read_pocket(
-        ewram, save_block1=save_block1, offset=offset, slots=slots
+        ewram, save_block1=save_block1, offset=offset, slots=slots,
+        encryption_key=encryption_key,
     )
 
 
@@ -140,10 +172,12 @@ def read_key_items(
     save_block1: int,
     offset: int = KEY_ITEMS_OFFSET,
     slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
 ) -> list[ItemSlot]:
     """Return the key-items pocket (bag tab "Basisitems")."""
     return read_pocket(
-        ewram, save_block1=save_block1, offset=offset, slots=slots
+        ewram, save_block1=save_block1, offset=offset, slots=slots,
+        encryption_key=encryption_key,
     )
 
 
@@ -151,11 +185,14 @@ def read_pokeballs(
     ewram: bytes,
     *,
     save_block1: int,
+    offset: int = POKE_BALLS_OFFSET,
     slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
 ) -> list[ItemSlot]:
     """Return the Poké Balls pocket (bag tab "Pokébälle")."""
     return read_pocket(
-        ewram, save_block1=save_block1, offset=POKE_BALLS_OFFSET, slots=slots
+        ewram, save_block1=save_block1, offset=offset, slots=slots,
+        encryption_key=encryption_key,
     )
 
 
@@ -180,6 +217,7 @@ def read_pocket_from_dump(
     *,
     offset: int,
     slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
     save_block1_pointer: int = SAVE_BLOCK1_POINTER,
 ) -> list[ItemSlot]:
     """Return one pocket from a three-buffer dump."""
@@ -188,39 +226,52 @@ def read_pocket_from_dump(
         save_block1=_save_block1(dump, save_block1_pointer),
         offset=offset,
         slots=slots,
+        encryption_key=encryption_key,
     )
 
 
 def read_items_from_dump(
     dump: MemoryDump,
     *,
+    offset: int = ITEMS_OFFSET,
+    slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
     save_block1_pointer: int = SAVE_BLOCK1_POINTER,
 ) -> list[ItemSlot]:
     """Return the Items pocket of a three-buffer dump."""
     return read_pocket_from_dump(
-        dump, offset=ITEMS_OFFSET, save_block1_pointer=save_block1_pointer
+        dump, offset=offset, slots=slots, encryption_key=encryption_key,
+        save_block1_pointer=save_block1_pointer,
     )
 
 
 def read_key_items_from_dump(
     dump: MemoryDump,
     *,
+    offset: int = KEY_ITEMS_OFFSET,
+    slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
     save_block1_pointer: int = SAVE_BLOCK1_POINTER,
 ) -> list[ItemSlot]:
     """Return the key-items pocket of a three-buffer dump."""
     return read_pocket_from_dump(
-        dump, offset=KEY_ITEMS_OFFSET, save_block1_pointer=save_block1_pointer
+        dump, offset=offset, slots=slots, encryption_key=encryption_key,
+        save_block1_pointer=save_block1_pointer,
     )
 
 
 def read_pokeballs_from_dump(
     dump: MemoryDump,
     *,
+    offset: int = POKE_BALLS_OFFSET,
+    slots: int = POCKET_SLOTS,
+    encryption_key: int = 0,
     save_block1_pointer: int = SAVE_BLOCK1_POINTER,
 ) -> list[ItemSlot]:
     """Return the Poké Balls pocket of a three-buffer dump."""
     return read_pocket_from_dump(
-        dump, offset=POKE_BALLS_OFFSET, save_block1_pointer=save_block1_pointer
+        dump, offset=offset, slots=slots, encryption_key=encryption_key,
+        save_block1_pointer=save_block1_pointer,
     )
 
 
@@ -228,23 +279,38 @@ def read_money(
     ewram: bytes,
     *,
     save_block1: int,
+    offset: int = MONEY_OFFSET,
+    encryption_key: int = 0,
 ) -> int:
     """Return the wallet (``SaveBlock1 + 0x290``) as an unsigned 32-bit value."""
-    start = save_block1 + MONEY_OFFSET - EWRAM_BASE
+    start = save_block1 + offset - EWRAM_BASE
     if start < 0 or start + 4 > len(ewram):
         raise DumpError(
-            f"money slot 0x{save_block1 + MONEY_OFFSET:08X} is outside the "
+            f"money slot 0x{save_block1 + offset:08X} is outside the "
             f"{len(ewram)}-byte EWRAM dump"
         )
-    return struct.unpack_from("<I", ewram, start)[0]
+    # src/money.c: GetMoney returns the stored word XOR the save's key.
+    value = struct.unpack_from("<I", ewram, start)[0] ^ (encryption_key & 0xFFFFFFFF)
+    if value > MAX_MONEY:
+        raise DumpError(
+            f"money at 0x{save_block1 + offset:08X} reads {value}, which is more "
+            f"than the {MAX_MONEY} a Gen 3 wallet holds; the save's encryption "
+            f"key is probably missing"
+        )
+    return value
 
 
 def read_money_from_dump(
     dump: MemoryDump,
     *,
+    offset: int = MONEY_OFFSET,
+    encryption_key: int = 0,
     save_block1_pointer: int = SAVE_BLOCK1_POINTER,
 ) -> int:
     """Return the wallet from a three-buffer dump."""
     return read_money(
-        dump.ewram, save_block1=_save_block1(dump, save_block1_pointer)
+        dump.ewram,
+        save_block1=_save_block1(dump, save_block1_pointer),
+        offset=offset,
+        encryption_key=encryption_key,
     )

@@ -13,6 +13,7 @@ from glyphwerk.bot.bag import (
     PC_ITEMS_OFFSET,
     POCKET_SLOTS,
     POKE_BALLS_OFFSET,
+    VANILLA_FIRERED,
     read_items,
     read_items_from_dump,
     read_key_items,
@@ -200,6 +201,84 @@ def test_reads_arbitrary_pocket_from_dump() -> None:
     dump = _dump(bytes(ewram))
     items = read_pocket_from_dump(dump, offset=0x15000)
     assert [(i.item, i.quantity) for i in items] == [(17, 3)]
+
+
+def test_every_reader_takes_the_offset_it_was_given() -> None:
+    # A hack that keeps the vanilla layout must not need a patched module: the
+    # Poké Balls helper and the three dump wrappers all take an offset.
+    ewram = _ewram()
+    _put(ewram, 0, 4, 29, offset=VANILLA_FIRERED["poke_balls"])
+    balls = read_pokeballs(bytes(ewram), save_block1=SAVE_BLOCK1,
+                           offset=VANILLA_FIRERED["poke_balls"])
+    assert [(b.item, b.quantity) for b in balls] == [(4, 29)]
+
+    dump = _dump(bytes(ewram))
+    assert [b.item for b in read_pokeballs_from_dump(
+        dump, offset=VANILLA_FIRERED["poke_balls"])] == [4]
+
+    _put(ewram, 0, 115, 1, offset=VANILLA_FIRERED["items"])
+    _put(ewram, 1, 13, 12, offset=VANILLA_FIRERED["items"])
+    dump = _dump(bytes(ewram))
+    assert [(i.item, i.quantity) for i in read_items_from_dump(
+        dump, offset=VANILLA_FIRERED["items"])] == [(115, 1), (13, 12)]
+
+    _put(ewram, 0, 366, 1, offset=VANILLA_FIRERED["key_items"])
+    dump = _dump(bytes(ewram))
+    assert [i.item for i in read_key_items_from_dump(
+        dump, offset=VANILLA_FIRERED["key_items"])] == [366]
+
+
+def test_vanilla_offsets_are_the_decompilation_ones() -> None:
+    # pret/pokefirered include/global.h, struct SaveBlock1. Not measured here,
+    # so they are kept as their own table instead of replacing the measured
+    # Radical Red constants.
+    assert VANILLA_FIRERED["items"] == 0x0310
+    assert VANILLA_FIRERED["key_items"] == 0x03B8
+    assert VANILLA_FIRERED["poke_balls"] == 0x0430
+    assert VANILLA_FIRERED["money"] == 0x0290
+    assert VANILLA_FIRERED["items"] != ITEMS_OFFSET
+
+
+def test_the_encryption_key_is_xored_out() -> None:
+    # src/item.c: GetBagItemQuantity returns key ^ *ptr; the id is not XORed.
+    key = 0x5A5A
+    ewram = _ewram()
+    _put(ewram, 0, 4, 29 ^ key, offset=POKE_BALLS_OFFSET)
+    _put(ewram, 1, 13, 12 ^ key, offset=POKE_BALLS_OFFSET)
+
+    plain = read_pokeballs(bytes(ewram), save_block1=SAVE_BLOCK1,
+                           encryption_key=key)
+    assert [(b.item, b.quantity) for b in plain] == [(4, 29), (13, 12)]
+
+    # Without the key the count is garbage and the stack guard drops it, so a
+    # forgotten key cannot invent an item.
+    assert read_pokeballs(bytes(ewram), save_block1=SAVE_BLOCK1) == []
+
+
+def test_a_dump_reader_passes_the_key_through() -> None:
+    key = 0xBEEF
+    ewram = _ewram()
+    _put(ewram, 0, 13, 7 ^ key, offset=ITEMS_OFFSET)
+    items = read_items_from_dump(_dump(bytes(ewram)), encryption_key=key)
+    assert [(i.item, i.quantity) for i in items] == [(13, 7)]
+
+
+def test_money_is_xored_by_the_key() -> None:
+    key = 0x12345678
+    ewram = _ewram()
+    struct.pack_into("<I", ewram, SAVE_BLOCK1 + MONEY_OFFSET - EWRAM_BASE,
+                     20312 ^ key)
+    assert read_money(bytes(ewram), save_block1=SAVE_BLOCK1,
+                      encryption_key=key) == 20312
+
+
+def test_a_missing_key_is_named_instead_of_returning_a_fortune() -> None:
+    key = 0x12345678
+    ewram = _ewram()
+    struct.pack_into("<I", ewram, SAVE_BLOCK1 + MONEY_OFFSET - EWRAM_BASE,
+                     20312 ^ key)
+    with pytest.raises(DumpError, match="encryption key"):
+        read_money(bytes(ewram), save_block1=SAVE_BLOCK1)
 
 
 def test_reads_money() -> None:
