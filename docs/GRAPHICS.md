@@ -219,6 +219,7 @@ back without an emulator: `--check` says "the alphabet exists", the PNG says
 higher indices darker), not the game's colours; the pixels are the decoded
 palette indices, and the listed pointers are checked first, so a build that
 moved a sheet is refused instead of previewed under the old name.
+The job name is used as a file name: a name that contains a path separator, is empty or repeats another job's name is refused, so a job file cannot choose where the preview lands.
 
 ## Tests
 

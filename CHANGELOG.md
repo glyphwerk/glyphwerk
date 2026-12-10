@@ -6,6 +6,7 @@
 - `python -m glyphwerk.gfx.screen --rom ROM --job JOB --png DIR` writes one 256x256 preview per screen job. The pixels are the decoded 4 bpp palette indices, the palette is a grey ramp (index 0 white, higher indices darker) and not the game's colours. `--check` still measures only; `--png` may be combined with it or with `--out-rom`.
 - The preview checks the job's listed pointer sites first, so a build that moved a sheet is refused with the site and both words instead of being previewed under the old name. `--check` uses the same guard.
 - Tests in `tests/test_gfx_screen.py`: the round trip through `read_png` keeps the inked and the untouched index, a short buffer is refused, the CLI writes one file per job, and a moved pointer fails by name.
+- Job names are file names, not paths: `preview_path` rejects empty names, `.`/`..`, separators and surrounding spaces, and two jobs with the same name are refused instead of overwriting each other.
 
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.

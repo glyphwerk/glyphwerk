@@ -236,6 +236,18 @@ def screen_png(pixels: bytes | bytearray, *, size: int = DEFAULT_SIZE) -> bytes:
                                  palette=PREVIEW_PALETTE))
 
 
+def preview_path(directory: Path | str, name: str) -> Path:
+    """``DIR/<name>.png`` for a job name that is a file name, not a path.
+
+    Job files are data, so a name like ``../../elsewhere`` must not decide where
+    a preview is written.
+    """
+    if not name or name in (".", "..") or "/" in name or "\\" in name \
+            or name != name.strip():
+        raise ValueError(f"job name {name!r} is not a file name")
+    return Path(directory) / f"{name}.png"
+
+
 def core_runs(pixels: bytes | bytearray, size: int, top: int, core: int,
               height: int = 16) -> list[tuple[int, int]]:
     """Half-open column runs that hold the core ink colour in one 16-row line.
@@ -600,10 +612,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.png:
         args.png.mkdir(parents=True, exist_ok=True)
         rom = args.rom.read_bytes()
+        written: set[Path] = set()
         for job in jobs:
+            target = preview_path(args.png, job.name)
+            if target in written:
+                raise ValueError(f"two job files use the name {job.name!r}")
+            written.add(target)
             _verify_pointers(rom, job)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
-            target = args.png / f"{job.name}.png"
             target.write_bytes(screen_png(pixels))
             print(f"{job.name}: {target}")
         if not (args.check or args.out_rom):

@@ -28,6 +28,7 @@ from glyphwerk.gfx.screen import (
     load_jobs_from_dict,
     main,
     merge,
+    preview_path,
     render_line,
     screen_png,
 )
@@ -244,6 +245,32 @@ def test_the_cli_writes_one_png_per_screen(tmp_path) -> None:
     assert written == ["warn.png"]
     image = read_png((out / "warn.png").read_bytes())
     assert image.at(8, 8) == GREY
+
+
+def test_a_job_name_cannot_leave_the_preview_folder(tmp_path) -> None:
+    """A name from the job file is a file name, not a path."""
+    assert preview_path(tmp_path, "warn") == tmp_path / "warn.png"
+    for bad in ("", ".", "..", "../warn", "sub/warn", " warn"):
+        with pytest.raises(ValueError, match="is not a file name"):
+            preview_path(tmp_path, bad)
+
+
+def test_two_jobs_with_the_same_name_are_refused(tmp_path) -> None:
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    row = {"name": "warn", "sheet": hex(sheet), "map": hex(map_offset),
+           "sheet_pointers": [hex(sheet_site)], "map_pointers": [hex(map_site)],
+           "background": BACKGROUND, "space": 6, "start": 8, "gap": 1,
+           "box": [8, 232],
+           "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
+                      "text": "AAF", "new_text": "AAF"}]}
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps({"jobs": [row, row]}), encoding="utf-8")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(bytes(rom))
+    with pytest.raises(ValueError, match="two job files"):
+        main(["--rom", str(rom_path), "--job", str(jobs),
+              "--png", str(tmp_path / "png")])
 
 
 def test_expect_pointer_rejects_a_stale_word() -> None:
