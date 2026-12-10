@@ -14,13 +14,16 @@ taught the toolchain.
   0 % human-reviewed**. 17 of them are extraction artifacts left unchanged.
 - **Build:** deterministic, 0 problems, 0 gate hits, 11.5 s for 32 MB; two
   fresh builds and the shipped text ROM all hash to `9fa49531…d788`.
-- **Graphics:** **12 of 17** known baked-word graphics translated, 5 `skip`
+- **Graphics:** **13 of 18** known baked-word graphics translated, 5 `skip`
   with a written reason (two need no German, two only contain `A/B/L/R/START/
-  SELECT`, one turned out to be a gradient bar). **6 of the twelve are proven on
-  a native screen**; the copyright strip and five pages of the GBA-Link help can
-  only be proven offline, and the audit says so: `graphics_complete: false`.
-  Light-letterform scanning finds tilesets that only ever look like text, which
-  is how the six-page Link family was completed without a string table.
+  SELECT`, one turned out to be a gradient bar). Each translation carries the
+  strongest proof its route allows: **6 `played`** from a real frame, **6
+  `decoded`** out of the shipped ROM and read back by OCR (16 of 20 lines), **1
+  `pixel`** composed identically to the English strip (4928 pixels, 0
+  differences). `graphics_complete: false` stays, because not every screen was
+  reached in play. Letterform scanning separated real text from tilesets that
+  only look like text, which is how the six-page Link family was completed
+  without a string table.
 - **Bot:** plays, fights, heals and levels without a savestate per action; it
   beat the forced forest trainer, crossed Viridian Forest, reached **Pewter
   City** and healed at the Pewter centre, but has not won a badge and has not
@@ -78,13 +81,15 @@ number keeps rising: every step is one proven edit, not a rebuild.
 
 `glyphwerk gfx completion` joins inventory, coverage audit, obj-frame screen
 scan, asset diff and the status file into one verdict, and it does not paint a
-picture prettier than the data: 13 text sheets, 6 proven on a native screen, the
-seven remaining ones marked offline-only with their reason (the copyright strip
-needs the credits, five Link pages and the ending screen need a second console or
-the hall of fame), and `graphics_complete: false` as the verdict. Every one of
-the 13 still has a per-pixel proof, and the verdict names the tier instead of
-calling an unplayed screen unproven: 6 `played`, 6 decoded out of the shipped
-ROM and read back by OCR, 1 composed pixel-identically against the English strip.
+picture prettier than the data: 13 text sheets, 6 `played`, 6 `decoded` out of
+the shipped ROM and read back by OCR, 1 composed pixel-identically against the
+English strip, and `graphics_complete: false` as the verdict — because the
+copyright strip needs the credits and five Link pages plus the ending screen need
+a second console or the hall of fame. Every one of the 13 has a per-pixel proof,
+and the verdict names the tier instead of calling an unplayed screen unproven.
+The letterform scan closes the other direction: at 20 distinct shapes no
+unexplained tileset survives, so no untranslated text sheet hides behind the
+14 weaker leads.
 
 A screen is two compressed streams, a tile block and a 32x32 tilemap, and an
 inventory of sheets alone sees only half of it: rendered without its map a sheet
@@ -93,13 +98,13 @@ screens. `glyphwerk.gfx.screen.find_screens` finds the pair by shape (two adjace
 pointers; the second stream exactly `0x800` bytes; every entry naming a tile the
 first stream holds). On the shipped build it finds 18 screens, 7 of which read
 back as text, and all 7 are translated: 16 of their 20 German lines come back out
-of the OCR at up to 1.000 confidence. The 10 screens without text are pictures and
-diagrams, not misses.
+of the OCR at up to 1.000 confidence. The other 11 screens are pictures and diagrams
+(the copyright strip among them, proven at pixel level), not misses.
 
 ### Graphics
 
-Text is not the whole game. Seventeen graphics carry baked words instead of
-strings. Twelve are translated, five are documented as not needing or not
+Text is not the whole game. Eighteen graphics carry baked text instead of
+strings. Thirteen are translated, five are documented as not needing or not
 allowing an edit:
 
 | Graphic | Before | After | Proof |
@@ -136,9 +141,14 @@ made this safe is documented below.
 The six Link pages were the one family without a string table, a pointer list or
 a readable screen: the game shows them only when two consoles fail to connect.
 They were found by scanning all 10,010 compressed graphics for the *letterforms*
-the status file already knows (ink bounding box, normalised, 592 donor masks, 27
+the status file already knows (ink bounding box, normalised, 868 donor masks, 29
 hits at 12 distinct shapes) and then confirmed by their record layout — each page
 is one `(sheet, LZ77 tilemap, palette)` triple in the same table at `0x47A890`.
+The shape scan and the record scan agree where it matters: at 20 distinct shapes
+every hit is a sheet that is either translated or belongs to one of the 18 found
+screens, and the seven screens that survive carry exactly the seven translated
+text screens. The 14 weaker leads (12-19 shapes) are sprite sheets whose tiles
+share a few shapes with letters, not a whole family.
 Two things had to be corrected to read them at all: the tilemaps are themselves
 LZ77 streams (`0x800` = 32x32), so an early pass that rendered tiles in a plain
 grid reported "no readable text"; and a text line is only 12 rows tall while the
@@ -364,7 +374,7 @@ It is removed. What can be measured is this:
 | Text human-reviewed | 0 / 12,780 | every entry is `review: "ai"` |
 | Build | deterministic, 0 errors | two fresh runs and the shipped ROM, same SHA-256; binary gates at zero |
 | Line width | every dialogue page ≤ 208 px; 1,592 entries in other windows still clip | `l10n width` |
-| Graphics | 13 of 18 baked-word assets done, 5 `skip` with a reason, 0 `todo`; 6 proven on a native screen, 7 offline-only | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
+| Graphics | 13 of 18 baked-word assets done, 5 `skip` with a reason, 0 `todo`; proof tier per asset: 6 `played`, 6 `decoded` from the shipped ROM, 1 `pixel` | in-ROM sheet replay per asset, VRAM/framebuffer proof where a screen was reachable |
 | Bot playthrough | start → Viridian Forest → **Pewter City**, forced forest trainer beaten, healed at two centres, no badge yet | state chain, no savestate per action |
 | Text coverage seen in play | 391 / 12,780 entries (3.059 %), 85 of them complete | 103 traces, union |
 | Packaging | BPS patch verified, browser patcher written | decoder reproduces the ROM |
