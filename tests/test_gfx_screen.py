@@ -247,6 +247,27 @@ def test_the_cli_writes_one_png_per_screen(tmp_path) -> None:
     assert image.at(8, 8) == GREY
 
 
+def test_the_preview_and_the_check_can_run_together(tmp_path) -> None:
+    """Both flags in one call: preview first, then the measuring pass."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps({"jobs": [{
+        "name": "warn", "sheet": hex(sheet), "map": hex(map_offset),
+        "sheet_pointers": [hex(sheet_site)], "map_pointers": [hex(map_site)],
+        "background": BACKGROUND, "space": 6, "start": 8, "gap": 1,
+        "box": [8, 232],
+        "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
+                   "text": "AAF", "new_text": "AAF"}],
+    }]}), encoding="utf-8")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(bytes(rom))
+    out = tmp_path / "png"
+    assert main(["--rom", str(rom_path), "--job", str(jobs), "--png", str(out),
+                 "--check"]) == 0
+    assert (out / "warn.png").is_file()
+
+
 def test_a_job_name_cannot_leave_the_preview_folder(tmp_path) -> None:
     """A name from the job file is a file name, not a path."""
     assert preview_path(tmp_path, "warn") == tmp_path / "warn.png"
