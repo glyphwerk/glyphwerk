@@ -49,7 +49,17 @@ def test_the_secondary_bytes_are_reported():
     rom = image((19, 0, 3, 85, 10, 30, 8, 1, 0x10, 0x20, 0x00, 0x00))
     move = read_move(rom, 1, offset=OFFSET, count=COUNT)
     assert (move.effect_chance, move.target, move.priority) == (30, 8, 1)
-    assert move.flags == 0x2010
+    # Byte 8 is the flags byte; bytes 9..11 are a separate, unread field.
+    assert move.flags == 0x10
+    assert move.tail == b"\x20\x00\x00"
+
+
+def test_a_negative_priority_stays_negative():
+    """Roar stores 0xFA: read unsigned it would sort ahead of every attack."""
+    rom = image((0, 0, 0, 100, 20, 0, 0, 0xFA, 0x12, 0, 0, 0))
+    assert read_move(rom, 1, offset=OFFSET, count=COUNT).priority == -6
+    rom = image((0, 0, 0, 100, 20, 0, 0, 0xFB, 0x11, 0, 0, 0))
+    assert read_move(rom, 1, offset=OFFSET, count=COUNT).priority == -5
 
 
 def test_cfru_keeps_the_unused_slot_and_appends_fairy():

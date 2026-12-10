@@ -5,8 +5,7 @@ table of "the moves an early starter knows" breaks as soon as another Pokémon
 is on the field, so this module reads the numbers out of the ROM image itself.
 Nothing here draws or decodes graphics: a move entry is plain binary data.
 
-Layout (verified against ten moves whose power, type, accuracy and PP are
-published for the Radical Red 4.1 build):
+Layout, read out of the Radical Red 4.1 build (CFRU):
 
 ===========  ====================================================
 byte 0       effect id
@@ -19,9 +18,21 @@ byte 3       accuracy in percent, ``0`` for "cannot miss"
 byte 4       PP
 byte 5       secondary effect chance in percent
 byte 6       target id
-byte 7       priority
-byte 8..11    flags, not interpreted yet
+byte 7       priority, **signed**: Roar stores ``0xFA`` (-6), Counter
+             ``0xFB`` (-5), Focus Punch ``0xFD`` (-3), Vital Throw ``0xFF``
+byte 8       flags (one byte): ``0x33`` Pound, ``0x32`` Earthquake,
+             ``0x12`` Thunderbolt, ``0x16`` Growl. The bits are the game's,
+             so they are reported as a number instead of being decoded here
+byte 9..11    zero for all 355 entries of this build, although the entry is
+             twelve bytes; kept verbatim as :attr:`MoveEntry.tail` so a build
+             that fills them (CFRU's z-move power / split) is not dropped
 ===========  ====================================================
+
+Power, type, accuracy and PP were checked against published values for Pound
+(1), Thunderbolt (85) and Earthquake (89) — the three entries
+:data:`MOVE_ANCHORS` pins — and the power byte was read back for the
+fixed-damage moves named above and for Growl (45), Leer (43) and Thunder Wave
+(86), which store ``0``.
 
 The table ends at move 355 in this build; the bytes behind it are a different
 table (the ids stop looking like moves), so :func:`read_move` refuses an id it
@@ -94,6 +105,7 @@ class MoveEntry:
     target: int
     priority: int
     flags: int
+    tail: bytes
 
     @property
     def type_name(self) -> str:
@@ -174,8 +186,11 @@ def read_move(
         effect_chance,
         target,
         priority,
-    ) = struct.unpack_from("<8B", rom, at)
-    flags = int.from_bytes(rom[at + 8:at + size], "little") if size > 8 else 0
+    ) = struct.unpack_from("<7Bb", rom, at)
+    # Byte 8 is the flags byte; folding bytes 9..11 into it hid a split/z-power
+    # field on CFRU builds that use them, so the tail stays separate and raw.
+    flags = rom[at + 8] if size > 8 else 0
+    tail = bytes(rom[at + 9:at + size])
     return MoveEntry(
         move_id=move_id,
         effect=effect,
@@ -187,6 +202,7 @@ def read_move(
         target=target,
         priority=priority,
         flags=flags,
+        tail=tail,
     )
 
 
