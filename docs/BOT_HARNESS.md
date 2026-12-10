@@ -166,7 +166,8 @@ FireRed, Emerald and CFRU use the same one — `pret/pokefirered`
 `include/global.fieldmap.h` declares `s32 count`, a pointer and 12-byte entries
 (`u8 direction`, `u32 offset` at +4, `u8 mapGroup`, `u8 mapNum`), and
 `include/constants/global.h` numbers the directions `SOUTH 1, NORTH 2, WEST 3,
-EAST 4, DIVE 5, EMERGE 6`. There is no 4-byte or zero-based variant in that
+EAST 4, DIVE 5, EMERGE 6`, and `0` is `CONNECTION_NONE`: an entry with
+direction 0 names no seam and is skipped, not reported as a broken direction. There is no 4-byte or zero-based variant in that
 source, so the reader has one layout and no flag; a hack that changes the
 struct needs its own reader, because a wrong one yields plausible garbage.
 Measured on real Radical Red dumps, map `3.2` reads `D 12 -> 3.20` and

@@ -290,6 +290,17 @@ def test_connection_count_that_does_not_fit_is_reported() -> None:
     assert any("claims 65" in issue for issue in live.issues)
 
 
+def test_direction_zero_is_none_not_an_unknown_seam() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(CONNECTION_ARRAY)] = 0
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert [c.direction_key for c in live.connections] == ["R"]
+    assert live.issues == []
+
+
 def test_unknown_connection_direction_is_not_guessed() -> None:
     dump = _make_dump(connections=CONNECTIONS)
 

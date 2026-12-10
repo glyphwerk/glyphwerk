@@ -421,6 +421,10 @@ def _read_connections(rom: bytes, off: int, live: LiveMap) -> None:
         direction = rom[base]
         offset = struct.unpack_from("<i", rom, base + 4)[0]
         map_group, map_num = rom[base + 8], rom[base + 9]
+        if direction == 0:
+            # CONNECTION_NONE in include/constants/global.h: an entry without a
+            # direction names no seam, so it is skipped instead of reported.
+            continue
         key = CONNECTION_DIRECTIONS.get(direction)
         if key is None:
             live.issues.append(f"connection {i} has unknown direction {direction}")
