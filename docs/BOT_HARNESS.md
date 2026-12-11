@@ -161,6 +161,23 @@ player stands at `(24,38)` instead of assuming `0.0`. The values were measured
 on Radical Red 4.1 (one 1-frame `Up` moved `(24,38)` to `(24,37)`); for a game
 that moves SaveBlock1, pass `player_pointer=None` or its own slot.
 
+Border connections are read from the header's `MapConnections` struct. Full
+FireRed, Emerald and CFRU use the same one — `pret/pokefirered`
+`include/global.fieldmap.h` declares `s32 count`, a pointer and 12-byte entries
+(`u8 direction`, `u32 offset` at +4, `u8 mapGroup`, `u8 mapNum`), and
+`include/constants/global.h` numbers the directions `SOUTH 1, NORTH 2, WEST 3,
+EAST 4, DIVE 5, EMERGE 6`, and `0` is `CONNECTION_NONE`: an entry with
+direction 0 names no seam and is skipped, not reported as a broken direction. There is no 4-byte or zero-based variant in that
+source, so the reader has one layout and no flag; a hack that changes the
+struct needs its own reader, because a wrong one yields plausible garbage.
+Measured on real Radical Red dumps, map `3.2` reads `D 12 -> 3.20` and
+`R 10 -> 3.21`, matching the two real exits, and `3.20` reads the same seam
+back as `U -12 -> 3.2` next to `D -12 -> 3.1` — equal magnitude, opposite
+sign, which is why the router subtracts the offset. `to_world()` records the seams, so merging two
+live maps in one `World` is enough to route across the border; the missing
+destination rows are a `notes` entry, not an error, and a `dive`/`emerge` seam
+is named there too because the grid router cannot cross it.
+
 The dump on a Radical Red bedroom state gives:
 
 ```

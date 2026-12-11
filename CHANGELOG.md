@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### `bot live`: border connections
+- `read_live_map` now parses the header's `MapConnections` struct: direction, signed offset and destination map. FireRed, Emerald and CFRU share one layout (`s32` count, 12-byte entries, `SOUTH 1 ... EMERGE 6` per `pret/pokefirered`), so there is one reader and no layout flag; a wrong count, pointer or direction is reported instead of yielding plausible garbage. `to_world()` records the seams so a merged `World` can route across the border, and names seams it cannot cross (`dive`/`emerge`, missing destination rows) under the new `World.notes` field instead of `issues`. Measured on Pewter `3.2`: `D 12 -> 3.20`, `R 10 -> 3.21`.
+
 ### Bot: a misread battle screen can no longer fire a move
 - `battle.menu_step_keys` now answers `("b",)` for a screen the probe calls `TEXT`. The probe decides by tapping Down and watching two cursor addresses; the move cursor lives at a per-build address, and where it does not match, the tap clamps and a move menu reads as `TEXT`. With A that step fired the highlighted move - in a measured Radical Red fight slot 0 every round, so a planned heal turned into a self-buff while the foe kept attacking. B advances a message box and cancels a move menu without spending PP, which took the measured loop from 35 key presses per battle round to 4.
 
