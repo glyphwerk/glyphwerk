@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### `gfx screen --scan`: find screens without an offset table
+- `glyphwerk.gfx.screen.find_screens` and `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` find a screen by its shape: two adjacent words that point at an LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block holds. A lone pointer or a sheet without its map fails the check, so the pair is found without knowing where the record lives. On the Radical Red build the walk finds 18 screens, 7 of them draw text (all 7 are translated), where a sheet-at-a-time inventory of the same ROM reported 0 readable text sheets. The seven are also the only screens whose sheet holds a whole letterform family (20 or more distinct donor masks), so the two rules name the same seven.
+
 ### `gfx completion`: the graphics end state as one recomputed verdict
 - `glyphwerk gfx completion --inventory … --coverage … --objects … --gate … --status … --out … --report …` joins the five audit reports (LZ77 inventory, OCR coverage, OBJ-frame screen, asset gate, text-sheet manifest) into one JSON record plus a Markdown table. Counts, offsets and flags only, no ROM bytes and no decoded pixels.
 - The verdict is computed, not retyped: readable words left, text sheets proven only offline, dropped/added asset sites and unexpected gate changes each become a named open point. `--strict` exits `1` when the verdict is not complete, so a release script can stop on it.
