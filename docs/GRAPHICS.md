@@ -241,6 +241,61 @@ Only *useful* tiles count: blank tiles and single flat colours are on every scre
 
 The report names offsets, hit counts and ratios only - no pixels, so it can be attached to a public progress report. A high count is the machine-checked half of "this label may enter the manifest"; the other half is a 1:1 render of the loaded sheet, read by OCR.
 
+`--png DIR` writes one preview per job, so a screen can be looked at without
+an emulator: `--check` says "the alphabet exists", the PNG says "this is what
+the input ROM shows". That is the ROM the run reads, so with `--out-rom` the
+preview shows the state *before* the run, never the patch. The palette is a
+grey ramp (index 0 white, higher indices darker), not the game's colours; the
+pixels are the decoded palette indices, and the listed pointers are checked
+first, so a build that moved a sheet is refused instead of previewed under the
+old name.
+
+The job name is used as a file name: an empty name, `.`/`..`, a path separator,
+a null byte or surrounding spaces are refused, and so is a name that repeats
+another job's (case-insensitively, since macOS and Windows would write the same
+file). A job file therefore cannot choose where the preview lands.
+
+`examples/screen_preview_demo/run_demo.py` is the smallest runnable proof: it draws block letters into a synthetic screen, writes the job and gets `demo.png` back, without a game ROM.
+
+`--png` alone does not enforce a job's pinned image hash, on purpose: a translated or
+rebuilt screen *is* a different image, and the preview exists to look at that
+one. `--check` still enforces the pin before it harvests. Because the preview
+shows the input ROM as measured, `--png` and `--read` (which follows the
+pointers of a built ROM) are refused in one call.
+
+Reading a shipped screen back is the same measurement run backwards:
+`--check --alphabet LETTERS.json` saves the harvested art, and
+`--read --alphabet LETTERS.json --report READ.json` transcribes every line band
+of the built ROM and compares it to the job's `new_text`. A run that matches no
+saved letter becomes `?` and its x position is reported in `unknown`, and the
+command exits 1 - a build with a wrong or clipped glyph is named instead of
+being read as "close enough". The alphabet is plain JSON (one width per art,
+`.` and `.final` kept apart because the sentence period is wider than an
+ellipsis dot); `--height` sets the band rows, 16 by default and 20 for the
+ending screen's larger face.
+
+One asymmetry is part of the format, not of the reader: the game clips the drop
+shadow of a line's **last** letter, so that run is one shadow column short of the
+same letter mid-line. `harvest`, `replay` and `transcribe` accept a difference in
+that single column for the terminal run only - and `harvest` keeps the fuller art,
+whatever order the lines were measured in. A shadow that differs in the middle of
+a line still fails by name. On the English Radical Red build the six Link screens
+measure 19 lines into 41 letter arts without a special case; the same alphabet
+reads the German build back as 19 of 19 lines.
+
+`--height` is the band a line occupies. Without it a 12-row line picks up the
+ascenders of the line 16 rows below, and a 20-row title font does not fit.
+
+`--scan` needs no job file: it walks the ROM for adjacent words that point at an
+LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block
+holds, and prints the records as JSON. A sheet without its tilemap renders as a
+scrambled grid and never reads as text, so the pair is the unit that is worth
+looking for. `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` finds 18 screens in
+the Radical Red build, 7 of which draw text; a pointer inventory of the same ROM
+reports 0 readable text sheets, because it never pairs a sheet with its map.
+The same 7 are the only screens whose sheet carries a whole letterform family,
+which is the independent second check (see the CHANGELOG entry).
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.
