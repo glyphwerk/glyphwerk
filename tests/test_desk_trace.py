@@ -1,8 +1,9 @@
 """Live trace of the desk studio: script contexts, map header copy, attribution, flags. Synthetic memory only."""
 import struct
 
+from test_desk import _synthetic_world  # tests/ is on sys.path under pytest (rootdir-relative import mode)
+
 from glyphwerk.desk import maps, trace
-from tests.test_desk import _synthetic_world
 
 P = 0x08000000
 
