@@ -33,6 +33,7 @@ the studio still opens: tables, texts, graphics, cheats and profiles work, only 
 | World | every map found by structure (repointed hacks work): size, location name, people, warps, signs, hidden items and trigger fields on a plan; warps open their target map |
 | Where from | per item: shops that sell it, hidden spots, item balls and gifts with map and position; shops and trainers show their map. Exact where an event names the script, marked "ungefähr" where a script only lies near one |
 | Trainers, graphics | the trainer table with the trainer's picture, classes, teams with Pokemon pictures and map (picture and palette tables are found by shape; expanded tables of hacks work); every LZ77 graphic as tiles with a chosen palette |
+| Graphics pass | four panes under Grafik answer "is every graphic with writing translated?" with the same code as `glyphwerk gfx`: **Blöcke** (every LZ77 block as tiles), **Inventur** (every LZ77 stream the ROM points to, pointer sites, size buckets, an optional size window and what it leaves out; saved as the same JSON as `gfx inventory`), **Bildschirme** (full backgrounds found by their sheet + tilemap shape, a grey preview of each, and read-back of a job file's lines with a harvested alphabet: a letter the alphabet does not know is named with its x position) and **Vollständigkeit** (the five audit reports, picked as files, joined into one recomputable verdict with the reasons it is still open; the inventory can come from the open ROM). Reports are passed as JSON, the server opens no paths |
 | Check | names of items, Pokemon, moves and abilities against PokeAPI's official names per language; glossary export |
 | Profiles | one profile per hack: ROM identities, language profiles, cheat book, save folders, pending edits |
 
@@ -50,3 +51,13 @@ the studio still opens: tables, texts, graphics, cheats and profiles work, only 
 The window talks to a small JSON API under `/api/` (status, rom/open, emu/*, saves/*, cheats/*, ramsearch, items,
 shops, edit, texts, font, trainers, gfx, pokeapi/*, profiles/*, lanes/*). See `glyphwerk/desk/app.py`; every handler
 is a method named after its path.
+
+Graphics pass, for scripts and agents as much as for the window (`glyphwerk/desk/gfxdesk.py`):
+
+| Route | Answer |
+|---|---|
+| `GET gfx/inventory[?window=MIN:MAX]` | the `gfx inventory` report of the open ROM, with `rom_sha256` and `rom_size` |
+| `GET gfx/screens` | every screen record: `sheet`, `map`, `pointer_site`, `tiles` |
+| `GET gfx/screen.png?sheet=HEX&map=HEX` | the composed 256x256 screen as a grey-ramp PNG (palette indices, not game colours) |
+| `POST gfx/read` `{"job": …, "alphabet": …}` | the `--read` report: `ok`, `lines`, `matched`, one row per line with `expected`, `read`, `unknown` |
+| `POST gfx/completion` `{"reports": {"coverage", "objects", "gate", "status"[, "inventory"]}}` | `complete`, `open` (reasons), `record`, `markdown`; without `inventory` the open ROM is counted |

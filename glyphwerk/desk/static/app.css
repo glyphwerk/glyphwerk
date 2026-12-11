@@ -858,3 +858,29 @@ div.ctl { grid-template-columns: 64px 1fr auto; }
   .gfx-detail { flex-basis: 380px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Grafik: inventory, screens and completion panes */
+.gfx-blockbar { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+.gfx-pane { flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+.gfx-pane-inner { max-width: 1100px; padding: 14px 4px 28px 0; display: flex; flex-direction: column; gap: 14px; }
+.gfx-lead { margin: 0; color: var(--tx2); max-width: 72ch; }
+.gfx-row { max-width: 560px; }
+.gfx-row > .label { flex: none; }
+.gfx-out { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.gfx-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.gfx-fig { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); min-width: 0; }
+.gfx-fig-v { font-size: 22px; font-weight: 600; color: var(--tx); white-space: nowrap; }
+.gfx-fig-l { font-size: 12px; color: var(--tx2); }
+.gfx-window { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gfx-h2 { font-size: 14px; margin: 4px 0 0; }
+.gfx-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); }
+.gfx-box p { margin: 0; }
+.gfx-file { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+.gfx-file .gfx-hint { grid-column: 2; }
+.gfx-hint { font-size: 12px; }
+.gfx-verdict { margin: 0; }
+.gfx-verdict .badge { height: 26px; padding: 0 10px; font-size: 13px; }
+.gfx-open { margin: 0; padding-left: 18px; color: var(--tx2); }
+.gfx-screen-big { display: flex; flex-direction: column; gap: 8px; }
+.gfx-screen-big img { image-rendering: pixelated; display: block; max-width: 100%; height: auto; }
+@media (max-width: 720px) { .gfx-file { grid-template-columns: minmax(0, 1fr); } .gfx-file .gfx-hint { grid-column: 1; } }

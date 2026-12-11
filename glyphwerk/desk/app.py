@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 from glyphwerk.codec.pcs import decode as pcs_decode
 from glyphwerk.codec.pcs import encode as pcs_encode
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, textedit, trace
+from glyphwerk.desk import content, gfxdesk, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -1032,6 +1032,51 @@ class Handler(BaseHTTPRequestHandler):
         pal = content.palette_at(st.rom, int(q["pal"], 16)) if q.get("pal") else None
         w, h, rgba = content.render_tiles(data[:0x8000], int(q.get("w", 16)), pal)
         self._send(200, rgba_png(w, h, rgba), "image/png", {"Cache-Control": "max-age=3600"})
+
+    # Graphics tab: the same reports as 'glyphwerk gfx', from the open ROM (see gfxdesk).
+    def api_get_gfx_inventory(self, q):
+        st = self.studio
+        st.need_rom()
+        window = None
+        if q.get("window"):
+            low, high = (int(v, 0) for v in q["window"].replace(",", ":").split(":"))
+            window = (low, high)
+        key = "gfx_inventory:" + q.get("window", "")
+        if key not in st.cache:
+            st.cache[key] = gfxdesk.inventory(st.rom, window=window)
+        self._json(st.cache[key])
+
+    def api_get_gfx_screens(self, q):
+        st = self.studio
+        st.need_rom()
+        if "gfx_screens" not in st.cache:
+            st.cache["gfx_screens"] = gfxdesk.screens(st.rom)
+        rows = st.cache["gfx_screens"]
+        self._json({"total": len(rows), "rows": rows})
+
+    def api_get_gfx_screen_png(self, q):
+        st = self.studio
+        st.need_rom()
+        png = gfxdesk.screen_preview(st.rom, int(q["sheet"], 16), int(q["map"], 16))
+        # no cache: the same offsets show a different screen after another ROM is opened
+        self._send(200, png, "image/png", {"Cache-Control": "no-store"})
+
+    def api_post_gfx_read(self, q):
+        st, b = self.studio, self._body()
+        st.need_rom()
+        if not isinstance(b.get("job"), dict) or not isinstance(b.get("alphabet"), dict):
+            raise ApiError("Job-Datei und Alphabet als JSON mitschicken")
+        self._json(gfxdesk.read(st.rom, b["job"], b["alphabet"]))
+
+    def api_post_gfx_completion(self, q):
+        st, b = self.studio, self._body()
+        reports = b.get("reports")
+        if not isinstance(reports, dict):
+            raise ApiError("Berichte als JSON-Objekt mitschicken")
+        reports = {name: data for name, data in reports.items() if data is not None}
+        if "inventory" not in reports:
+            st.need_rom()
+        self._json(gfxdesk.completion(reports, rom=st.rom or None))
 
     # ------------------------------------------------------------ PokeAPI
     def api_post_pokeapi_fetch(self, q):

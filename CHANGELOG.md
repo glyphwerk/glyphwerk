@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Studio: the graphics pass in the Grafik tab
+- The Grafik tab of `glyphwerk desk` has three new panes next to the block grid: **Inventur** (`gfx inventory` of the open ROM, size buckets, an optional size window, the busiest streams with a jump to their tiles, saved as the same JSON), **Bildschirme** (screens found by shape with a grey preview, and read-back of a job file's lines with a harvested alphabet) and **Vollständigkeit** (the audit reports joined into one verdict with the reasons it is still open, saved as Markdown or JSON).
+- Every pane is also an API route (`gfx/inventory`, `gfx/screens`, `gfx/screen.png`, `gfx/read`, `gfx/completion`), so scripts and agents get the same answers as the window. Reports come in as JSON; the server opens no paths. See [docs/DESK.md](docs/DESK.md).
+- `glyphwerk.gfx.screen.read_screens()` is the read-back the CLI's `--read` and the studio share, so both report the same rows.
+
 ### Report: numbers match the shipped build again
 - [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
 

@@ -828,6 +828,34 @@ def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
     return bytes(patched), reports
 
 
+def read_screens(rom: bytes | bytearray, jobs: list[ScreenJob],
+                 glyphs: dict[str, tuple[str, ...]], *,
+                 height: int = DEFAULT_BAND) -> dict:
+    """Read every job's lines back from ``rom`` and compare them with ``new_text``.
+
+    A moved screen is read through its pointer words, exactly like :func:`apply`
+    writes it; a job without sites uses its measured offset. A line passes only
+    when it reads as the expected text and no ink run stayed unknown. This is
+    what ``--read`` reports and what the studio shows, from the same code.
+    """
+    rows = []
+    for job in jobs:
+        sheet = _listed_target(rom, job.sheet_pointers, job.sheet,
+                               kind="sheet", name=job.name)
+        mapping = _listed_target(rom, job.map_pointers, job.map,
+                                 kind="map", name=job.name)
+        pixels, _s, _m = decode_screen(rom, sheet, mapping)
+        read = transcribe(pixels, job.lines, glyphs, height=height,
+                          gap=job.gap, space=job.space)
+        for line, got in zip(job.lines, read, strict=True):
+            rows.append({"screen": job.name, "top": got.top,
+                         "expected": line.new_text, "read": got.text,
+                         "unknown": list(got.unknown),
+                         "ok": got.text == line.new_text and not got.unknown})
+    matched = sum(1 for row in rows if row["ok"])
+    return {"ok": matched == len(rows), "lines": len(rows), "matched": matched, "rows": rows}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rom", type=Path, required=True,
@@ -908,28 +936,10 @@ def main(argv: list[str] | None = None) -> int:
         glyphs = alphabet_from_dict(
             json.loads(args.alphabet.read_text(encoding="utf-8")).get("alphabet"),
             args.alphabet.name)
-        rom = args.rom.read_bytes()
-        rows = []
-        for job in jobs:
-            # A moved screen is read through its pointer words, exactly like
-            # ``apply`` writes it; a job without sites uses its measured offset.
-            sheet = _listed_target(rom, job.sheet_pointers, job.sheet,
-                                   kind="sheet", name=job.name)
-            mapping = _listed_target(rom, job.map_pointers, job.map,
-                                     kind="map", name=job.name)
-            pixels, _s, _m = decode_screen(rom, sheet, mapping)
-            read = transcribe(pixels, job.lines, glyphs, height=args.height,
-                              gap=job.gap, space=job.space)
-            for line, got in zip(job.lines, read, strict=True):
-                rows.append({"screen": job.name, "top": got.top,
-                             "expected": line.new_text, "read": got.text,
-                             "unknown": list(got.unknown),
-                             "ok": got.text == line.new_text and not got.unknown})
-                status = "ok" if rows[-1]["ok"] else "MISMATCH"
-                print(f"{job.name} {got.top}: {got.text!r} ({status})")
-        matched = sum(1 for row in rows if row["ok"])
-        data = {"ok": matched == len(rows), "lines": len(rows), "matched": matched,
-                "rows": rows}
+        data = read_screens(args.rom.read_bytes(), jobs, glyphs, height=args.height)
+        for row in data["rows"]:
+            status = "ok" if row["ok"] else "MISMATCH"
+            print(f"{row['screen']} {row['top']}: {row['read']!r} ({status})")
         if args.report:
             args.report.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n",
                                    encoding="utf-8")
