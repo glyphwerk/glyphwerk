@@ -30,6 +30,9 @@ TEMP_FLAGS = 0x20                    # flags 0x00-0x1F are cleared on every map 
 TEMP_VARS = 0x10                      # vars 0x4000-0x400F are scratch space
 
 
+OTHER_LAYOUT = (b"BPE", b"AXV", b"AXP")  # Emerald, Ruby, Sapphire: flags and vars live elsewhere
+
+
 def save_block1(emu) -> int | None:
     p = struct.unpack("<I", emu.read(SAVE_BLOCK1_PTR, 4))[0]
     return p if EWRAM <= p < EWRAM + 0x40000 - VARS_OFF - VARS_LEN else None
@@ -192,7 +195,7 @@ class Trace:
             if _rom_ptr(d0, rl) and d0 != self.last_text and (d0 - ROM) in self.text_starts:
                 self.last_text = d0
                 self._event("text", d0 - ROM, emu=emu)
-        if self.frame % 15 == 7:
+        if self.frame % 15 == 7 and bytes(self.rom[0xAC:0xAF]) not in OTHER_LAYOUT:
             self._watch_state(emu)
         if self.header_addr is not None and self.frame % 15 == 0:
             k = struct.unpack("<III", emu.read(self.header_addr, 12))

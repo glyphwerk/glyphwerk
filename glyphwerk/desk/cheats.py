@@ -322,10 +322,14 @@ class Runner:
             ops, _ = parse_any(fill(cheat.code, werte), cheat.format or "auto")
             cheat = Cheat(**{**cheat.__dict__, "ops": ops})
         ram = [o for o in cheat.ops if o.kind != "rompatch"]
-        for o in cheat.ops:
-            if o.kind == "rompatch":
-                self.emu.patch_rom(cheat.id, o.addr - 0x08000000, bytes.fromhex(o.data),
-                                   expect=bytes.fromhex(o.expect) if o.expect else None)
+        try:
+            for o in cheat.ops:
+                if o.kind == "rompatch":
+                    self.emu.patch_rom(cheat.id, o.addr - 0x08000000, bytes.fromhex(o.data),
+                                       expect=bytes.fromhex(o.expect) if o.expect else None)
+        except Exception:
+            self.emu.unpatch_rom(cheat.id)  # all or nothing: no half-applied cheat stays in the ROM
+            raise
         if ram:
             self.emu.frame_hooks[cheat.id] = lambda emu, ops=ram: apply_ops(emu, ops)
         self.on[cheat.id] = cheat

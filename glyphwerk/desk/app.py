@@ -480,12 +480,14 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 return fn(q)
             return fn(q)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the page went away; nobody to answer
         except ApiError as exc:
             self._json({"error": str(exc)}, exc.code)
-        except (EmuError, ValueError, KeyError, FileNotFoundError, OSError) as exc:
+        except (EmuError, ValueError, KeyError, TypeError, FileNotFoundError, OSError) as exc:
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 400)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except Exception as exc:  # never drop the connection without an answer
+            self._json({"error": f"interner Fehler: {type(exc).__name__}: {exc}"}, 500)
 
     def _static(self, path: str):
         if path in ("/", "/index.html"):
@@ -883,11 +885,20 @@ class Handler(BaseHTTPRequestHandler):
     def api_get_spur(self, q):
         self._json(self.studio.live_trace())
 
-    def api_get_flags(self, q):
-        """All story flags of the running game (FireRed/CFRU save layout) plus the badge flags."""
+    def _frlg_only(self):
+        """Flags sit at FireRed/LeafGreen addresses; on other bases (Emerald, Ruby) they would hit foreign memory."""
         st = self.studio
         if not st.emu.core:
             raise ApiError("das Spiel läuft nicht", 409)
+        code = bytes(st.rom[0xAC:0xAF]) if st.rom else b""
+        if code not in (b"BPR", b"BPG"):
+            raise ApiError(f"Flags kennt das Studio bisher nur auf FireRed-/LeafGreen-Basis (auch CFRU); "
+                           f"diese ROM meldet „{code.decode('latin-1')}“", 409)
+
+    def api_get_flags(self, q):
+        """All story flags of the running game (FireRed/CFRU save layout) plus the badge flags."""
+        st = self.studio
+        self._frlg_only()
         f = trace.read_flags(st.emu)
         if f is None:
             raise ApiError("noch kein Spielstand geladen (Titelbild?)", 409)
@@ -897,6 +908,7 @@ class Handler(BaseHTTPRequestHandler):
                     "orden": badges, "layout": "FireRed/CFRU: SaveBlock1 +0xEE0"})
 
     def api_post_flags(self, q):
+        self._frlg_only()
         b = self._body()
         flags = b["flags"] if "flags" in b else [b["flag"]]
         for fl in flags:

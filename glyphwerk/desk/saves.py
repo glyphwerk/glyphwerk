@@ -18,6 +18,8 @@ from pathlib import Path
 from glyphwerk.codec.pcs import decode
 
 SIG = 0x08012025
+SIG_CFRU = 0x01121999  # CFRU (Unbound and other CFRU hacks) writes its own sector signature
+SIGS = (SIG, SIG_CFRU)
 SECTOR = 0x1000
 SAVE_EXT = {".sav", ".srm", ".sa1", ".sa2", ".fla", ".sav1", ".sav2"}
 STATE_EXT = {f".ss{i}" for i in range(10)} | {".state", ".mgbastate"}
@@ -29,9 +31,9 @@ def _sector(data: bytes, i: int):
     if len(s) < SECTOR:
         return None
     sid, chk, sig, counter = struct.unpack_from("<HHII", s, 0xFF4)
-    if sig != SIG:
+    if sig not in SIGS:
         return None
-    return sid, chk, counter, s
+    return sid, chk, counter, s, sig
 
 
 def _checksum(body: bytes, size: int) -> int:
@@ -59,15 +61,19 @@ def read_save(data: bytes) -> dict:
             counter = max(v[2] for v in found.values())
             slots[slot] = (counter, found)
     if not slots:
-        info["why"] = "keine Sektor-Signatur 08012025"
+        info["why"] = "keine Sektor-Signatur 08012025 oder 01121999 (CFRU)"
         return info
     slot, (counter, found) = max(slots.items(), key=lambda kv: kv[1][0])
     good = 0
-    for sid, (_, chk, _, s) in found.items():
-        size = SECTION_SIZE.get(sid, 0xF80)
-        if _checksum(s, size) == chk:
+    cfru = any(v[4] == SIG_CFRU for v in found.values())
+    for sid, (_, chk, _, s, sig) in found.items():
+        sizes = [SECTION_SIZE.get(sid, 0xF80)]
+        if sig == SIG_CFRU:
+            sizes.append(0xFF0)  # CFRU sums the whole sector body for the sections it grew
+        if any(_checksum(s, n) == chk for n in sizes):
             good += 1
     info.update({"gen3": True, "slot": slot, "counter": counter, "sections": len(found), "checksums_ok": good,
+                 "engine": "cfru" if cfru else "vanilla",
                  "extra_sectors": sum(1 for i in range(28, 32) if _sector(data, i))})
     if 0 in found:
         s0 = found[0][3]

@@ -123,14 +123,25 @@ def test_cheatbook_roundtrip_and_import(tmp_path):
 
 
 # ---------------------------------------------------------------- saves
-def _sector(sid, counter, body=b""):
+def _sector(sid, counter, body=b"", sig=saves.SIG):
     s = bytearray(0x1000)
     s[:len(body)] = body
-    size = saves.SECTION_SIZE.get(sid, 0xF80)
+    size = 0xFF0 if sig == saves.SIG_CFRU else saves.SECTION_SIZE.get(sid, 0xF80)
     total = sum(struct.unpack_from(f"<{size // 4}I", s, 0)) & 0xFFFFFFFF
     chk = ((total >> 16) + total) & 0xFFFF
-    struct.pack_into("<HHII", s, 0xFF4, sid, chk, saves.SIG, counter)
+    struct.pack_into("<HHII", s, 0xFF4, sid, chk, sig, counter)
     return bytes(s)
+
+
+def test_read_save_knows_the_cfru_signature():
+    name = encode("NEVIO")[0] + b"\xff"
+    s0 = bytearray(0xFF0)
+    s0[0:len(name)] = name
+    s0[0xFE0] = 7  # CFRU uses the end of the sector too, so the sum runs to 0xFF0
+    data = b"".join(_sector(i, 1, bytes(s0) if i == 0 else b"\x01" * 0xFF0, saves.SIG_CFRU) for i in range(14))
+    info = saves.read_save(data + bytes(0x12000))
+    assert info["gen3"] and info["engine"] == "cfru" and info["player"] == "NEVIO"
+    assert info["checksums_ok"] == 14
 
 
 def test_read_save_picks_newer_slot_and_player():

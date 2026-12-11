@@ -172,6 +172,32 @@ def test_text_placement_in_place_and_moved():
     assert all(p["bytes"] == struct.pack("<I", P + new_at).hex() for p in parts[1:])
 
 
+def test_cheat_is_all_or_nothing():
+    from glyphwerk.desk.cheats import Cheat, Op, Runner
+
+    class PatchEmu:
+        def __init__(self):
+            self.patches, self.frame_hooks = {}, {}
+
+        def patch_rom(self, name, off, new, expect=None):
+            if off > 0x100:
+                raise ValueError("ROM sagt etwas anderes")
+            self.patches.setdefault(name, []).append(off)
+
+        def unpatch_rom(self, name):
+            return len(self.patches.pop(name, []))
+
+    emu = PatchEmu()
+    ops = [Op(kind="rompatch", addr=P + 0x10, data="00"), Op(kind="rompatch", addr=P + 0x200, data="00")]
+    cheat = Cheat(id="x", name="x", code="", ops=ops)
+    run = Runner(emu)
+    try:
+        run.enable(cheat)
+    except ValueError:
+        pass
+    assert emu.patches == {} and "x" not in run.on
+
+
 def test_flag_diff_skips_temporary_flags():
     old = bytes(trace.FLAGS_LEN)
     new = bytearray(old)
