@@ -853,6 +853,20 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "ribbon":
+        from glyphwerk.gfx.ribbon import main as ribbon_main
+
+        argv = ["--rom", str(args.rom)]
+        for job in args.job or []:
+            argv += ["--job", str(job)]
+        if args.out_rom:
+            argv += ["--out-rom", str(args.out_rom)]
+        if args.report:
+            argv += ["--report", str(args.report)]
+        if args.check:
+            argv.append("--check")
+        return ribbon_main(argv)
+
     if args.action == "completion":
         from glyphwerk.gfx import completion as gfx_completion
 
@@ -1378,10 +1392,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("gfx", help="Graphics: manifest, indexed PNG round trip, labels in the game font")
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
-                                       "stripfont", "stripfont-batch", "stripfont-scan",
+                                       "ribbon", "stripfont", "stripfont-batch", "stripfont-scan",
                                        "harvest-glyphs", "font-lint", "obj-frames",
                                        "inventory", "on-screen", "completion"])
-    pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
+    pg.add_argument("--rom", help="describe/export/import/label/sheet-label/ribbon/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
     pg.add_argument("--png", help="import: edited indexed PNG; label: image to write into")
@@ -1400,8 +1414,11 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--keep-background", action="store_true", help="label: draw over the existing pixels")
     pg.add_argument("--new-text", help="stripfont: replacement text (default: the known text)")
     pg.add_argument("--job", action="append",
-                    help="sheet-label: JSON file with baked-label jobs (repeat for a chain)")
-    pg.add_argument("--out-rom", help="sheet-label: patched ROM to write")
+                    help="sheet-label/ribbon: JSON file with baked-label or ribbon jobs "
+                         "(repeat for a chain)")
+    pg.add_argument("--out-rom", help="sheet-label/ribbon: patched ROM to write")
+    pg.add_argument("--check", action="store_true",
+                    help="ribbon: measure the ribbons and print the harvest without writing")
     pg.add_argument("--letters", help="harvest-glyphs: letters to collect from the donor strips")
     pg.add_argument("--rows", help="stripfont: ink band y0:y1 when the strip has a frame")
     pg.add_argument("--positions", help="stripfont: comma-separated left edge of every glyph")
@@ -1614,6 +1631,7 @@ def main(argv: list[str] | None = None) -> int:
                   "label": ["png", "font_sheet", "text", "box", "out"],
                   "stripfont": ["png", "text", "box", "out"],
                   "sheet-label": ["rom", "job"] + ([] if args.dry_run else ["out_rom"]),
+                  "ribbon": ["rom", "job"] + ([] if args.check else ["out_rom"]),
                   "stripfont-batch": ["manifest"],
                   "stripfont-scan": ["png"],
                   "harvest-glyphs": ["rom", "job", "letters"],

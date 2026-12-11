@@ -53,8 +53,11 @@
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
 
 ### `gfx ribbon`: repaint a proportional baked ribbon
-- `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
+- `glyphwerk gfx ribbon --rom IN.gba --job ribbons.json --out-rom OUT.gba [--check]` reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
 - Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
+- `limit` is an absolute ROM address; the report reports the remaining slot as `limit_bytes`. A `limit` before the sheet is refused instead of turning into a negative slot, and text or a copied span that would run past the strip is an error before any byte is written. A `null` limit means the stored slot, a negative `gap` is refused, and every `extra_glyphs` span must lie inside the ribbon.
+- A job file may name one ribbon without the `jobs` wrapper, and top-level `extra_glyphs` reaches the job like the other manifest defaults. Every text part is rendered at the cursor, so a line made of several text/gap/keep parts works; copied spans land at the cursor, so the German text may reuse the columns the English name originally occupied, and only the strip width bounds the line.
+
 ### `l10n width`: pages taller than the window
 - `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
 
