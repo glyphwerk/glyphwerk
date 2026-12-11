@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Report: numbers match the shipped build again
+- [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
+
 ### `gfx on-screen`: prove a sheet is loaded
 - New `glyphwerk gfx on-screen` compares a decoded sheet with a VRAM dump and counts how many of its non-flat tiles are present. Used as the machine-checked half of "this label was seen on a real screen": `--sheet` gates one stream (optionally with `--min-ratio`), `--inventory` ranks every referenced stream, and `--sheet-bytes` reads the few uncompressed sheets that have no LZ77 header. Reports offsets and counts only, never pixels. On a Pewter City dump the top hit is the map tileset (519 of 560 tiles); a short cable-club dialog cannot fake a match because blank and flat tiles are ignored.
 - One-sheet mode needs two matching tiles by default: a single non-flat tile occurs on any busy screen by accident. `--min-hits 1` lowers the bar for a genuinely one-tile sheet. `--tile-size 64` compares 8bpp tiles. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` are refused without `--sheet`, and the ranking now prints the same `top` list it writes into `--report` instead of dropping it.
