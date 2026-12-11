@@ -29,6 +29,8 @@ Done when:
 | Demo atlas | `glyphwerk atlas demo` (this package) | test data for everything below |
 
 Start with #152: it is the smallest working workshop and already has the export contract, the demo-data rules and a Node self-test.
+Task 1's reproducible synthetic Atlas → Studio → #152 smoke test is documented in
+[REVIEW_WORKSHOP.md](REVIEW_WORKSHOP.md#task-156-repeatable-synthetic-atlas--studio--quick-review-smoke-test).
 
 ## Test data without a ROM
 
