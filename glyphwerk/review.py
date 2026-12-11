@@ -107,6 +107,35 @@ def style_findings(entry_id: str, target: str, rules: StyleRules) -> list[Findin
 CARD_FORMAT = "glyphwerk-review-cards/1"
 
 
+def rom_identity(path: str | Path) -> dict:
+    """Name, size and SHA-256 of the ROM that fed the pipeline.
+
+    The workshop must say which game build a card came from: the same catalog id
+    means something else on another ROM. Reading the whole file is fine here;
+    a 32 MiB GBA image hashes in well under a second.
+    """
+    data = Path(path).read_bytes()
+    return {"name": Path(path).name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+
+
+def _clean_rom(rom: object) -> dict | None:
+    """Validate a ROM block so the page never half-renders a broken origin."""
+    if rom is None:
+        return None
+    if not isinstance(rom, dict):
+        raise ValueError("rom must be an object")
+    sha = rom.get("sha256")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise ValueError("rom.sha256 must be 64 lowercase hex characters")
+    size = rom.get("size")
+    if type(size) is not int or size < 1:
+        raise ValueError("rom.size must be a positive integer")
+    name = rom.get("name", "")
+    if not isinstance(name, str) or len(name) > 200:
+        raise ValueError("rom.name must be a string of at most 200 characters")
+    return {"name": name, "sha256": sha, "size": size}
+
+
 def card_order_key(catalog_sha: str, entry_id: str) -> str:
     """Stable per-catalog order for the workshop cards.
 
@@ -131,15 +160,18 @@ def decided_ids(path: str | Path) -> set[str]:
 
 
 def review_cards(catalog: dict, catalog_sha: str, *, limit: int | None = None,
-                 skip: Collection[str] = ()) -> dict:
+                 skip: Collection[str] = (), rom: dict | None = None) -> dict:
     """Build the cards payload the static page fetches.
 
     Only entries with a target are shipped: a card without a translation has
     nothing to judge. ``skip`` drops ids a previous export already decided, so
-    the next deployment does not show the same cards again.
+    the next deployment does not show the same cards again. ``rom`` names the
+    base ROM; an explicit block wins over the one a catalog may carry, and a
+    payload without any says so (``"rom": null``) instead of guessing.
     """
     if limit is not None and limit < 1:
         raise ValueError("limit must be at least 1")
+    origin = _clean_rom(rom if rom is not None else catalog.get("rom"))
     entries = catalog["entries"]
     skip = set(skip)
     cards = [
@@ -160,6 +192,7 @@ def review_cards(catalog: dict, catalog_sha: str, *, limit: int | None = None,
         "format": CARD_FORMAT,
         "catalog_sha256": catalog_sha,
         "language": catalog.get("language") or "de",
+        "rom": origin,
         "entries": len(entries),
         "translated": translated,
         "skipped": sum(1 for entry in entries if entry["id"] in skip),

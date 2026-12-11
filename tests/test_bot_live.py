@@ -16,6 +16,7 @@ from glyphwerk.bot.live import (
     format_map,
     read_live_map,
 )
+from glyphwerk.bot.world import World
 
 LAYOUT = 0x08001000
 BORDER = 0x08002000
@@ -31,6 +32,8 @@ OBJECTS = 0x080040E0
 WARPS = 0x08004100
 COORDS = 0x08004120
 BGS = 0x08004140
+CONNECTIONS = 0x08004200
+CONNECTION_ARRAY = 0x08004220
 HEADER_OFF = 0x1234
 
 
@@ -80,10 +83,17 @@ def _make_rom() -> bytes:
     # BgEvent: x, y, elevation, kind, padding, script.
     struct.pack_into("<hhBBH", rom, _off(BGS), 0, 2, 0, 5, 0)
     struct.pack_into("<I", rom, _off(BGS) + 8, 0x08005010)
+    # MapConnections (CFRU): s32 count, pointer, then 12-byte entries:
+    # u8 direction (1=south, 2=north, 3=west, 4=east), pad3, s32 offset,
+    # map group, map num, pad2.
+    struct.pack_into("<iI", rom, _off(CONNECTIONS), 2, CONNECTION_ARRAY)
+    struct.pack_into("<B3xiBB2x", rom, _off(CONNECTION_ARRAY), 1, 12, 3, 20)
+    struct.pack_into("<B3xiBB2x", rom, _off(CONNECTION_ARRAY) + 12, 4, 10, 3, 21)
     return bytes(rom)
 
 
-def _make_dump(*, events: int = EVENTS, ewram_extra_off: int | None = None) -> MemoryDump:
+def _make_dump(*, events: int = EVENTS, connections: int = 0,
+               ewram_extra_off: int | None = None) -> MemoryDump:
     rom = bytearray(_make_rom())
     # A second layout whose block table does not fit: 500x500 blocks need more
     # ROM than exists, so it must never be mistaken for a live map.
@@ -94,7 +104,7 @@ def _make_dump(*, events: int = EVENTS, ewram_extra_off: int | None = None) -> M
     iwram = bytearray(0x8000)
     if ewram_extra_off is not None:
         struct.pack_into("<I", ewram, ewram_extra_off, bad_layout)
-    struct.pack_into("<4I", ewram, HEADER_OFF, LAYOUT, events, 0, 0)
+    struct.pack_into("<4I", ewram, HEADER_OFF, LAYOUT, events, 0, connections)
     return MemoryDump(rom=bytes(rom), ewram=bytes(ewram), iwram=bytes(iwram))
 
 
@@ -179,6 +189,131 @@ def test_to_world_blocks_object_tiles_until_their_flag_is_set() -> None:
     assert with_flag.is_walkable(0, 0, 2, 1) is True
 
 
+def _rebuild(dump: MemoryDump, mutate) -> MemoryDump:
+    rom = bytearray(dump.rom)
+    mutate(rom)
+    return MemoryDump(bytes(rom), dump.ewram, dump.iwram)
+
+
+def test_reads_border_connections() -> None:
+    live = read_live_map(_make_dump(connections=CONNECTIONS))
+    assert [(c.direction_key, c.offset, c.map_group, c.map_num)
+            for c in live.connections] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
+    assert live.issues == []
+    assert live.to_dict()["connections"][0]["direction_key"] == "D"
+    assert "connection R offset 10 -> map 3.21" in format_map(live)
+
+
+def test_negative_connection_offset_is_signed() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        struct.pack_into("<i", rom, _off(CONNECTION_ARRAY) + 4, -10)
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert live.connections[0].offset == -10
+
+
+def test_the_connection_struct_is_the_one_pret_declares() -> None:
+    """pret/pokefirered ``include/global.fieldmap.h``: u8 direction, u32 offset
+    at +4, u8 mapGroup at +8, u8 mapNum at +9, 12 bytes. The same header is
+    used by Emerald and CFRU, so there is no second layout to select."""
+    dump = _make_dump(connections=0x08004280)
+
+    def mutate(rom: bytearray) -> None:
+        struct.pack_into("<iI", rom, _off(0x08004280), 2, 0x08004290)
+        struct.pack_into("<B3xiBB2x", rom, _off(0x08004290), 1, -3, 4, 7)
+        struct.pack_into("<B3xiBB2x", rom, _off(0x08004290) + 12, 4, 5, 4, 8)
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert [(c.direction_key, c.offset, c.map_group, c.map_num)
+            for c in live.connections] == [("D", -3, 4, 7), ("R", 5, 4, 8)]
+
+
+def test_a_layout_flag_that_no_longer_exists_is_refused() -> None:
+    """A caller that asks for a second layout must not be served garbage."""
+    with pytest.raises(TypeError):
+        read_live_map(_make_dump(connections=CONNECTIONS), connection_layout="vanilla")  # type: ignore[call-arg]
+
+
+def test_to_world_keeps_connections_for_a_merged_world() -> None:
+    world = read_live_map(_make_dump(connections=CONNECTIONS)).to_world()
+    assert world.connections[(0, 0)] == [("D", 12, 3, 20), ("R", 10, 3, 21)]
+    # A seam to another map is expected when the caller merges, not an error.
+    assert not any("border connection" in issue for issue in world.issues)
+    assert any("border connection" in note for note in world.notes)
+
+
+def test_to_world_routes_across_a_seam_in_both_directions() -> None:
+    """The offset is subtracted, so a shifted seam still comes out aligned."""
+    here = [".....", ".....", "....."]          # 3.20, 5 wide
+    there = [".....", ".....", ".....", "....."]  # 3.21, 4 rows
+    world = World(
+        maps={(3, 20): here, (3, 21): there},
+        connections={(3, 20): [("U", -2, 3, 21)], (3, 21): [("D", 2, 3, 20)]},
+    )
+    graph = world.to_graph()
+    up = graph.find_path((3, 20, 2, 0), (3, 21, 4, 3))
+    assert up is not None and [(s.kind, s.direction) for s in up] == [("connection", "U")]
+    assert up[0].dest == (3, 21, 4, 3)
+    down = graph.find_path((3, 21, 4, 3), (3, 20, 2, 0))
+    assert down is not None and [(s.kind, s.direction) for s in down] == [("connection", "D")]
+    assert down[0].dest == (3, 20, 2, 0)
+
+
+def test_a_dive_connection_is_named_instead_of_silently_dropped() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(CONNECTION_ARRAY)] = 5  # CONNECTION_DIVE
+
+    world = read_live_map(_rebuild(dump, mutate)).to_world()
+    assert [c.direction_key for c in read_live_map(_rebuild(dump, mutate)).connections]         == ["dive", "R"]
+    assert any("dive/emerge" in note for note in world.notes)
+    assert not any("dive" in issue for issue in world.issues)
+
+
+def test_connection_pointer_outside_rom_is_reported() -> None:
+    live = read_live_map(_make_dump(connections=0x09000000))
+    assert live.connections == []
+    assert any("connection table" in issue for issue in live.issues)
+
+
+def test_connection_count_that_does_not_fit_is_reported() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        struct.pack_into("<i", rom, _off(CONNECTIONS), 65)
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert live.connections == []
+    assert any("claims 65" in issue for issue in live.issues)
+
+
+def test_direction_zero_is_none_not_an_unknown_seam() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(CONNECTION_ARRAY)] = 0
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert [c.direction_key for c in live.connections] == ["R"]
+    assert live.issues == []
+
+
+def test_unknown_connection_direction_is_not_guessed() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        rom[_off(CONNECTION_ARRAY)] = 9
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert [c.direction_key for c in live.connections] == ["R"]
+    assert any("unknown direction 9" in issue for issue in live.issues)
+
+
+
+
 def test_cli_writes_json(tmp_path, capsys) -> None:
     from glyphwerk.cli import main
 
@@ -241,3 +376,29 @@ def test_player_pointer_none_skips_the_read() -> None:
     live = read_live_map(_make_dump_with_player(), player_pointer=None)
     assert live.player_x is None
     assert live.issues == []
+
+
+def test_a_connection_count_past_the_limit_is_reported() -> None:
+    """The count is signed, so a hack's stray byte cannot pose as 200 seams."""
+    dump = _make_dump(connections=0x08004280)
+
+    def mutate(rom: bytearray) -> None:
+        struct.pack_into("<i", rom, _off(0x08004280), 200)
+
+    live = read_live_map(_rebuild(dump, mutate))
+    assert live.connections == []
+    assert any("claims 200" in issue for issue in live.issues)
+
+
+def test_to_world_only_notes_seams_to_other_maps() -> None:
+    dump = _make_dump(connections=CONNECTIONS)
+
+    def mutate(rom: bytearray) -> None:
+        # Point every connection back at the dumped map itself.
+        for index in range(2):
+            rom[_off(CONNECTION_ARRAY) + index * 12 + 8] = 0
+            rom[_off(CONNECTION_ARRAY) + index * 12 + 9] = 0
+
+    world = read_live_map(_rebuild(dump, mutate)).to_world()
+    assert world.connections[(0, 0)][0] == ("D", 12, 0, 0)
+    assert not any("border connection" in note for note in world.notes)

@@ -12,6 +12,7 @@ it, and returns one map with
 * the object events (tile, graphics, movement, trainer sight, script, flag),
 * the coord events (trigger, index, script pointer),
 * the background events (kind, script pointer),
+* the border connections (direction, signed offset, destination map),
 * the player position and the live map identity,
 
 plus the metatile behaviour of warp and event tiles when the tileset exposes
@@ -43,6 +44,15 @@ IWRAM_BASE = 0x03000000
 CFRU_BEHAVIOR_OFFSET = 0x14
 VANILLA_BEHAVIOR_OFFSET = 0x10
 
+# ``MapConnection`` direction byte, from pret/pokefirered
+# ``include/constants/global.h``: SOUTH 1, NORTH 2, WEST 3, EAST 4, DIVE 5,
+# EMERGE 6. There is no zero-based variant in the pret source: FireRed and
+# CFRU share the same struct (``include/global.fieldmap.h``: u8 direction,
+# u32 offset, u8 mapGroup, u8 mapNum = 12 bytes) and the same ``s32 count``.
+# The router works with "U"/"D"/"L"/"R"; dive/emerge are named instead of
+# silently dropped, because a water route can use them.
+CONNECTION_DIRECTIONS = {1: "D", 2: "U", 3: "L", 4: "R", 5: "dive", 6: "emerge"}
+
 # FireRed/CFRU keep the pointer to SaveBlock1 in this IWRAM slot (the same
 # address the profile calls ``save_block_1_ptr``). The first six bytes of
 # SaveBlock1 are ``x``, ``y``, ``map group``, ``map num``. Measured on Radical
@@ -51,6 +61,8 @@ VANILLA_BEHAVIOR_OFFSET = 0x10
 SAVE_BLOCK1_POINTER = 0x03005008
 
 _MAX_MAP_SIDE = 512
+_MAX_CONNECTIONS = 64
+CONNECTION_ENTRY_SIZE = 12
 
 
 class DumpError(ValueError):
@@ -123,6 +135,22 @@ class LiveBg:
     script: int
 
 
+@dataclass(frozen=True)
+class LiveConnection:
+    """One ``MapConnection``: which border of this map leads to which map.
+
+    ``offset`` is the signed shift of the joined edge; the router subtracts it
+    when it crosses (a positive south offset means the neighbour starts that
+    many tiles further right).
+    """
+
+    direction: int
+    direction_key: str
+    offset: int
+    map_group: int
+    map_num: int
+
+
 @dataclass
 class LiveMap:
     map_group: int
@@ -141,6 +169,7 @@ class LiveMap:
     objects: list[LiveObject] = field(default_factory=list)
     coords: list[LiveCoord] = field(default_factory=list)
     bgs: list[LiveBg] = field(default_factory=list)
+    connections: list[LiveConnection] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -192,29 +221,67 @@ class LiveMap:
                 }
                 for b in self.bgs
             ],
+            "connections": [
+                {
+                    "direction": c.direction, "direction_key": c.direction_key,
+                    "offset": c.offset, "map_group": c.map_group,
+                    "map_num": c.map_num,
+                }
+                for c in self.connections
+            ],
             "issues": list(self.issues),
         }
 
     def to_world(self, name: str = "live") -> World:
         """Return a one-map :class:`World` for local path planning.
 
-        Warp targets are not part of the graph: the destination coordinates
-        live in the target map's warp table, which this dump does not contain.
-        The router can still walk onto a warp tile; crossing needs a second
-        dump or a project-wide world.
+        Warp target *coordinates* are not part of the graph: they live in the
+        destination map's warp table, which this dump does not contain. Border
+        connections are recorded with their direction and offset, so merging two
+        live maps in one ``World`` is enough to route across the seam; with a
+        single map the router simply has no destination rows to step into.
         """
         key = (self.map_group, self.map_num)
         issues = list(self.issues)
+        notes: list[str] = []
         if self.warps:
             issues.append(
                 f"{len(self.warps)} warp target(s) unresolved: only map "
                 f"{self.map_group}.{self.map_num} is in the dump"
             )
+        connections: dict[tuple[int, int], list[tuple[str, int, int, int]]] = {}
+        if self.connections:
+            connections[key] = [
+                (c.direction_key, c.offset, c.map_group, c.map_num)
+                for c in self.connections
+            ]
+            # Only a seam to a *different* map needs the other map's rows, and
+            # even then it is not an error: the caller is expected to merge the
+            # destination map. So this is a note, not an issue.
+            elsewhere = [
+                c for c in self.connections
+                if (c.map_group, c.map_num) != key
+            ]
+            if elsewhere:
+                notes.append(
+                    f"{len(elsewhere)} border connection(s) to another map; a "
+                    f"route across the seam needs the destination map in the same world"
+                )
+            # The router knows "U"/"D"/"L"/"R". A dive or emerge seam is kept
+            # in the graph but cannot be crossed without a waterfall/surface
+            # step, so naming it here is better than a silent no-op.
+            water = [c for c in self.connections if c.direction_key not in ("U", "D", "L", "R")]
+            if water:
+                notes.append(
+                    f"{len(water)} connection(s) need dive/emerge and are not "
+                    f"routable by the grid router"
+                )
         npc_flags: dict[tuple[int, int, int, int], list[int | str]] = {}
         for obj in self.objects:
             npc_flags[(self.map_group, self.map_num, obj.x, obj.y)] = [obj.flag]
         return World(maps={key: list(self.rows)}, names={key: name},
-                     npc_flags=npc_flags, issues=issues)
+                     npc_flags=npc_flags, connections=connections, issues=issues,
+                     notes=notes)
 
 
 def _rom_offset(ptr: int, rom_len: int) -> int | None:
@@ -324,6 +391,50 @@ def _read_player(
     return (x, y, map_group, map_num), None
 
 
+def _read_connections(rom: bytes, off: int, live: LiveMap) -> None:
+    """Fill ``live.connections`` from a ``MapConnections`` struct at ``off``.
+
+    One layout covers FireRed, Emerald and CFRU (pret/pokefirered
+    ``include/global.fieldmap.h``): an ``s32 count``, a pointer to the entries,
+    then 12 bytes per entry — ``u8 direction``, ``u32 offset`` at +4, map group
+    and map number at +8/+9. The offset is signed: ``-1`` is a normal shifted
+    seam, not a broken entry.
+    """
+    count = struct.unpack_from("<i", rom, off)[0]
+    size = CONNECTION_ENTRY_SIZE
+    if not 0 <= count <= _MAX_CONNECTIONS:
+        live.issues.append(
+            f"connection table {off + ROM_BASE:#010x} claims {count} entries"
+        )
+        return
+    if count == 0:
+        return
+    pointer = struct.unpack_from("<I", rom, off + 4)[0]
+    array = _rom_offset(pointer, len(rom))
+    if array is None or array + count * size > len(rom):
+        live.issues.append(
+            f"connection array {pointer:#010x} with {count} entries is outside the ROM"
+        )
+        return
+    for i in range(count):
+        base = array + i * size
+        direction = rom[base]
+        offset = struct.unpack_from("<i", rom, base + 4)[0]
+        map_group, map_num = rom[base + 8], rom[base + 9]
+        if direction == 0:
+            # CONNECTION_NONE in include/constants/global.h: an entry without a
+            # direction names no seam, so it is skipped instead of reported.
+            continue
+        key = CONNECTION_DIRECTIONS.get(direction)
+        if key is None:
+            live.issues.append(f"connection {i} has unknown direction {direction}")
+            continue
+        if not -0x8000 <= offset <= 0x7FFF:
+            live.issues.append(f"connection {i} has implausible offset {offset}")
+            continue
+        live.connections.append(LiveConnection(direction, key, offset, map_group, map_num))
+
+
 def read_live_map(
     dump: MemoryDump,
     *,
@@ -335,6 +446,9 @@ def read_live_map(
 
     ``behavior_offset`` is tileset-specific: use :data:`VANILLA_BEHAVIOR_OFFSET`
     for an unmodified BPRE-based game and the default for CFRU/Radical Red.
+    Border connections use the FireRed/CFRU struct; a dump from a hack with a
+    different one would need its own reader rather than a flag, because a wrong
+    struct yields plausible-looking garbage instead of failing.
     ``player_pointer`` is the IWRAM slot that holds the SaveBlock1 pointer;
     pass ``None`` for a game that moves SaveBlock1.
     """
@@ -343,7 +457,7 @@ def read_live_map(
         raise DumpError("ROM dump is empty")
     header_addr, buf = find_header(dump)
     off = header_addr - (EWRAM_BASE if header_addr >= EWRAM_BASE else IWRAM_BASE)
-    layout, events, _scripts, _connections = struct.unpack_from("<4I", buf, off)
+    layout, events, _scripts, connections = struct.unpack_from("<4I", buf, off)
 
     layout_off = _rom_offset(layout, len(rom))
     if layout_off is None:
@@ -455,6 +569,18 @@ def read_live_map(
                 script = struct.unpack_from("<I", rom, base + 8)[0]
                 live.bgs.append(LiveBg(x, y, elevation, kind, script))
 
+    # MapConnections: ``{count, pointer}`` (the pointer sits at +4 in both
+    # layouts because it is 4-byte aligned). Vanilla entries are 4 packed bytes
+    # with a 0-based direction; CFRU entries are the compiler layout of
+    # ``{u8 direction; u32 offset; u8 mapGroup; u8 mapNum}``: 12 bytes with the
+    # offset at +4 and 1-based directions. A zero pointer is an indoor map.
+    if connections:
+        conn_off = _rom_offset(connections, len(rom))
+        if conn_off is None or conn_off + 8 > len(rom):
+            live.issues.append(f"connection table {connections:#010x} is outside the ROM")
+        else:
+            _read_connections(rom, conn_off, live)
+
     return live
 
 
@@ -476,6 +602,11 @@ def format_map(live: LiveMap) -> str:
             f"warp ({warp.x},{warp.y}) elev {warp.elevation} id {warp.warp_id} "
             f"-> map {warp.map_group}.{warp.map_num} "
             f"metatile {warp.metatile} behavior {behavior}"
+        )
+    for conn in live.connections:
+        lines.append(
+            f"connection {conn.direction_key} offset {conn.offset} "
+            f"-> map {conn.map_group}.{conn.map_num}"
         )
     for coord in live.coords:
         lines.append(

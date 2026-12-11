@@ -5,6 +5,10 @@
 // Without that file the page falls back to `demo-cards.json`, which holds
 // invented sentences only.
 //
+// A single self-contained HTML file (built by `build-standalone.mjs`) sets
+// `globalThis.__GLYPHWERK_CARDS__` before this module runs; then no fetch is
+// attempted at all and the page works from `file://`.
+//
 // Verdicts live in localStorage and leave the browser only through the
 // export button, which writes the same JSON shape `werkzeuge/review_apply.py`
 // already validates.
@@ -87,12 +91,45 @@ export function readCards(payload) {
     if (seen.has(card.id)) throw new Error(`duplicate card ${card.id}`);
     seen.add(card.id);
   }
+  if (payload.rom != null) {
+    const rom = payload.rom;
+    if (typeof rom.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(rom.sha256)) {
+      throw new Error("cards.json rom.sha256 is not a SHA-256 digest");
+    }
+    if (!Number.isInteger(rom.size) || rom.size < 1) {
+      throw new Error("cards.json rom.size is not a positive number of bytes");
+    }
+  }
   return {
     sha,
     cards: payload.cards,
     entries: Number(payload.entries) || payload.cards.length,
     translated: Number(payload.translated) || payload.cards.length,
+    rom: payload.rom || null,
   };
+}
+
+/**
+ * One line naming the game build the cards came from.
+ *
+ * A workshop that does not say which ROM it shows cannot be trusted with a
+ * verdict: the same id means a different line on another build. A payload
+ * without provenance is not hidden behind a blank line; it says so.
+ */
+export function romLabel(rom) {
+  if (!rom) return "Herkunft unbekannt: das Kartenpaket nennt keine ROM.";
+  const name = rom.name || "ROM ohne Dateinamen";
+  const mib = `${(rom.size / 1048576).toFixed(1).replace(".", ",")} MiB`;
+  return `Quelle: ${name} · ${mib} · SHA-256 ${rom.sha256.slice(0, 12)}…`;
+}
+
+/**
+ * A payload that a standalone build embedded into the page, instead of a
+ * response body. Same validation as `readCards`; `demo` stays whatever the
+ * builder wrote into the payload.
+ */
+export function readEmbedded(payload) {
+  return { ...readCards(payload), demo: Boolean(payload.demo) };
 }
 
 /** The ten cards of one sitting, and where the next sitting starts. */
@@ -110,6 +147,27 @@ export function tally(decisions, entries) {
     else if (verdict === "fix") fix += 1;
   }
   return { ok, fix, decided: ok + fix, open: Math.max(0, entries - ok - fix) };
+}
+
+/**
+ * Counts limited to the cards this page actually shipped.
+ *
+ * `l10n review-pack --limit` ships a slice of the catalog, so the shipped file
+ * may hold 10 cards of 12 780 entries. Counting against `entries` then showed
+ * "0 von 12 780 bestätigt" next to ten cards, and the bar never moved. The
+ * denominator is the shipment; decisions for ids outside it (an earlier,
+ * wider shipment) are ignored here but stay in the export.
+ */
+export function tallyShipped(decisions, cards) {
+  const ids = new Set(cards.map((card) => card.id));
+  let ok = 0;
+  let fix = 0;
+  for (const [id, verdict] of Object.entries(decisions)) {
+    if (!ids.has(id)) continue;
+    if (verdict === "ok") ok += 1;
+    else if (verdict === "fix") fix += 1;
+  }
+  return { ok, fix, decided: ok + fix, open: Math.max(0, cards.length - ok - fix) };
 }
 
 /** The download payload; `review_apply.py` reads catalog_sha256 and decisions. */
@@ -195,7 +253,25 @@ function download(payload) {
   URL.revokeObjectURL(url);
 }
 
+function recallReviewer() {
+  try {
+    return localStorage.getItem("glyphwerk.review.reviewer") || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function rememberReviewer(name) {
+  try {
+    localStorage.setItem("glyphwerk.review.reviewer", name);
+  } catch (_) {
+    /* private mode or file://: the name lasts for this sitting */
+  }
+}
+
 async function load() {
+  const embedded = globalThis.__GLYPHWERK_CARDS__;
+  if (embedded) return readEmbedded(embedded);
   for (const [file, demo] of [["cards.json", false], ["demo-cards.json", true]]) {
     try {
       const res = await fetch(file, { cache: "no-store" });
@@ -216,10 +292,17 @@ function main() {
   const banner = root.querySelector("[data-banner]");
   const progress = root.querySelector("[data-progress]");
   const summary = root.querySelector("[data-summary]");
+  const origin = root.querySelector("[data-rom]");
 
   load().then((data) => {
     const { state: adopted, stale } = adoptState(loadState(), data.sha);
     const state = adopted;
+    if (origin) {
+      origin.textContent = data.demo
+        ? "Quelle: Demodaten (erfundene Sätze, keine ROM)"
+        : romLabel(data.rom);
+      origin.classList.toggle("warn", !data.demo && !data.rom);
+    }
     if (data.demo) {
       banner.hidden = false;
       banner.textContent = "Demodaten: erfundene Sätze, kein Spieltext. "
@@ -230,15 +313,16 @@ function main() {
         + "dein Name bleibt erhalten.";
     }
     if (!state.reviewer) {
-      state.reviewer = localStorage.getItem("glyphwerk.review.reviewer") || "";
+      state.reviewer = recallReviewer();
     }
 
     const update = () => {
-      const counts = tally(state.decisions, data.entries);
-      progress.max = data.entries;
+      const counts = tallyShipped(state.decisions, data.cards);
+      progress.max = data.cards.length;
       progress.value = counts.decided;
-      status.textContent = `${counts.decided} von ${data.entries} bestätigt`
-        + ` (${counts.ok} passt, ${counts.fix} zu ändern)`;
+      status.textContent = `${counts.decided} von ${data.cards.length} Karten entschieden`
+        + ` (${counts.ok} passt, ${counts.fix} zu ändern)`
+        + (data.entries > data.cards.length ? ` – Auszug aus ${data.entries} Zeilen` : "");
       saveState(state);
     };
 
@@ -270,11 +354,11 @@ function main() {
     };
 
     const finish = (heading = "Runde geschafft") => {
-      const counts = tally(state.decisions, data.entries);
+      const counts = tallyShipped(state.decisions, data.cards);
       summary.hidden = false;
       summary.replaceChildren(
         el("h2", "", heading),
-        el("p", "", `Du hast ${counts.decided} von ${data.entries} Texten ein Urteil `
+        el("p", "", `Du hast ${counts.decided} von ${data.cards.length} Karten ein Urteil `
           + `gegeben: ${counts.ok} passt, ${counts.fix} zu ändern.`),
       );
       const name = el("input");
@@ -283,7 +367,7 @@ function main() {
       name.value = state.reviewer;
       name.addEventListener("input", () => {
         state.reviewer = name.value.trim();
-        localStorage.setItem("glyphwerk.review.reviewer", state.reviewer);
+        rememberReviewer(state.reviewer);
         saveState(state);
       });
       const exportButton = el("button", "primary", "Urteile exportieren (JSON)");

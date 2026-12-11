@@ -64,6 +64,7 @@ class World:
     script_warps: list[ScriptWarp] = field(default_factory=list)
     flag_ids: dict[str, int] = field(default_factory=dict)
     issues: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     def to_graph(self, flags: LiveFlags | None = None) -> WorldGraph:
         if flags is not None and self.flag_ids:
@@ -115,6 +116,7 @@ class World:
             ],
             "flag_ids": dict(sorted(self.flag_ids.items())),
             "issues": list(self.issues),
+            "notes": list(self.notes),
         }
 
     @classmethod
@@ -148,6 +150,7 @@ class World:
                 )
             )
         world.issues = [str(v) for v in data.get("issues", [])]
+        world.notes = [str(v) for v in data.get("notes", [])]
         return world
 
     @classmethod

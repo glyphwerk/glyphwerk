@@ -596,11 +596,15 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         skip: set[str] = set()
         for path in args.skip or ():
             skip |= review.decided_ids(path)
+        rom = review.rom_identity(args.rom) if args.rom else None
         payload = review.review_cards(
             catalog, sha256(Path(args.catalog).read_bytes()),
-            limit=args.limit, skip=skip)
+            limit=args.limit, skip=skip, rom=rom)
         _out(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                                   encoding="utf-8", newline="\n")
+        if payload["rom"] is None:
+            print("WARN no ROM provenance: pass --rom, or the page cannot say "
+                  "which game build the cards belong to", file=sys.stderr)
         print(json.dumps({
             "ok": True,
             "out": str(args.out),
@@ -609,6 +613,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             "entries": payload["entries"],
             "skipped": payload["skipped"],
             "catalog_sha256": payload["catalog_sha256"],
+            "rom": payload["rom"],
         }, ensure_ascii=False))
         return 0
     if args.action == "stats":
@@ -1450,7 +1455,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--pin", help="glossary: pin JSON; refuse CSV files whose SHA-256 differs")
     pl.add_argument("--write-pin", help="glossary: write a pin JSON for the CSV files read now")
     pl.add_argument("--pokeapi-ref", help="glossary: label stored in a new pin, e.g. the PokeAPI commit")
-    pl.add_argument("--rom", help="build: base ROM to patch")
+    pl.add_argument("--rom", help="build: base ROM to patch; review-pack: base ROM the catalog was "
+                                  "extracted from, its name, size and SHA-256 go into the cards")
     pl.add_argument("--manifest", help="build: pointer-site manifest from glyphwerk extract")
     pl.add_argument("--report", help="build: build report JSON to write")
     pl.add_argument("--dry-run", action="store_true", help="build: analyse and verify, write no ROM")
