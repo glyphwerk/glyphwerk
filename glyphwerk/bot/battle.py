@@ -205,13 +205,24 @@ def grid_keys(current: int, target: int) -> tuple[str, ...]:
 def menu_step_keys(probe: Probe, slot: int = 2) -> tuple[str, ...]:
     """Keys for one step of the battle loop, given what the probe saw.
 
-    ``TEXT``: one A advances the message.
+    ``TEXT``: one B advances the message.
     ``ACTION``: walk the cursor back to "Fight" and open the move menu.
     ``MOVES``: walk to ``slot`` and confirm the move.
+
+    B, not A, for ``TEXT``. ``TEXT`` is the probe's word for "the Down tap moved
+    nothing", and that also covers a move menu the probe cannot see: when the
+    move cursor is not where ``MOVE_CURSOR`` says (it is a per-build address and
+    a translation can move it), the tap clamps and the screen reads as ``TEXT``.
+    An A there would *fire the highlighted move* - in a measured Radical Red
+    fight that was slot 0 every turn, so a healing round and a status round both
+    became the same self-buff while the foe kept chipping. B is safe in both
+    cases: a message box advances, and a move menu cancels back to the action
+    menu without spending PP. The measured loop went from 35 steps per battle
+    round to 4.
     """
     screen = probe.screen
     if screen == TEXT:
-        return ("a",)
+        return ("b",)
     if screen == ACTION:
         return grid_keys(probe.cursor, 0) + ("a",)
     return grid_keys(probe.cursor, slot) + ("a",)
