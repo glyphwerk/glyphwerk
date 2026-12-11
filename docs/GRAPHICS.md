@@ -92,13 +92,16 @@ Then `gfx import` as above. A caption change becomes three commands, with no dra
 
 ```
 glyphwerk gfx inventory --rom game.gba --window 256:32768 --out inventory.json
+
+# the same report plus every stream as an "assets" list (needed for ranking)
+glyphwerk gfx inventory --rom game.gba --assets --out inventory.json
 ```
 
 It scans every 4-byte aligned word, keeps the targets that validate as a GBA BIOS type-0x10 LZ77 stream, counts the pointer sites per stream and skips words inside a compressed payload (they are pixels, not pointers, even when they look like one).
 
 `--window MIN:MAX` takes the size range a renderer or OCR pass actually covered and reports the gap: how many streams fell outside it, and how many of those are at least `--min-tiles` 8x8 tiles large - the ones that could hold a word.
 
-The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report.
+The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report. It keeps the ten busiest streams under `top_by_pointer_sites`; `--assets` adds the full list under `assets` (one row per stream, sorted by offset). `gfx on-screen --inventory` needs that list and refuses a summary-only file: ranking ten rows while claiming to screen the whole ROM would be a false proof.
 
 ```
 {"referenced_lz77_assets": 10010, "pointer_sites": 12397,
@@ -216,6 +219,27 @@ rewritten; an aligned word outside the list that still points at the old block
 fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
+## 6. On screen: prove that a sheet was really loaded
+
+"Inventory" says a stream exists; it cannot say that a player ever saw it. `gfx on-screen` compares a decoded sheet with the tiles of a RAM dump (`mgba_vramdump` writes `<prefix>_VRAM.bin`):
+
+```
+# rank every referenced stream by how many of its tiles are in VRAM
+glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
+    --inventory inventory.json --top 10 --report onscreen.json
+
+# gate one sheet: at least this share of its non-flat tiles must be present
+glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
+    --sheet 0x8F034 --pointer --min-ratio 0.9
+```
+
+Only *useful* tiles count: blank tiles and single flat colours are on every screen and prove nothing. A single matching tile is still no proof — one-sheet mode needs two matches unless `--min-hits 1` is passed on purpose. `--tile-size 64` compares 8bpp tiles instead of the default 32-byte 4bpp ones. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` belong to `--sheet`; without it they are refused instead of silently ignored. Tiles are compared aligned to their natural 32-byte (4bpp) or 64-byte (8bpp) size, so a byte-shifted copy is not mistaken for the tile.
+
+`--sheet` takes the payload offset. Label jobs name the pointer *site*, and relocation rewrites the word there, so `--pointer` reads that site and follows the live pointer to wherever the sheet ended up. The box label is the case that forced this: site `0x8F034` pointed at `0xE9C438` in the base ROM and at `0x386D48` after the graphics pass - the tile match is 126 of 126 useful tiles either way.
+
+`--sheet-bytes N` reads the offset as uncompressed tiles, which the few raw sheets (the credits strip is one) need - they have no LZ77 header. A broken stream is skipped instead of aborting the ranking, because one bad pointer must not hide the real match.
+
+The report names offsets, hit counts and ratios only - no pixels, so it can be attached to a public progress report. A high count is the machine-checked half of "this label may enter the manifest"; the other half is a 1:1 render of the loaded sheet, read by OCR.
 
 `--png DIR` writes one preview per job, so a screen can be looked at without
 an emulator: `--check` says "the alphabet exists", the PNG says "this is what

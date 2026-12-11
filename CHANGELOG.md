@@ -5,6 +5,12 @@
 ### Report: numbers match the shipped build again
 - [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
 
+### `gfx on-screen`: prove a sheet is loaded
+- New `glyphwerk gfx on-screen` compares a decoded sheet with a VRAM dump and counts how many of its non-flat tiles are present. Used as the machine-checked half of "this label was seen on a real screen": `--sheet` gates one stream (optionally with `--min-ratio`), `--inventory` ranks every referenced stream, and `--sheet-bytes` reads the few uncompressed sheets that have no LZ77 header. Reports offsets and counts only, never pixels. On a Pewter City dump the top hit is the map tileset (519 of 560 tiles); a short cable-club dialog cannot fake a match because blank and flat tiles are ignored.
+- One-sheet mode needs two matching tiles by default: a single non-flat tile occurs on any busy screen by accident. `--min-hits 1` lowers the bar for a genuinely one-tile sheet. `--tile-size 64` compares 8bpp tiles. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` are refused without `--sheet`, and the ranking now prints the same `top` list it writes into `--report` instead of dropping it.
+- `gfx inventory --assets` writes every referenced stream as an `assets` list; the ranking refuses a summary-only inventory instead of screening ten rows while claiming the ROM.
+- `--inventory` is one flag for two readers: `gfx on-screen` ranks the `assets` list and `gfx completion` reads the same report.
+
 ### `gfx screen --png`: look at a decoded screen without an emulator
 - `python -m glyphwerk.gfx.screen --rom ROM --job JOB --png DIR` writes one 256x256 preview per screen job of the input ROM. With `--out-rom` the preview therefore shows the state before that run, never the patch. The pixels are the decoded 4 bpp palette indices, the palette is a grey ramp (index 0 white, higher indices darker) and not the game's colours. `--check` still measures only; `--png` may be combined with it or with `--out-rom`.
 - The preview checks the job's listed pointer sites first, so a build that moved a sheet is refused with the site and both words instead of being previewed under the old name. `--check` uses the same guard.
@@ -45,7 +51,6 @@
 ### `gfx ribbon`: repaint a proportional baked ribbon
 - `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
 - Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
-
 ### `l10n width`: pages taller than the window
 - `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
 
