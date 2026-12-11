@@ -98,7 +98,8 @@ function render(d) {
       h('div', { class: 'text-preview' }, c),
       h('div', { class: 'text-strings' },
         h('p', { class: 'mono text-cur' }, r.text),
-        r.original ? h('p', { class: 'mono text-orig' }, r.original) : null)));
+        r.original ? h('p', { class: 'mono text-orig' }, r.original) : null,
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: () => reviewText(r) }, 'KI-Review'))));
   });
   const pages = Math.ceil(d.hits / N), page = Math.floor(ab / N) + 1;
   if (pages > 1) {
@@ -109,6 +110,54 @@ function render(d) {
       h('button', { type: 'button', class: 'btn btn-sm', disabled: page >= pages, onclick: () => goPage(page + 1) }, 'Weiter ›'));
   }
   root.querySelector('.text-scroll').scrollTop = 0;
+}
+
+function reviewText(row) {
+  const provider = h('select', { class: 'input', 'aria-label': 'Lokaler Anbieter' },
+    h('option', { value: 'ollama' }, 'Ollama'), h('option', { value: 'lm-studio' }, 'LM Studio'));
+  const model = h('input', { class: 'input', required: true, maxlength: '160', placeholder: 'Modellname',
+    value: localStorage.getItem('gw.reviewModel') || '', 'aria-label': 'Modellname' });
+  const creative = h('input', { type: 'checkbox' });
+  const result = h('div', { 'aria-live': 'polite' });
+  const request = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Lokal prüfen');
+  const dialog = h('dialog', { class: 'pcard' });
+  const close = h('button', { type: 'button', class: 'btn', onclick: () => dialog.close() }, 'Schließen');
+  dialog.append(h('h2', null, `KI-Review · ${row.adr}`), h('p', { class: 'mono' }, row.text),
+    h('form', { class: 'form-actions', onsubmit: async (ev) => {
+      ev.preventDefault();
+      request.disabled = true;
+      clear(result).append('Lokales Modell prüft …');
+      try {
+        localStorage.setItem('gw.reviewModel', model.value.trim());
+        const draft = await api('texts/review', { address: row.adr, provider: provider.value,
+          model: model.value.trim(), creative: creative.checked });
+        if (dialog.open) showDraft(draft);
+      } catch (e) { clear(result).append(e.message); }
+      finally { request.disabled = false; }
+    } }, provider, model, h('label', null, creative, 'Namen oder Stil prüfen'), request),
+    result, close);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+
+  function showDraft(draft) {
+    const text = h('textarea', { class: 'input', rows: '4', maxlength: '1200',
+      'aria-label': 'Freizugebender Text', value: draft.suggestion });
+    const resolved = h('input', { type: 'checkbox' });
+    const notice = h('p', { 'aria-live': 'polite' });
+    const yes = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => decide(true) }, 'Vorschlag freigeben');
+    const no = h('button', { type: 'button', class: 'btn', onclick: () => decide(false) }, 'Verwerfen');
+    clear(result).append(h('p', null, draft.reason), text,
+      draft.creative ? h('label', null, resolved, 'Ich habe Namen oder Stil selbst entschieden') : null,
+      h('div', { class: 'form-actions' }, yes, no), notice);
+    async function decide(approve) {
+      yes.disabled = no.disabled = true;
+      try {
+        const reply = await api('texts/review/decide', { id: draft.id, approve, text: text.value, resolved: resolved.checked });
+        clear(result).append(reply.status === 'approved' ? 'Freigegeben und lokal vorgemerkt.' : 'Vorschlag verworfen.');
+      } catch (e) { notice.textContent = e.message; yes.disabled = no.disabled = false; }
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ layout like the game */

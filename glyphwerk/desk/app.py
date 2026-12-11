@@ -20,8 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from glyphwerk.desk import ai_review, content, hackprofile, maps, pokeapi, saves, tables, trace
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -63,6 +63,7 @@ class Studio:
         self.runner = cheatmod.Runner(self.emu)
         self.search = cheatmod.RamSearch()
         self.lanes = LanePool()
+        self.reviews = ai_review.Reviews()
         self.rom: bytes = b""
         self.rom_path: Path | None = None
         self.identity: dict = {}
@@ -834,6 +835,44 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             rows.append({"adr": f"{t['adr']:07X}", "text": s, "raw": raw.hex(), "zeiger": t["n_zeiger"], "original": o})
         self._json({"total": len(texts), "hits": hits, "rows": rows})
+
+    def api_post_texts_review(self, q):
+        body = self._body()
+        st = self.studio
+        try:
+            address = int(body.get("address", ""), 16)
+        except (ValueError, TypeError) as exc:
+            raise ApiError("Ungültige Textadresse") from exc
+        with st.lock:
+            st.need_rom()
+            entry = next((row for row in st.texts() if row["adr"] == address), None)
+            if entry is None:
+                raise ApiError("Unbekannter Text", 404)
+            crc = st.identity["crc32"]
+            text, raw = content.text_of(st.rom, address, entry["ende"])
+        try:
+            result = ai_review.ask(str(body.get("provider", "")), str(body.get("model", "")),
+                                   text, body.get("creative") is True)
+            self._json(st.reviews.draft(crc, address, text, raw, result))
+        except ai_review.ReviewError as exc:
+            raise ApiError(str(exc)) from exc
+
+    def api_post_texts_review_decide(self, q):
+        body = self._body()
+        st = self.studio
+        if not isinstance(body.get("approve"), bool):
+            raise ApiError("Freigabe oder Ablehnung fehlt")
+        try:
+            with st.lock:
+                st.need_rom()
+                result = st.reviews.decide(
+                    hackprofile.home() / "desk" / "reviews", str(body.get("id", "")),
+                    st.identity["crc32"], st.rom, str(body.get("text", "")),
+                    body.get("resolved") is True, body["approve"],
+                )
+            self._json(result)
+        except ai_review.ReviewError as exc:
+            raise ApiError(str(exc)) from exc
 
     def api_get_font(self, q):
         """The dialogue font of the ROM (FireRed layout) as 16x16 PNG atlas plus widths."""
