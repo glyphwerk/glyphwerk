@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Bot: a misread battle screen can no longer fire a move
+- `battle.menu_step_keys` now answers `("b",)` for a screen the probe calls `TEXT`. The probe decides by tapping Down and watching two cursor addresses; the move cursor lives at a per-build address, and where it does not match, the tap clamps and a move menu reads as `TEXT`. With A that step fired the highlighted move - in a measured Radical Red fight slot 0 every round, so a planned heal turned into a self-buff while the foe kept attacking. B advances a message box and cancels a move menu without spending PP, which took the measured loop from 35 key presses per battle round to 4.
+
+### ROM: the battle move table is read, not guessed (#149)
+- `glyphwerk.rom.moves.read_move` returns one entry of the battle move table: effect, power, type, accuracy, PP, effect chance, target, signed priority, the flags byte and the raw tail. The bot can then choose a move for any Pokémon instead of relying on a hand-made list. The built-in layout is the Radical Red 4.1 (CFRU) build: 12-byte entries, moves 1 to 355 at `0x250C10`.
+- `check_table` pins three published moves far apart in the table (Pound, Thunderbolt, Earthquake), so another ROM image fails instead of answering with plausible numbers, and an id outside the table is refused. `offset`, `count` and `size` describe another build without copying the module. The tests use a synthetic table.
+
 ### Measure and fit a baked line without hand-tuned parameters
 - `glyphwerk.gfx.stripfont.inspect_strip` measures a baked label from pixels alone: first and last inked column, ink runs, letter gap, word gaps, pitch, glyph box, shades and ink pixel count. `glyphwerk gfx stripfont-metrics` prints the numbers plus `word_space` (first word gap minus the letter gap), the value a recipe needs as `space`.
 - `ink` (CLI `--ink 15,9,13`) names the palette indices that draw, so a sheet with a painted field behind the letters measures instead of collapsing into one run. On the 616x8 copyright ribbon that reads start 17, letter gap 1 and word space 3 — exactly the `START`/`SPACE` the hand-written recipe carried; without it the same strip is one run and the shade census ties.
