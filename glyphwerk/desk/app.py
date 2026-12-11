@@ -1022,7 +1022,34 @@ def open_window(url: str) -> subprocess.Popen | None:
                              "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"])
 
 
-def serve(rom: str | None = None, port: int = 0, window: bool = True, save: str | None = None) -> None:
+def serve_window(httpd, url: str, browser_window: bool) -> None:
+    from .native import open_native
+
+    worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True)
+    worker.start()
+    try:
+        if not browser_window and open_native(url):
+            return
+        proc = open_window(url)
+        if proc is not None:
+            started = time.monotonic()
+
+            def watch():
+                proc.wait()
+                # Edge can hand the window to an existing process and exit immediately.
+                if time.monotonic() - started > 5:
+                    httpd.shutdown()
+
+            threading.Thread(target=watch, daemon=True).start()
+        worker.join()
+    finally:
+        if worker.is_alive():
+            httpd.shutdown()
+            worker.join()
+
+
+def serve(rom: str | None = None, port: int = 0, window: bool = True, save: str | None = None,
+          *, browser_window: bool = False) -> None:
     studio = Studio()
     sitzung = secrets.token_urlsafe(24)
     handler = type("H", (Handler,), {"studio": studio, "sitzung": sitzung})
@@ -1038,19 +1065,13 @@ def serve(rom: str | None = None, port: int = 0, window: bool = True, save: str 
         except Exception as exc:  # the window still opens and shows the error
             studio.emu.error = str(exc)
     print(f"Glyphwerk Studio: {url}", flush=True)
-    proc = open_window(url) if window else None
-    if proc is not None:
-        def watch():
-            proc.wait()
-            # Edge hands the window to an already running process and exits at once; only stop when a real
-            # window closed (it ran for more than a few seconds)
-            if time.time() - started > 5:
-                httpd.shutdown()
-        started = time.time()
-        threading.Thread(target=watch, daemon=True).start()
     try:
-        httpd.serve_forever(poll_interval=0.3)
+        if window:
+            serve_window(httpd, url, browser_window)
+        else:
+            httpd.serve_forever(poll_interval=0.3)
     finally:
+        httpd.server_close()
         studio.lanes.stop_all()
         studio.emu.stop()
 
@@ -1060,9 +1081,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rom")
     ap.add_argument("--save")
     ap.add_argument("--port", type=int, default=0)
-    ap.add_argument("--no-window", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--no-window", action="store_true")
+    mode.add_argument("--browser-window", action="store_true", help="Edge/Chrome-App-Fenster erzwingen")
     a = ap.parse_args(argv)
-    serve(a.rom, a.port, not a.no_window, a.save)
+    serve(a.rom, a.port, not a.no_window, a.save, browser_window=a.browser_window)
     return 0
 
 

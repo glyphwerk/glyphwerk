@@ -28,6 +28,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+desktop = ["pywebview>=5,<7; sys_platform == 'win32' or sys_platform == 'darwin'"]
 disasm = ["capstone>=5.0.0"]
 dev = ["pytest>=8.0.0", "ruff>=0.6.0", "capstone>=5.0.0"]
 
