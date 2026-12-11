@@ -1,8 +1,13 @@
 // Side panel of "Spielen": save hopping, cheats, RAM search, memory, Spielwerk lanes, live map.
 import { api, h, $, $$, clear, icon, imgUrl, toast, fail, state, on, emit, modal, confirmDialog, popupMenu, num, hex, fmtDate, baseName, seg, emptyNote, loading, profileHint, debounce, go } from './core.js';
 
+import { Spur } from './spur.js';
+import { Flags } from './flags.js';
+
 const TABS = [
+  { id: 'spur', label: 'Spur' },
   { id: 'saves', label: 'Spielstände' },
+  { id: 'flags', label: 'Flags' },
   { id: 'cheats', label: 'Cheats' },
   { id: 'ram', label: 'RAM-Suche' },
   { id: 'mem', label: 'Speicher' },
@@ -31,7 +36,7 @@ export function mount() {
     body.append(p);
   }
   aside = h('aside', { class: 'side', 'aria-label': 'Werkzeuge' }, tabBar, body);
-  P.saves = Saves; P.cheats = Cheats; P.ram = Ram; P.mem = Mem; P.werk = Werk; P.live = Live;
+  P.spur = Spur; P.flags = Flags; P.saves = Saves; P.cheats = Cheats; P.ram = Ram; P.mem = Mem; P.werk = Werk; P.live = Live;
   for (const t of TABS) P[t.id].mount(panels[t.id]);
   return aside;
 }

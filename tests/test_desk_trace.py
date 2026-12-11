@@ -1,0 +1,104 @@
+"""Live trace of the desk studio: script contexts, map header copy, attribution, flags. Synthetic memory only."""
+import struct
+
+from glyphwerk.desk import maps, trace
+from tests.test_desk import _synthetic_world
+
+P = 0x08000000
+
+
+class FakeEmu:
+    """Just enough of the emulator for the trace: two RAM blocks with read/write and block()."""
+
+    def __init__(self):
+        self.iwram = bytearray(0x8000)
+        self.ewram = bytearray(0x40000)
+
+    def _buf(self, addr):
+        if 0x03000000 <= addr < 0x03008000:
+            return self.iwram, addr - 0x03000000
+        return self.ewram, addr - 0x02000000
+
+    def read(self, addr, n):
+        b, o = self._buf(addr)
+        return bytes(b[o:o + n])
+
+    def write(self, addr, data):
+        b, o = self._buf(addr)
+        b[o:o + len(data)] = data
+
+
+def _world_with_text():
+    rom = bytearray(_synthetic_world())
+    # the object script at 0x3000 goes on with: loadword 0, text at 0x5000
+    rom[0x300C:0x3012] = bytes([0x0F, 0x00]) + struct.pack("<I", P + 0x5000)
+    rom[0x5000:0x5004] = bytes([0xBB, 0xBC, 0xBD, 0xFF])
+    return bytes(rom)
+
+
+def _ctx(buf, off, mode, sp, data0=0):
+    buf[off] = 0
+    buf[off + 1] = mode
+    struct.pack_into("<I", buf, off + 8, sp)
+    struct.pack_into("<II", buf, off + 0x5C, P + 0x8000, P + 0x8000 + 0x354)
+    struct.pack_into("<I", buf, off + 0x64, data0)
+
+
+def _setup():
+    rom = _world_with_text()
+    res = maps.read_maps(rom)
+    m = res["maps"][0]
+    emu = FakeEmu()
+    _ctx(emu.iwram, 0xEB0, 0, 0)
+    _ctx(emu.iwram, 0xF28, 0, 0)
+    # the game's copy of the current map header, and SaveBlock1 at EWRAM 0x1000 with the player at (3,5)
+    emu.ewram[0x36DFC:0x36DFC + 12] = struct.pack("<III", P + m.layout, P + m.events, 0)
+    struct.pack_into("<I", emu.iwram, 0x5008, 0x02001000)
+    struct.pack_into("<hh", emu.ewram, 0x1000, 3, 5)
+    tr = trace.Trace(rom, res["maps"], maps.Places(res["maps"]), {0x5000},
+                     lambda a: "ABC" if a == 0x5000 else "?", res["names"])
+    return rom, res, emu, tr
+
+
+def test_finds_script_contexts_and_map_by_shape():
+    rom, res, emu, tr = _setup()
+    assert trace.find_script_contexts(bytes(emu.iwram), bytes(emu.ewram), len(rom)) == [0x03000EB0, 0x03000F28]
+    assert trace.find_map_header_copy(bytes(emu.ewram), tr.keys) == 0x02036DFC
+
+
+def test_hook_records_map_script_text_and_flags():
+    rom, res, emu, tr = _setup()
+    tr.ctx = [0x03000EB0, 0x03000F28]
+    tr.header_addr = 0x02036DFC
+    for _ in range(15):
+        tr.hook(emu)
+    assert tr.history[0]["art"] == "karte" and tr.history[0]["karte"].startswith("ABC")
+    # talking to object 1: the script runs and loads its message
+    _ctx(emu.iwram, 0xEB0, 1, P + 0x3012, P + 0x5000)
+    tr.hook(emu)
+    kinds = [e["art"] for e in tr.history]
+    assert kinds[:2] == ["text", "skript"]
+    text = tr.history[0]
+    assert text["text"] == "ABC" and text["ort"]["wo"].startswith("Figur 1") and text["ort"]["sicher"]
+    # the script sets a story flag: reported with the event; a counter that changes on its own is muted
+    trace.set_flag(emu, 0x500, True)
+    for _ in range(15):
+        tr.hook(emu)
+    flag = next(e for e in tr.history if e["art"] == "flag")
+    assert flag["adr"] == "0x0500" and flag["an"] and flag["ort"]["wo"].startswith("Figur 1")
+    _ctx(emu.iwram, 0xEB0, 0, 0)
+    for _ in range(60):
+        tr.hook(emu)
+    struct.pack_into("<H", emu.ewram, 0x1000 + trace.VARS_OFF + 2 * 0x21, 7)
+    for _ in range(15):
+        tr.hook(emu)
+    assert not any(e["art"] == "var" for e in tr.history) and ("v", 0x4021) in tr._noisy
+
+
+def test_flag_diff_skips_temporary_flags():
+    old = bytes(trace.FLAGS_LEN)
+    new = bytearray(old)
+    new[0] = 0xFF            # temp flags 0x00-0x07: cleared on every map load, not story
+    new[0x104] = 0x01        # 0x820 = badge 1
+    assert trace.diff_flags(old, bytes(new)) == [(0x820, True)]
+    assert trace.BADGE_FLAG == 0x820

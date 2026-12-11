@@ -529,6 +529,40 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .live-block { margin-top: 8px; }
 .live-block .grid-table td, .live-block .grid-table th { padding: 3px 6px; }
 
+/* spur: what the running game does, mapped back to the ROM */
+.quiet { color: var(--tx3); }
+.spur-now { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 12px; }
+.spur-map { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--s2); border: 1px solid var(--line); border-radius: var(--r); }
+.spur-map > .i { width: 18px; height: 18px; color: var(--amber); flex: none; }
+.spur-map strong { font-size: 13.5px; }
+.spur-map p { font-size: 11.5px; }
+.spur-running { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.spur-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.spur-item { padding: 8px 10px; background: var(--s1); border: 1px solid var(--line); border-left: 2px solid var(--line2); border-radius: var(--r); }
+.spur-item.spur-text { border-left-color: var(--mint); }
+.spur-item.spur-skript { border-left-color: var(--blue); }
+.spur-item.spur-karte { border-left-color: var(--amber); }
+.spur-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.spur-head .mono { font-size: 11px; }
+.spur-msg { margin: 7px 0 5px; padding: 8px 10px; background: #f4f4ef; color: #303038; border-radius: 3px; font-size: 13px; line-height: 1.5; }
+.spur-msg p + p { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #c8c8c0; }
+.spur-ort { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; font-size: 12px; }
+.spur-acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.spur-item.spur-flag, .spur-item.spur-var { padding: 6px 10px; border-left-color: var(--tx3); }
+.spur-change { font-size: 12px; }
+
+/* flags */
+.flag-badges { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; margin: 8px 0; }
+.flag-badge {
+  position: relative; height: 38px; display: flex; align-items: center; justify-content: center; gap: 3px;
+  font: 600 14px/1 var(--mono); color: var(--tx3); background: var(--s1); border: 1px solid var(--line2); border-radius: 50%; cursor: pointer; aspect-ratio: 1;
+}
+.flag-badge:hover { color: var(--tx); border-color: var(--tx3); }
+.flag-badge.on { color: var(--mint-ink); background: var(--mint); border-color: var(--mint); }
+.flag-badge .i { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; padding: 1px; background: var(--bg); color: var(--mint); border-radius: 50%; }
+.flag-one { margin: 8px 0; }
+.flag-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--s2); border-radius: var(--r); }
+
 /* ------------------------------------------------------------------ generic page */
 .page { height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 0; min-height: 0; }
 .page-narrow { overflow: auto; padding-bottom: 24px; }

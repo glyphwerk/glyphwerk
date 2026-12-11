@@ -267,6 +267,21 @@ def _events(rom: bytes, m: MapInfo) -> None:
         s += 5
 
 
+def map_at(rom: bytes, h: int, group: int, num: int, names: list[str] | None = None) -> MapInfo | None:
+    """One map from its header offset (None if the header does not look like one)."""
+    lay = _p(rom, h)
+    if h < 0 or lay < 0 or lay + 8 > len(rom):
+        return None
+    w, hh = struct.unpack_from("<II", rom, lay)
+    music, = struct.unpack_from("<H", rom, h + 16)
+    m = MapInfo(group, num, h, lay, _p(rom, h + 4), _p(rom, h + 8), w, hh, rom[h + 20], music)
+    _events(rom, m)
+    i = m.mapsec - MAPSEC_BASE
+    if names and 0 <= i < len(names):
+        m.name = names[i]
+    return m
+
+
 def read_maps(rom: bytes) -> dict:
     t = find_map_table(rom)
     if not t["ok"]:
@@ -274,15 +289,9 @@ def read_maps(rom: bytes) -> dict:
     maps: list[MapInfo] = []
     for g, (gt, n) in enumerate(zip(t["groups"], t["sizes"], strict=True)):
         for k in range(n):
-            h = _p(rom, gt + 4 * k)
-            lay = _p(rom, h)
-            if h < 0 or lay < 0:
-                continue
-            w, hh = struct.unpack_from("<II", rom, lay)
-            music, = struct.unpack_from("<H", rom, h + 16)
-            m = MapInfo(g, k, h, lay, _p(rom, h + 4), _p(rom, h + 8), w, hh, rom[h + 20], music)
-            _events(rom, m)
-            maps.append(m)
+            m = map_at(rom, _p(rom, gt + 4 * k), g, k)
+            if m is not None:
+                maps.append(m)
     secs = [m.mapsec for m in maps if m.mapsec >= MAPSEC_BASE]
     names = find_location_names(rom, (max(secs) - MAPSEC_BASE + 1) if secs else 20)
     for m in maps:
@@ -290,7 +299,7 @@ def read_maps(rom: bytes) -> dict:
         if names["ok"] and 0 <= i < len(names["names"]):
             m.name = names["names"][i]
     return {"ok": True, "offset": t["offset"], "maps": maps, "names_offset": names.get("offset"),
-            "groups": len(t["groups"])}
+            "names": names["names"] if names["ok"] else [], "groups": len(t["groups"])}
 
 
 # ------------------------------------------------------------- what happens where
@@ -300,18 +309,26 @@ class Places:
     def __init__(self, maps: list[MapInfo]):
         self.entries: dict[int, tuple[MapInfo, str]] = {}
         for m in maps:
-            for o in m.objects:
-                if o["script"] >= 0:
-                    self.entries.setdefault(o["script"], (m, f"Figur {o['id']} ({o['x']},{o['y']})"))
-            for c in m.coords:
-                if c["script"] >= 0:
-                    self.entries.setdefault(c["script"], (m, f"Feld ({c['x']},{c['y']})"))
-            for s in m.signs:
-                if s.get("script", -1) >= 0:
-                    self.entries.setdefault(s["script"], (m, f"Schild ({s['x']},{s['y']})"))
-            for sp in m.map_scripts:
-                self.entries.setdefault(sp, (m, "Kartenskript"))
+            self._add(m)
         self.sorted = sorted(self.entries)
+
+    def add(self, m: MapInfo) -> None:
+        """Add a map found later (the live trace meets maps outside the group table)."""
+        self._add(m)
+        self.sorted = sorted(self.entries)
+
+    def _add(self, m: MapInfo) -> None:
+        for o in m.objects:
+            if o["script"] >= 0:
+                self.entries.setdefault(o["script"], (m, f"Figur {o['id']} ({o['x']},{o['y']})"))
+        for c in m.coords:
+            if c["script"] >= 0:
+                self.entries.setdefault(c["script"], (m, f"Feld ({c['x']},{c['y']})"))
+        for s in m.signs:
+            if s.get("script", -1) >= 0:
+                self.entries.setdefault(s["script"], (m, f"Schild ({s['x']},{s['y']})"))
+        for sp in m.map_scripts:
+            self.entries.setdefault(sp, (m, "Kartenskript"))
 
     def where(self, adr: int, near: int = 0x200) -> dict | None:
         i = bisect.bisect_right(self.sorted, adr) - 1

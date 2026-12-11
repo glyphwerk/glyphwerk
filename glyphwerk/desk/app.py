@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables
+from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -71,6 +71,8 @@ class Studio:
         self.book: cheatmod.CheatBook | None = None
         self.builtin: list[cheatmod.Cheat] = []
         self.cache: dict = {}
+        self.trace: trace.Trace | None = None
+        self._trace_try = 0.0
         self.lock = threading.RLock()
         self.mgba_error = ""
         try:
@@ -89,6 +91,7 @@ class Studio:
             self.lanes.stop_all()
             for cid in list(self.runner.on):
                 self.runner.disable(cid)
+            self.stop_trace()
             self.rom = p.read_bytes()
             self.rom_path = p
             self.identity = hackprofile.rom_identity(p)
@@ -162,10 +165,44 @@ class Studio:
             else:
                 pl = maps.Places(res["maps"])
                 self.cache["world"] = {"ok": True, "offset": res["offset"], "names_offset": res["names_offset"],
-                                       "maps": res["maps"], "places": pl,
+                                       "maps": res["maps"], "places": pl, "names": res.get("names", []),
                                        "items": maps.item_sources(self.rom, res["maps"], pl),
                                        "trainers": maps.trainer_places(self.rom, pl)}
         return self.cache["world"]
+
+    def texts(self) -> list[dict]:
+        self.need_rom()
+        if "texts" not in self.cache:
+            self.cache["texts"] = content.scan_texts(self.rom)
+        return self.cache["texts"]
+
+    # ------------------------------------------------------------ live trace
+    def live_trace(self) -> dict:
+        """Start (or keep) the live trace and return what the game does right now."""
+        self.need_rom()
+        if not self.emu.core:
+            return {"aktiv": False, "hinweis": "Das Spiel läuft nicht."}
+        if self.trace is None:
+            w = self.world()
+            if not w["ok"]:
+                return {"aktiv": False, "hinweis": "Keine Kartentabelle in dieser ROM: " + w.get("reason", "")}
+            starts = {t["adr"] for t in self.texts()}
+            self.trace = trace.Trace(self.rom, w["maps"], w["places"], starts,
+                                     lambda adr: content.text_of(self.rom, adr)[0][:600], w.get("names"))
+        tr = self.trace
+        if "spur" not in self.emu.frame_hooks:
+            now = time.monotonic()
+            if now - self._trace_try < 1.0:
+                return {"aktiv": False, "hinweis": tr.note or "sucht …"}
+            self._trace_try = now
+            if not tr.detect(self.emu):
+                return {"aktiv": False, "hinweis": tr.note}
+            self.emu.frame_hooks["spur"] = tr.hook
+        return tr.state(self.emu)
+
+    def stop_trace(self) -> None:
+        self.emu.frame_hooks.pop("spur", None)
+        self.trace = None
 
     def shop_places(self) -> list[dict]:
         w = self.world()
@@ -742,11 +779,34 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ texts, trainers, graphics
     def _texts(self):
+        return self.studio.texts()
+
+    def api_get_spur(self, q):
+        self._json(self.studio.live_trace())
+
+    def api_get_flags(self, q):
+        """All story flags of the running game (FireRed/CFRU save layout) plus the badge flags."""
         st = self.studio
-        st.need_rom()
-        if "texts" not in st.cache:
-            st.cache["texts"] = content.scan_texts(st.rom)
-        return st.cache["texts"]
+        if not st.emu.core:
+            raise ApiError("das Spiel läuft nicht", 409)
+        f = trace.read_flags(st.emu)
+        if f is None:
+            raise ApiError("noch kein Spielstand geladen (Titelbild?)", 409)
+        badges = [{"nr": i + 1, "flag": f"0x{trace.BADGE_FLAG + i:04X}",
+                   "an": bool(f[(trace.BADGE_FLAG + i) // 8] >> ((trace.BADGE_FLAG + i) % 8) & 1)} for i in range(8)]
+        self._json({"hex": f.hex(), "anzahl": len(f) * 8, "gesetzt": sum(bin(b).count("1") for b in f),
+                    "orden": badges, "layout": "FireRed/CFRU: SaveBlock1 +0xEE0"})
+
+    def api_post_flags(self, q):
+        b = self._body()
+        flags = b["flags"] if "flags" in b else [b["flag"]]
+        for fl in flags:
+            trace.set_flag(self.studio.emu, int(str(fl), 0), bool(b.get("an", True)))
+        self._json({"ok": True, "n": len(flags)})
+
+    def api_post_spur_stop(self, q):
+        self.studio.stop_trace()
+        self._json({"ok": True})
 
     def api_get_texts(self, q):
         st = self.studio
