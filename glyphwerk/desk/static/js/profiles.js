@@ -1,8 +1,8 @@
 // Profile: hack profiles with their language profiles, notes; create a profile for the loaded ROM.
-import { api, h, $, clear, icon, toast, fail, state, on, emit, num, emptyNote, loading, baseName } from './core.js';
+import { api, h, $, clear, icon, toast, fail, state, on, emit, num, emptyNote, loading, baseName, imgUrl } from './core.js';
 import { field } from './sidebar.js';
 
-let root, body;
+let root, body, languageOptions = [];
 
 export function mount(el) {
   root = el;
@@ -19,7 +19,8 @@ export function show() { load(); }
 async function load() {
   if (!body.childElementCount) body.append(loading('Lese Profile …'));
   try {
-    const d = await api('profiles');
+    const [d, catalog] = await Promise.all([api('profiles'), api('languages')]);
+    languageOptions = catalog.languages || [];
     render(d.profiles || []);
   } catch (e) { clear(body).append(emptyNote('Profile nicht lesbar', e.message)); }
 }
@@ -33,8 +34,40 @@ function render(list) {
   const cur = list.find((p) => p.id === st.profile?.id);
   for (const p of [cur, ...list.filter((x) => x !== cur)].filter(Boolean)) main.append(card(p, st));
   const aside = h('aside', { class: 'profiles-aside' });
+  body.append(h('datalist', { id: 'desk-language-codes' },
+    languageOptions.map((item) => h('option', { value: item.code, label: item.label }))));
   body.append(h('div', { class: 'profiles-grid' }, main, aside));
   renderAside(aside, cur, list, st);
+  aside.append(languageCheck());
+}
+
+function languageCheck() {
+  const locale = h('select', { class: 'input', 'aria-label': 'Prüfsprache' },
+    languageOptions.map((item) => h('option', { value: item.code }, item.label)));
+  const text = h('textarea', { class: 'input', rows: '3', maxlength: '2000', 'aria-label': 'Text für Sprachprüfung' });
+  const width = h('input', { class: 'input', type: 'number', min: '1', max: '240', value: '208', required: true,
+    'aria-label': 'Feldbreite in Pixeln' });
+  const result = h('div', { 'aria-live': 'polite' });
+  const csv = h('a', { class: 'btn btn-sm', download: '', href: imgUrl('languages/glossary', { locale: locale.value }) }, 'Glossar-CSV');
+  locale.addEventListener('change', () => { csv.href = imgUrl('languages/glossary', { locale: locale.value }); clear(result); });
+  return h('section', { class: 'aside-block' }, h('h3', { class: 'block-head' }, 'Sprachprüfung'),
+    h('form', { class: 'form-cols', onsubmit: async (ev) => {
+      ev.preventDefault();
+      const request = { locale: locale.value, text: text.value, max_px: Number(width.value) };
+      clear(result).append('Prüfe Zeichen und Breite …');
+      try {
+        const d = await api('languages/check', request);
+        if (locale.value !== request.locale) return;
+        const note = (label, values) => values.length ? h('p', null, `${label}: ${values.join(' ')}`) : null;
+        clear(result).append(
+          h('p', null, d.font === 'rom' ? 'Geladene FireRed-Schrift' : 'BPRE-Referenz · ROM-Schrift ungeprüft'),
+          h('p', null, `Zeilen: ${d.widths.join(' / ')} px von ${d.max_px} px`),
+          note('Zu breit in Zeile', d.overflow), note('Textzeichen ohne PCS-Code', d.unencodable),
+          note('Leere Glyphen im Text', d.empty_glyphs), note('Sprachzeichen ohne PCS-Code', d.preset_unencodable),
+          note('Leere Glyphen im Sprachprofil', d.preset_empty_glyphs));
+      } catch (e) { clear(result).append(e.message); }
+    } }, field('Sprache', locale), field('Text', text), field('Feldbreite (px)', width),
+    h('div', { class: 'form-actions' }, h('button', { type: 'submit', class: 'btn btn-primary' }, 'Prüfen'), csv)), result);
 }
 
 async function renderAside(aside, cur, list, st) {
@@ -69,7 +102,7 @@ async function renderAside(aside, cur, list, st) {
 
 function createForm(st) {
   const name = h('input', { class: 'input', required: true, value: st.rom.title && st.rom.title !== 'POKEMON FIRE' ? st.rom.title : baseName(st.rom.name).replace(/\.gba$/i, ''), maxlength: '60' });
-  const sprache = h('input', { class: 'input', value: 'de', maxlength: '8', placeholder: 'de' });
+  const sprache = h('input', { class: 'input', value: 'de', maxlength: '8', placeholder: 'de', list: 'desk-language-codes' });
   const linie = h('input', { class: 'input', placeholder: 'z. B. 2.1.1.1', maxlength: '40' });
   return h('section', { class: 'pcard pcard-new' },
     h('div', { class: 'pcard-head' }, h('div', null, h('div', { class: 'label' }, 'Geladene ROM ohne Profil'), h('h2', null, 'Profil anlegen')),
@@ -131,7 +164,7 @@ function addLang(p) {
   const openBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => { wrap.replaceChildren(form()); } }, icon('plus'), 'Sprachprofil hinzufügen');
   wrap.append(openBtn);
   const form = () => {
-    const sprache = h('input', { class: 'input', placeholder: 'en', maxlength: '8', required: true });
+    const sprache = h('input', { class: 'input', placeholder: 'en', maxlength: '8', required: true, list: 'desk-language-codes' });
     const linie = h('input', { class: 'input', placeholder: 'z. B. 2.1.1.1', maxlength: '40' });
     const rom = h('input', { class: 'input mono', placeholder: 'leer = die geladene ROM', 'aria-label': 'ROM-Datei' });
     return h('form', { class: 'addlang-form', onsubmit: async (ev) => {

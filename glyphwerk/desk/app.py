@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, trace
+from glyphwerk.desk import content, hackprofile, languages, maps, pokeapi, saves, tables, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -939,6 +939,27 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ profiles
     def api_get_profiles(self, q):
         self._json({"profiles": [p.to_dict() for p in hackprofile.all_profiles()]})
+
+    def api_get_languages(self, q):
+        self._json({"languages": languages.presets()})
+
+    def api_post_languages_check(self, q):
+        b = self._body()
+        try:
+            data = languages.check(self.studio.rom, b["locale"], b["text"],
+                                   int(b.get("max_px", languages.DEFAULT_LIMIT)))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ApiError("Ungültige Eingabe für den Sprachcheck.") from exc
+        self._json(data)
+
+    def api_get_languages_glossary(self, q):
+        locale = q.get("locale", "")
+        try:
+            csv = languages.glossary_template(locale)
+        except ValueError as exc:
+            raise ApiError(str(exc)) from exc
+        self._send(200, csv.encode("utf-8-sig"), "text/csv; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="glyphwerk-glossary-{locale}.csv"'})
 
     def api_post_profiles_create(self, q):
         b, st = self._body(), self.studio
