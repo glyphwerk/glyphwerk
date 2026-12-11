@@ -1,7 +1,8 @@
 # Review workshop without installation
 
 `web/review/` is the community side of review: a static page, ten cards, two
-verdicts (`Passt` / `Ändern`), no account and no Python installation for reviewers. The reviewer\nexports decisions by **downloading** a JSON file; there is no automatic upload.
+verdicts (`Passt` / `Ändern`), no account and no Python installation for reviewers. The reviewer
+exports decisions by **downloading** a JSON file; there is no automatic upload.
 
 The local workshop (`glyphwerk l10n review`) is the opposite: it runs on the
 reviewer's machine and can show live checks. It is the better tool for a team.
@@ -138,7 +139,7 @@ following commands describe the public CLI path through the existing components;
 never add the generated SQLite database, cards or translations to Git.
 
 ```sh
-# In a fresh temporary working folder with Glyphwerk installed:
+# From the repository checkout (use disposable synthetic files):
 glyphwerk atlas demo demo.db --texts 300 --seed 1
 glyphwerk atlas query demo.db --stats
 glyphwerk atlas check demo.db
@@ -146,10 +147,11 @@ glyphwerk atlas check demo.db
 glyphwerk studio open demo.db --rom-label 'DEMO 1.0' --user demo-reviewer
 # Visit the loopback Studio URL; stop the process before continuing.
 
-glyphwerk studio export demo.db catalog --rom-label 'DEMO 1.0' \\
+glyphwerk studio export demo.db catalog --rom-label 'DEMO 1.0' \
   --user demo-reviewer --scope translated --exports exports
 # Use the catalog_...json path printed by the previous command:
-glyphwerk l10n review-pack --catalog exports/catalog_translated_001.json \\
+mkdir -p /tmp/quick-review
+glyphwerk l10n review-pack --catalog exports/catalog_translated_001.json \
   --out /tmp/quick-review/cards.json --limit 10
 cp web/review/{index.html,review.js} /tmp/quick-review/
 python -m http.server 8768 --bind 127.0.0.1 --directory /tmp/quick-review
