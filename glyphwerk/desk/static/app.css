@@ -857,4 +857,48 @@ div.ctl { grid-template-columns: 64px 1fr auto; }
   .split { grid-template-columns: 340px minmax(0, 1fr); }
   .gfx-detail { flex-basis: 380px; }
 }
+/* Werkstatt */
+.ws-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; padding-bottom: 16px; }
+.ws-source .field-row { flex-wrap: wrap; }
+.ws-source select.input { flex: 1 1 260px; max-width: 420px; }
+.ws-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.ws-stat { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--s1); min-width: 0; }
+.ws-stat.ok .bignum { color: var(--mint); }
+.ws-stat.ki .bignum { color: var(--blue); }
+.ws-stat-label { font-weight: 600; font-size: 13px; }
+.ws-total { display: flex; align-items: center; gap: 12px; font-size: 12.5px; color: var(--tx2); }
+.ws-bar { position: relative; display: inline-block; width: 100%; min-width: 60px; height: 6px; border-radius: 3px; background: var(--s3); overflow: hidden; vertical-align: middle; }
+.ws-bar > span { position: absolute; inset: 0 auto 0 0; background: var(--mint); border-radius: 3px; }
+.ws-bar.big { height: 10px; flex: 1; }
+.ws-barcell { width: 22%; min-width: 80px; }
+.ws-maps { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.ws-tablewrap { max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); }
+.ws-split { flex: 1; min-height: 420px; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); }
+.ws-split .split-list .scroll { flex: 1; min-height: 0; overflow: auto; }
+.ws-list .ws-row { padding: 8px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.ws-list .ws-row:hover { background: var(--s2); }
+.ws-list .ws-row.on { background: var(--mint-12); box-shadow: inset 2px 0 0 var(--mint); }
+.ws-row-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.ws-row-text { color: var(--tx); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-detail { min-width: 0; overflow: auto; padding: 12px 4px 16px 16px; }
+.ws-detail-in { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
+.ws-texts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ws-pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 4px 0 0; }
+.ws-cur { color: var(--tx); }
+.ws-src { color: var(--tx2); padding-left: 10px; border-left: 2px solid var(--line2); }
+.ws-ctx { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.ws-ctx .span-all { grid-column: 1 / -1; }
+.ws-finding { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; flex-wrap: wrap; }
+.ws-group { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r); }
+.ws-variant { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.ws-variant .ws-pre { flex: 1 1 260px; margin: 0; }
+.ws-variant.mine { box-shadow: inset 2px 0 0 var(--mint); padding-left: 8px; }
+.ws-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.ws-check { display: flex; flex-direction: column; gap: 3px; text-align: left; font: inherit; color: var(--tx); padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--s1); cursor: pointer; min-width: 0; }
+.ws-check:hover { border-color: var(--line2); }
+.ws-check.on { border-color: var(--mint); background: var(--mint-12); }
+.ws-findwrap { flex: 1; min-height: 200px; overflow: auto; }
+.ws-finding-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 900px) { .ws-split { grid-template-columns: minmax(0, 1fr); } .ws-detail { padding-left: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

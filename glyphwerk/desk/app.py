@@ -26,6 +26,7 @@ from glyphwerk.desk import cheats as cheatmod
 from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
+from glyphwerk.desk.werkstatt_api import WerkstattApi
 
 STATIC = Path(__file__).with_name("static")
 MAX_BODY = 8 * 1024 * 1024
@@ -403,7 +404,7 @@ def native_dialog(kind: str, start: str = "") -> str:
 
 
 # ---------------------------------------------------------------- HTTP
-class Handler(BaseHTTPRequestHandler):
+class Handler(WerkstattApi, BaseHTTPRequestHandler):
     studio: Studio
     sitzung: str
     protocol_version = "HTTP/1.1"

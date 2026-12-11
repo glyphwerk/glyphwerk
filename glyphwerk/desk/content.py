@@ -61,8 +61,47 @@ def string_end(rom: bytes, t: int, maxlen: int = 1200) -> int:
     return i
 
 
+# Script commands carry their text pointer as an unaligned argument, so a scan of aligned words misses those texts
+# (about a third of all dialogue in a FireRed hack): loadword 0/1 <text> (msgbox), message <text>, and the texts of
+# trainerbattle (intro, defeat and, for some types, a third one).
+_SCRIPT_TEXT_ARGS = ((b"\x0f\x00", 2), (b"\x0f\x01", 2), (b"\x67", 1))
+_TRAINERBATTLE = b"\x5c"
+
+
+def _rom_ptr_at(rom: bytes, j: int) -> int:
+    if j + 4 > len(rom) or rom[j + 3] not in (0x08, 0x09):
+        return -1
+    v = int.from_bytes(rom[j:j + 4], "little") - 0x08000000
+    return v if 0 <= v < len(rom) else -1
+
+
+def script_text_slots(rom: bytes) -> dict[int, list[int]]:
+    """target -> unaligned slots of script commands that take a text (see ``_SCRIPT_TEXT_ARGS``)."""
+    out: dict[int, list[int]] = {}
+    for op, arg in _SCRIPT_TEXT_ARGS:
+        i = rom.find(op)
+        while i >= 0:
+            v = _rom_ptr_at(rom, i + arg)
+            if v >= 0:
+                out.setdefault(v, []).append(i + arg)
+            i = rom.find(op, i + 1)
+    i = rom.find(_TRAINERBATTLE)
+    while i >= 0:
+        if i + 18 <= len(rom) and rom[i + 1] <= 15:   # type; CFRU adds a few battle types
+            for k in (6, 10, 14):                     # 5C type trainer(2) local(2) then up to three pointers
+                v = _rom_ptr_at(rom, i + k)
+                if v >= 0:
+                    out.setdefault(v, []).append(i + k)
+        i = rom.find(_TRAINERBATTLE, i + 1)
+    return out
+
+
 def scan_texts(rom: bytes) -> list[dict]:
-    """[{adr, ende, zeiger: [slot offsets]}] for every pointed-at text, sorted by address."""
+    """[{adr, ende, zeiger: [slot offsets]}] for every pointed-at text, sorted by address.
+
+    Pointers are aligned words (tables, code) and the unaligned text arguments of script commands
+    (:func:`script_text_slots`); either way the target must look like a text (:func:`string_end`).
+    """
     try:
         import numpy as np
     except ImportError:  # pragma: no cover - slow path without numpy
@@ -80,6 +119,8 @@ def scan_texts(rom: bytes) -> list[dict]:
             v = struct.unpack_from("<I", rom, slot)[0]
             if 0x08000000 <= v < 0x08000000 + len(rom):
                 targets.setdefault(v - 0x08000000, []).append(slot)
+    for v, slots in script_text_slots(rom).items():
+        targets[v] = slots + targets.get(v, [])   # script slots first: they say where a text is shown
     out = []
     for t in sorted(targets):
         e = string_end(rom, t)
