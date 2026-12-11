@@ -8,9 +8,10 @@ import * as world from './js/world.js';
 import * as gfx from './js/gfx.js';
 import * as check from './js/check.js';
 import * as profiles from './js/profiles.js';
+import * as decomp from './js/decomp.js';
 import { openPalette } from './js/palette.js';
 
-const VIEWS = { spielen: play, dinge: items, texte: texts, trainer: trainers, welt: world, grafik: gfx, pruefen: check, profile: profiles };
+const VIEWS = { spielen: play, dinge: items, texte: texts, trainer: trainers, welt: world, grafik: gfx, pruefen: check, profile: profiles, decomp };
 const NEEDS_ROM = new Set(['dinge', 'texte', 'trainer', 'welt', 'grafik', 'pruefen']);
 const mounted = new Set();
 let current = null;

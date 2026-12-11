@@ -1,0 +1,19 @@
+# Synthetic poryscript file (invented texts).
+mapscripts TestCave_MapScripts {}
+
+script TestCave_EventScript_Scientist {
+    lock
+    faceplayer
+    if (flag(FLAG_TEST_LAMP)) {
+        msgbox(TestCave_Text_LampWorks)
+    } else {
+        msgbox("It's too dark to read\n"
+               "my notes in here.$")
+    }
+    release
+}
+
+text TestCave_Text_LampWorks {
+    "Your lamp makes all\n"
+    "the difference!$"
+}

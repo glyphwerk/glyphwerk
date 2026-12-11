@@ -1,0 +1,13 @@
+{
+  "group_order": [
+    "gMapGroup_TownsAndRoutes",
+    "gMapGroup_Indoor"
+  ],
+  "gMapGroup_TownsAndRoutes": [
+    "TestTown",
+    "TestRoute"
+  ],
+  "gMapGroup_Indoor": [
+    "TestTown_House"
+  ]
+}

@@ -1,0 +1,34 @@
+/*
+Synthetic trainers in pokeemerald-expansion's .party format (invented names).
+*/
+
+=== TRAINER_NONE ===
+Name:
+Class: Pkmn Trainer 1
+Pic: Hiker
+Gender: Male
+Music: Male
+Double Battle: No
+AI:
+
+=== TRAINER_ROSA ===
+Name: Rosa
+Class: Gardener
+Pic: Gardener
+Gender: Female
+Music: Female
+Items: Glow Berry / Glow Berry
+Double Battle: Yes
+AI: Check Bad Move / Try To Faint
+
+Sprouty (Leafkin) (F) @ Glow Berry
+Level: 18
+Ability: Overgrow
+IVs: 31 HP / 31 Atk / 31 Def / 31 SpA / 31 SpD / 31 Spe
+Bold Nature
+- Vine Whip
+- Growth
+
+Pebblet
+Level: 17
+- Rollout

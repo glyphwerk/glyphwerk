@@ -1,0 +1,25 @@
+{
+  "layouts_table_label": "gMapLayouts",
+  "layouts": [
+    {
+      "id": "LAYOUT_TEST_TOWN",
+      "name": "TestTown_Layout",
+      "width": 20,
+      "height": 20,
+      "primary_tileset": "gTileset_General",
+      "secondary_tileset": "gTileset_Test",
+      "border_filepath": "data/layouts/TestTown/border.bin",
+      "blockdata_filepath": "data/layouts/TestTown/map.bin"
+    },
+    {
+      "id": "LAYOUT_TEST_ROUTE",
+      "name": "TestRoute_Layout",
+      "width": 12,
+      "height": 40,
+      "primary_tileset": "gTileset_General",
+      "secondary_tileset": "gTileset_Test",
+      "border_filepath": "data/layouts/TestRoute/border.bin",
+      "blockdata_filepath": "data/layouts/TestRoute/map.bin"
+    }
+  ]
+}

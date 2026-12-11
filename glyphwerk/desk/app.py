@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from glyphwerk.desk import cheats as cheatmod
 from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, trace
+from glyphwerk.desk.decomp_api import DecompApi
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -73,6 +74,7 @@ class Studio:
         self.cache: dict = {}
         self.trace: trace.Trace | None = None
         self._trace_try = 0.0
+        self.decomp = None   # glyphwerk.decomp.DecompProject, opened in the Decomp view
         self.lock = threading.RLock()
         self.mgba_error = ""
         try:
@@ -330,7 +332,7 @@ def native_dialog(kind: str, start: str = "") -> str:
 
 
 # ---------------------------------------------------------------- HTTP
-class Handler(BaseHTTPRequestHandler):
+class Handler(DecompApi, BaseHTTPRequestHandler):
     studio: Studio
     sitzung: str
     protocol_version = "HTTP/1.1"

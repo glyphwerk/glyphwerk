@@ -1,0 +1,14 @@
+{
+  "id": "MAP_GARDEN_TOWN",
+  "name": "GardenTown",
+  "layout": "LAYOUT_GARDEN_TOWN",
+  "music": "MUS_TEST",
+  "region_map_section": "MAPSEC_GARDEN_TOWN",
+  "weather": "WEATHER_SUNNY",
+  "map_type": "MAP_TYPE_TOWN",
+  "connections": [],
+  "object_events": [],
+  "warp_events": [],
+  "coord_events": [],
+  "bg_events": []
+}
