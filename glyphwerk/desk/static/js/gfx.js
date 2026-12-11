@@ -1,5 +1,6 @@
 // Grafik: every LZ77 block that decodes to whole 4bpp tiles, as a paged grid, with a detail inspector.
 import { api, h, $, $$, clear, icon, imgUrl, toast, fail, on, num, hex, emptyNote, loading, go } from './core.js';
+import { openGlyphOCR } from './glyph-ocr.js';
 
 const N = 120, CELL = 128;
 let root, grid, pager, meta, detail, jump, ab = 0, total = 0, rows = [], sel = null, opts = { w: 16, pal: '', zoom: 3 };
@@ -14,6 +15,7 @@ export function mount(el) {
   detail = h('aside', { class: 'gfx-detail', 'aria-label': 'Grafik im Detail', hidden: true });
   root.append(h('div', { class: 'page' },
     h('div', { class: 'viewbar' }, h('h1', { class: 'view-title' }, 'Grafik'), meta, h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn', onclick: openGlyphOCR }, 'Text im Spielbild'),
       h('div', { class: 'field-row tight' }, jump, h('button', { type: 'button', class: 'btn', onclick: doJump }, 'Öffnen')), pager),
     h('div', { class: 'gfx-body' }, h('div', { class: 'scroll gfx-scroll' }, grid), detail)));
   on('rom-changed', () => { rows = []; sel = null; detail.hidden = true; });

@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 from glyphwerk.codec.pcs import decode as pcs_decode
 from glyphwerk.codec.pcs import encode as pcs_encode
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, textedit, trace
+from glyphwerk.desk import content, glyph_ocr, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -946,30 +946,32 @@ class Handler(BaseHTTPRequestHandler):
             rows.append({"adr": f"{t['adr']:07X}", "text": s, "raw": raw.hex(), "zeiger": t["n_zeiger"], "original": o})
         self._json({"total": len(texts), "hits": hits, "rows": rows})
 
+    def api_post_gfx_ocr(self, q):
+        width, height = int(q["width"]), int(q["height"])
+        region = tuple(map(int, q["region"].split(","))) if "region" in q else (6, 112, 234, 158)
+        if len(region) != 4:
+            raise ApiError("Suchbereich braucht vier Koordinaten")
+        st = self.studio
+        with st.lock:
+            rom, texts = st.rom, st.texts()
+        self._json(glyph_ocr.read_dialog(rom, texts, self._raw_body(), width, height, region))
+
     def api_get_font(self, q):
         """The dialogue font of the ROM (FireRed layout) as 16x16 PNG atlas plus widths."""
         st = self.studio
         st.need_rom()
-        found = None
-        for g_off, w_off in ((0x1FF300, 0x207300), (0x1FF370, 0x207370)):  # FireRed 1.0, 1.1
-            w = st.rom[w_off:w_off + 256]
-            if len(w) == 256 and sum(1 for v in w if 2 <= v <= 10) > 150:
-                found = g_off
-                break
-        if found is None:
-            raise ApiError("Schrift nicht an der FireRed-Adresse", 404)
-        glyphs = found
+        try:
+            tiles, w = glyph_ocr.font_data(st.rom)
+        except ValueError as exc:
+            raise ApiError(str(exc), 404) from exc
         pal = [(0, 0, 0, 0), (64, 64, 72, 255), (200, 200, 192, 255), (248, 248, 248, 0)]
         W = H = 256
         out = bytearray(W * H * 4)
         for g in range(256):
-            base = glyphs + g * 64
             gx, gy = (g % 16) * 16, (g // 16) * 16
             for y in range(16):
                 for x in range(16):
-                    o = base + ((y >> 3) * 2 + (x >> 3)) * 16 + (y & 7) * 2
-                    b = st.rom[o + 1] if (x & 7) < 4 else st.rom[o]
-                    v = (b >> (6 - 2 * (x & 3))) & 3
+                    v = glyph_ocr.glyph_pixel(tiles, g, x, y)
                     p = ((gy + y) * W + gx + x) * 4
                     out[p:p + 4] = bytes(pal[v])
         import base64
