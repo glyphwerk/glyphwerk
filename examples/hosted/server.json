@@ -1,0 +1,30 @@
+{
+  "format": "glyphwerk-hosted/0",
+  "public_origin": "http://127.0.0.1:8790",
+  "base_path": "",
+  "store": "data/workshop.sqlite3",
+  "discord": {
+    "client_id": "",
+    "guild_id": "",
+    "guild_invite": "https://discord.gg/f57UWx5xPc"
+  },
+  "hacks": [
+    {
+      "id": "demo-quest",
+      "name": "Demo Quest (synthetic)",
+      "base_game": "FireRed (synthetic test data)",
+      "languages": [
+        {"code": "de", "atlas": "data/demo-quest-de.atlas"},
+        {"code": "fr"}
+      ]
+    },
+    {
+      "id": "unbound",
+      "name": "Pokémon Unbound",
+      "base_game": "FireRed (CFRU)",
+      "languages": [
+        {"code": "de", "atlas": "data/unbound-de.atlas"}
+      ]
+    }
+  ]
+}

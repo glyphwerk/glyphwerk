@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="glyphwerk-base" content="{{BASE}}">
+<title>Glyphwerk Workshop</title>
+<link rel="stylesheet" href="{{BASE}}/static/app.css">
+<script src="{{BASE}}/static/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <span class="brand">Glyphwerk <b data-t="workshop">Workshop</b></span>
+  <span class="who" id="who" hidden></span>
+  <button type="button" class="link" id="logout" hidden data-t="logout">Log out</button>
+</header>
+<main>
+  <section id="loading"><p data-t="loading">Loading…</p></section>
+
+  <section id="welcome" hidden>
+    <h1 data-t="welcome_title">Translate and review every Glyphwerk ROM hack</h1>
+    <p data-t="welcome_text">Log in with Discord. The workshop is open to members of the Glyphwerk Discord.</p>
+    <p><a class="button" id="login" href="#" data-t="login">Log in with Discord</a></p>
+    <p class="note" id="login-off" hidden data-t="login_off">Login is not set up on this server yet.</p>
+  </section>
+
+  <section id="join" hidden>
+    <h1 data-t="join_title">Join the Glyphwerk Discord first</h1>
+    <p><span data-t="join_text">You are logged in, but this account is not a member of the Glyphwerk Discord yet. Join the server, then log in again.</span></p>
+    <p class="row">
+      <a class="button" id="invite" href="#" rel="noopener" data-t="join_button">Join the Discord</a>
+      <a class="button quiet" id="relogin" href="#" data-t="relogin">Log in again</a>
+    </p>
+  </section>
+
+  <section id="pick" hidden>
+    <h1 data-t="pick_title">Pick a ROM hack and a language</h1>
+    <div class="hacks" id="hacks"></div>
+    <div class="status" id="status" hidden>
+      <h2 id="status-title"></h2>
+      <dl class="figures">
+        <div><dt data-t="texts">Texts</dt><dd id="f-texts">–</dd></div>
+        <div><dt data-t="reviewed">Reviewed by people</dt><dd id="f-reviewed">–</dd></div>
+        <div><dt data-t="ai">AI drafts</dt><dd id="f-ai">–</dd></div>
+      </dl>
+      <p class="note" id="status-note"></p>
+    </div>
+  </section>
+
+  <section id="error" hidden><p class="note" id="error-text"></p></section>
+</main>
+<footer><span data-t="footer">Prototype. Cards, suggestions and votes follow.</span></footer>
+</body>
+</html>

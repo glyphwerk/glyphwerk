@@ -42,6 +42,7 @@ include = ["glyphwerk*"]
 "glyphwerk" = ["categories_gen3.json"]
 "glyphwerk.codec" = ["font_widths_bpre.json"]
 "glyphwerk.bot" = ["explorer.lua"]
+"glyphwerk.hosted" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

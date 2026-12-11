@@ -24,6 +24,8 @@
 # Workshop cards hold game text; only the page code belongs in the repository
 web/review/cards.json
 web/review/review_decisions.json
+# Local runs of the hosted workshop example: store and atlases
+examples/hosted/data/
 
 # Python artifacts
 __pycache__/

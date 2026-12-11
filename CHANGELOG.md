@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Hosted workshop: access prototype (Discord login, membership gate)
+- `glyphwerk/hosted` is the door of the hosted workshop: log in with Discord (`identify guilds.members.read`), and only members of the Glyphwerk Discord get in; everyone else is told to join first, with the invite link. Members pick a ROM hack and a language and see the read-only state of that atlas. Standard library only, WSGI, not deployed. See [docs/HOSTED_ACCESS.md](docs/HOSTED_ACCESS.md).
+- The client secret never sits in a config file: it is read from the file named in `GLYPHWERK_DISCORD_CLIENT_SECRET_FILE`, and a config with `client_secret` is refused. The store keeps no Discord token and no e-mail; session and state tokens are stored as SHA-256 hashes.
+- `python -m glyphwerk.hosted --config examples/hosted/server.json --fake-login` runs it locally without an OAuth application (loopback only). `tests/test_hosted.py` fakes Discord's answers: 13 tests, no network.
+
 ### Report: numbers match the shipped build again
 - [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
 
