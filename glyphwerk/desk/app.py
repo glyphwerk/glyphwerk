@@ -876,6 +876,32 @@ class Handler(BaseHTTPRequestHandler):
             st.cache["trainers"] = {"table": {k: v for k, v in t.items() if k != "classes"}, "rows": rows}
         self._json(st.cache["trainers"])
 
+    def _pics(self, kind: str) -> dict:
+        st = self.studio
+        st.need_rom()
+        if "sprite_runs" not in st.cache:
+            st.cache["sprite_runs"] = content.sprite_tables(st.rom)
+        key = "pics_" + kind
+        if key not in st.cache:
+            if kind == "mons":
+                st.cache[key] = content.pick_tables(st.cache["sprite_runs"], 0, longest=True)
+            else:
+                t = content.find_trainers(st.rom)
+                rows = content.read_trainers(st.rom, t) if t["ok"] else []
+                need = max((r["pic"] for r in rows), default=0) + 1
+                st.cache[key] = content.pick_tables(st.cache["sprite_runs"], need)
+        return st.cache[key]
+
+    def _send_pic(self, kind: str, idx: str):
+        w, h, rgba = content.pic_png(self.studio.rom, self._pics(kind), int(idx))
+        self._send(200, rgba_png(w, h, rgba), "image/png", {"Cache-Control": "max-age=3600"})
+
+    def api_get_trainers_pic_id(self, idx, q):
+        self._send_pic("trainers", idx)
+
+    def api_get_mons_pic_id(self, idx, q):
+        self._send_pic("mons", idx)
+
     def api_get_gfx(self, q):
         st = self.studio
         st.need_rom()

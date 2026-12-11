@@ -31,7 +31,7 @@ the studio still opens: tables, texts, graphics, cheats and profiles work, only 
 | Texts | every pointed-at text, drawn in the ROM's own dialogue font with the 213 px line limit, next to the same text in a second language profile (for example the English original) |
 | World | every map found by structure (repointed hacks work): size, location name, people, warps, signs, hidden items and trigger fields on a plan; warps open their target map |
 | Where from | per item: shops that sell it, hidden spots, item balls and gifts with map and position; shops and trainers show their map. Exact where an event names the script, marked "ungefähr" where a script only lies near one |
-| Trainers, graphics | the trainer table with classes, teams and map; every LZ77 graphic as tiles with a chosen palette |
+| Trainers, graphics | the trainer table with the trainer's picture, classes, teams with Pokemon pictures and map (picture and palette tables are found by shape; expanded tables of hacks work); every LZ77 graphic as tiles with a chosen palette |
 | Check | names of items, Pokemon, moves and abilities against PokeAPI's official names per language; glossary export |
 | Profiles | one profile per hack: ROM identities, language profiles, cheat book, save folders, pending edits |
 

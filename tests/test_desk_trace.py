@@ -95,6 +95,36 @@ def test_hook_records_map_script_text_and_flags():
     assert not any(e["art"] == "var" for e in tr.history) and ("v", 0x4021) in tr._noisy
 
 
+def test_sprite_tables_trainers_and_pokemon():
+    from glyphwerk.desk import content
+    from glyphwerk.gfx.lz77 import compress_lz77
+    rom = bytearray(0x40000)
+    pic = compress_lz77(bytes(range(256)) * 8)                       # 0x800 bytes of tiles
+    pal = compress_lz77(struct.pack("<16H", *[0x001F * (i & 1) for i in range(16)]))
+    rom[0x30000:0x30000 + len(pic)] = pic
+    rom[0x32000:0x32000 + len(pal)] = pal
+
+    def table(at, n, size_field):
+        for i in range(n):
+            e = at + 8 * i
+            if size_field:
+                struct.pack_into("<IHH", rom, e, P + 0x30000, 0x800, i)
+            else:
+                struct.pack_into("<IHH", rom, e, P + 0x32000, i if i < 12 else 3, 0)  # placeholder tags later
+
+    table(0x1000, 12, True)     # trainer pictures
+    table(0x1100, 12, False)    # trainer palettes
+    table(0x2000, 30, True)     # Pokemon pictures
+    table(0x2200, 30, False)    # Pokemon palettes
+    runs = content.sprite_tables(bytes(rom))
+    t = content.pick_tables(runs, 10)
+    m = content.pick_tables(runs, 0, longest=True)
+    assert (t["pics"], t["pals"], t["count"]) == (0x1000, 0x1100, 12)
+    assert (m["pics"], m["pals"], m["count"]) == (0x2000, 0x2200, 30)
+    w, h, rgba = content.pic_png(bytes(rom), t, 3)
+    assert (w, h) == (64, 64) and len(rgba) == 64 * 64 * 4
+
+
 def test_flag_diff_skips_temporary_flags():
     old = bytes(trace.FLAGS_LEN)
     new = bytearray(old)

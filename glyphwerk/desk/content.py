@@ -166,6 +166,89 @@ def read_trainers(rom: bytes, table: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------- graphics
+def _lz_head(rom: bytes, ptr: int, size: int) -> bool:
+    o = ptr - 0x08000000
+    # hacks sometimes pack a little more than one picture (0x820 instead of 0x800); the first part is drawn
+    return 0 <= o < len(rom) - 4 and rom[o] == 0x10 and size <= int.from_bytes(rom[o + 1:o + 4], "little") <= 4 * size
+
+
+def _tagged_run(rom: bytes, start: int, size_field: bool, data_size: int) -> int:
+    """Length of a run of 8-byte entries {LZ pointer, [u16 size,] u16 tag = index} from ``start``.
+
+    After the first 8 entries a smaller tag is accepted too: expanded tables fill unused slots with a
+    placeholder (Unbound repeats entry 201 between the old and the new species)."""
+    n = 0
+    while start + 8 * n + 8 <= len(rom):
+        e = start + 8 * n
+        ptr = struct.unpack_from("<I", rom, e)[0]
+        if size_field:
+            size, tag = struct.unpack_from("<HH", rom, e + 4)
+            ok = data_size <= size <= 4 * data_size  # CFRU: some sheets say 0x1000
+        else:
+            tag, pad = struct.unpack_from("<HH", rom, e + 4)
+            ok = pad == 0
+        ok = ok and (tag == n or (n >= 8 and tag < n))
+        if not ok or not _lz_head(rom, ptr, data_size):
+            break
+        n += 1
+    return n
+
+
+def sprite_tables(rom: bytes) -> dict:
+    """All runs of Gen 3 sprite tables, found by shape: ``{data*, u16 0x800, u16 tag}`` (64x64 pictures)
+    and ``{palette*, u16 tag, u16 0}`` (palettes), tag = index. Returns ``{"pics": [(off, n)], "pals": [...]}``.
+
+    Pokemon front pictures, trainer pictures and their palettes all have this shape; which is which follows
+    from the lengths (see :func:`pick_tables`), so expanded tables of hacks are found as well."""
+    import re
+    runs: dict = {"pics": [], "pals": []}
+    pat = b"\x00\x08\x00\x00"  # size 0x800, tag 0
+    i = rom.find(pat)
+    while i >= 0:
+        s = i - 4
+        if s % 4 == 0:
+            n = _tagged_run(rom, s, True, 0x800)
+            if n >= 8:
+                runs["pics"].append((s, n))
+        i = rom.find(pat, i + 1)
+    for mt in re.finditer(rb"[\x08\x09]\x00\x00\x00\x00...[\x08\x09]\x01\x00\x00\x00", rom, re.S):
+        s = mt.start() - 3
+        if s % 4 == 0:
+            n = _tagged_run(rom, s, False, 0x20)
+            if n >= 8:
+                runs["pals"].append((s, n))
+    return runs
+
+
+def pick_tables(runs: dict, needed: int, longest: bool = False) -> dict:
+    """Picture and palette table: the longest run (Pokemon) or, for trainers, the shortest run that still
+    has ``needed`` entries and is not the longest one."""
+    out = {}
+    for k in ("pics", "pals"):
+        rs = sorted(runs[k], key=lambda r: r[1])
+        if not rs:
+            return {"ok": False, "why": "keine Bildtabelle gefunden"}
+        if longest:
+            out[k] = rs[-1]
+            continue
+        cand = [r for r in rs[:-1] if r[1] >= needed] or [r for r in rs if r[1] >= needed]
+        if not cand:
+            return {"ok": False, "why": f"keine Bildtabelle mit {needed} Einträgen"}
+        out[k] = cand[0]
+    return {"ok": True, "pics": out["pics"][0], "pals": out["pals"][0], "count": min(out["pics"][1], out["pals"][1])}
+
+
+def pic_png(rom: bytes, table: dict, index: int) -> tuple[int, int, bytes]:
+    """RGBA of one 64x64 picture of a table from :func:`pick_tables` (colour 0 transparent)."""
+    from glyphwerk.gfx.lz77 import decompress_lz77
+    if not table.get("ok") or not 0 <= index < table["count"]:
+        raise ValueError("kein solches Bild")
+    p = struct.unpack_from("<I", rom, table["pics"] + 8 * index)[0] - 0x08000000
+    q = struct.unpack_from("<I", rom, table["pals"] + 8 * index)[0] - 0x08000000
+    data, _ = decompress_lz77(rom, p)
+    return render_tiles(data[:0x800], 8, palette_at(rom, q))
+
+
 def scan_lz(rom: bytes, limit: int = 20000) -> list[dict]:
     from glyphwerk.gfx.lz77 import decompress_lz77
     out = []

@@ -1,7 +1,11 @@
 // Trainer: the trainer table with teams, search, class filter and spelling hints.
-import { api, h, $, clear, toast, state, on, num, hex, emptyNote, loading, debounce } from './core.js';
+import { api, h, $, clear, toast, state, on, num, hex, emptyNote, loading, debounce, imgUrl } from './core.js';
 
-let root, body, search, classSel, onlyFlags, meta, data = null, flags = new Map(), shown = 250;
+let root, body, search, classSel, onlyFlags, meta, data = null, flags = new Map(), shown = 250, ver = 0;
+
+// sprites come from the ROM itself (trainer and Pokemon picture tables, found by shape)
+const pic = (kind, i, cls, alt) => h('img', { class: cls, src: imgUrl(`${kind}/pic/${i}`, { v: ver }), alt, loading: 'lazy', decoding: 'async',
+  onerror: (ev) => { ev.target.style.display = 'none'; } });
 
 export function mount(el) {
   root = el;
@@ -23,6 +27,7 @@ export async function show(params) {
   clear(body).append(loading('Lese Trainertabelle …'));
   try {
     data = await api('trainers');
+    ver = Date.now();
     state.trainers = data.rows;
     computeFlags();
     const classes = [...new Set(data.rows.map((r) => r.class_name))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
@@ -94,17 +99,18 @@ function render() {
     const cls = String(r.class_name ?? '');
     tb.append(h('tr', { class: f.length ? 'flagged' : '' },
       h('td', { class: 'mono tnum muted' }, String(r.id).padStart(3, '0')),
+      h('td', { class: 'tr-pic-cell' }, pic('trainers', r.pic, 'tr-pic', 'Bild ' + r.pic)),
       h('td', { class: 'tr-name' }, r.name.trim() ? r.name : h('span', { class: 'muted' }, '(leer)'),
         r.double ? h('span', { class: 'badge b-blue tr-double', title: 'Doppelkampf' }, 'Doppel') : null),
       h('td', { class: 'tr-class' }, /^\d*$/.test(cls) ? h('span', { class: 'muted' }, 'Klasse ' + (cls || r.class)) : cls),
       h('td', { class: 'tr-place' }, (r.orte || []).length ? h('span', { title: r.orte.map((o) => o.karte + ' · ' + o.wo).join(' / ') }, r.orte[0].karte.replace(/ \(\d+\.\d+\)$/, ''), r.orte.length > 1 ? h('span', { class: 'muted' }, ' +' + (r.orte.length - 1)) : null) : h('span', { class: 'muted' }, '–')),
       h('td', { class: 'c' }, h('span', { class: 'sex ' + (r.female ? 'w' : 'm'), title: r.female ? 'weiblich' : 'männlich' }, r.female ? 'w' : 'm')),
       h('td', { class: 'tr-hints' }, f.map((x) => h('span', { class: 'badge ' + (x.kind === 'leer' ? 'b-red' : 'b-amber'), title: x.other ? `ähnlich: „${x.other}“` : '' }, x.text + (x.other ? ' · ' + x.other : '')))),
-      h('td', null, h('div', { class: 'team' }, r.team.map((t) => h('span', { class: 'mon' }, h('span', null, t.name), h('span', { class: 'lvl mono tnum' }, t.level)))))));
+      h('td', null, h('div', { class: 'team' }, r.team.map((t) => h('span', { class: 'mon' }, pic('mons', t.species, 'mon-pic', ''), h('span', null, t.name), h('span', { class: 'lvl mono tnum' }, t.level)))))));
   }
   const tableEl = h('table', { class: 'grid-table sticky trainers' },
-    h('colgroup', null, h('col', { style: { width: '52px' } }), h('col', { style: { width: '190px' } }), h('col', { style: { width: '170px' } }), h('col', { style: { width: '160px' } }), h('col', { style: { width: '48px' } }), h('col', { style: { width: '230px' } }), h('col')),
-    h('thead', null, h('tr', null, h('th', null, 'Nr.'), h('th', null, 'Name'), h('th', null, 'Klasse'), h('th', null, 'Ort'), h('th', { class: 'c' }, 'w/m'), h('th', null, 'Hinweise'), h('th', null, 'Team'))),
+    h('colgroup', null, h('col', { style: { width: '52px' } }), h('col', { style: { width: '56px' } }), h('col', { style: { width: '190px' } }), h('col', { style: { width: '170px' } }), h('col', { style: { width: '160px' } }), h('col', { style: { width: '48px' } }), h('col', { style: { width: '230px' } }), h('col')),
+    h('thead', null, h('tr', null, h('th', null, 'Nr.'), h('th', null, h('span', { class: 'sr-only' }, 'Bild')), h('th', null, 'Name'), h('th', null, 'Klasse'), h('th', null, 'Ort'), h('th', { class: 'c' }, 'w/m'), h('th', null, 'Hinweise'), h('th', null, 'Team'))),
     tb);
   clear(body).append(tableEl);
   if (!rows.length) body.append(emptyNote('Kein Trainer passt', 'Suche oder Filter ändern.'));
