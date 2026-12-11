@@ -217,12 +217,28 @@ fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
 
-`height` (default 16, at most 32) is the band a line occupies. Without it a
-12-row line picks up the ascenders of the line 16 rows below, and a 20-row
-title font is rejected outright. The game clips the drop shadow of a line's last
-letter; `harvest` joins two arts that differ only in that trailing column (the
-fullest shadow wins, the column itself breaks a tie, so measurement order does
-not matter) and `replay` tolerates exactly that one cell.
+Reading a shipped screen back is the same measurement run backwards:
+`--check --alphabet LETTERS.json` saves the harvested art, and
+`--read --alphabet LETTERS.json --report READ.json` transcribes every line band
+of the built ROM and compares it to the job's `new_text`. A run that matches no
+saved letter becomes `?` and its x position is reported in `unknown`, and the
+command exits 1 - a build with a wrong or clipped glyph is named instead of
+being read as "close enough". The alphabet is plain JSON (one width per art,
+`.` and `.final` kept apart because the sentence period is wider than an
+ellipsis dot); `--height` sets the band rows, 16 by default and 20 for the
+ending screen's larger face.
+
+One asymmetry is part of the format, not of the reader: the game clips the drop
+shadow of a line's **last** letter, so that run is one shadow column short of the
+same letter mid-line. `harvest`, `replay` and `transcribe` accept a difference in
+that single column for the terminal run only - and `harvest` keeps the fuller art,
+whatever order the lines were measured in. A shadow that differs in the middle of
+a line still fails by name. On the English Radical Red build the six Link screens
+measure 19 lines into 41 letter arts without a special case; the same alphabet
+reads the German build back as 19 of 19 lines.
+
+`--height` is the band a line occupies. Without it a 12-row line picks up the
+ascenders of the line 16 rows below, and a 20-row title font does not fit.
 
 `--scan` needs no job file: it walks the ROM for adjacent words that point at an
 LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block

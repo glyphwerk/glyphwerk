@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `gfx screen --read`: read a baked screen back to text
+- `python -m glyphwerk.gfx.screen --check --alphabet out.json` writes the harvested letter art of a job; `--read --alphabet out.json --report r.json` transcribes every line band of a built ROM and compares it to the job's `new_text`. A run that matches no saved letter becomes `?` with its x position in `unknown`, and the command exits 1. A wrong or clipped glyph is named instead of read as "close enough".
+- `alphabet_to_dict` / `alphabet_from_dict` keep the art as validated JSON: one-character keys plus `.final` (the wide sentence period, kept apart from the ellipsis dot), one width per art, only the three cells the model knows. `--height` sets the band rows (default 16, the ending screen's face is 20); `--read` refuses to be combined with `--check` or `--out-rom`.
+- `harvest`, `replay` and `transcribe` agree on the game's clipped shadow column: only a line's last run may differ in that one column, and `harvest` keeps the fuller art regardless of line order. A clipped shadow mid-line still fails. The six Link screens now measure in one pass (19 lines, 41 arts) instead of one per screen.
+- Tests in `tests/test_gfx_screen.py`: round trip through the alphabet, a painted space, an unmatched run at its x, the JSON guard, the CLI report with its exit codes, and both sides of the clipped-shadow rule.
+
 ### `gfx screen --scan`: find screens without an offset table
 - `glyphwerk.gfx.screen.find_screens` and `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` find a screen by its shape: two adjacent words that point at an LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block holds. A lone pointer or a sheet without its map fails the check, so the pair is found without knowing where the record lives. On the Radical Red build the walk finds 18 screens, 7 of them draw text (all 7 are translated), where a sheet-at-a-time inventory of the same ROM reported 0 readable text sheets. The seven are also the only screens whose sheet holds a whole letterform family (20 or more distinct donor masks), so the two rules name the same seven.
 
