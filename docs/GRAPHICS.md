@@ -120,7 +120,7 @@ those without a script per label.
  "jobs": [{
    "name": "title_start", "sheet": "0xEAE0B4", "tiles": [21,22,23,24,25,26,53,54,55,56,57,58],
    "cols": 12, "source_sha256": "<sha256 of those tiles>", "pointers": ["0x78AB0"],
-   "background": 6, "clear_rows": [0,7], "keep_rows": [1,7],
+   "background": 6, "clear_rows": [0,8], "keep_rows": [1,7],
    "text": "PRESS START", "new_text": "DRÜCKE START",
    "glyphs": {"D": ["######.","##...##","##...##","##...##","######."],
               "Ü": [".#...#.",".......","##...##","##...##","##...##","##...##",".#####."]}}]}
@@ -139,11 +139,15 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
   German needs but English never had. A strip with an outline or shadow row
   cannot be split into glyph runs, so it passes `font`
   (`{"top","height","shades","space","start"}`) plus every glyph instead.
-- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted;
+- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted, `[start, end)` with an exclusive end (so `[0,8]` is all eight tile rows);
   `keep_rows` protects a border that runs through the text band. Defaults are
   the measured text box, so a frame outside the band is never touched.
   `align: "center"` centres the line in `clear_cols` instead of starting at
-  `start`. `clear: "ink"` repaints only pixels of the old letterforms (the
+  `start`; a line that cannot fit the clear range is refused instead of being
+  cut off silently. `proportional: true` measures a line whose gaps mix letter
+  and word spacing (`insets` says how far a cell starts left of its ink), and
+  `monospace: true` fits one pitch per letter; neither combines with a
+  hand-written `font`. `clear: "ink"` repaints only pixels of the old letterforms (the
   font's shades plus every index found in the measured old art, so a fixed
   highlight index cannot survive as a ghost), which
   keeps a plaque's rounded corners and any scenery colour inside the box while
@@ -231,7 +235,42 @@ file). A job file therefore cannot choose where the preview lands.
 
 `--png` alone does not enforce a job's pinned image hash, on purpose: a translated or
 rebuilt screen *is* a different image, and the preview exists to look at that
-one. `--check` still enforces the pin before it harvests.
+one. `--check` still enforces the pin before it harvests. Because the preview
+shows the input ROM as measured, `--png` and `--read` (which follows the
+pointers of a built ROM) are refused in one call.
+
+Reading a shipped screen back is the same measurement run backwards:
+`--check --alphabet LETTERS.json` saves the harvested art, and
+`--read --alphabet LETTERS.json --report READ.json` transcribes every line band
+of the built ROM and compares it to the job's `new_text`. A run that matches no
+saved letter becomes `?` and its x position is reported in `unknown`, and the
+command exits 1 - a build with a wrong or clipped glyph is named instead of
+being read as "close enough". The alphabet is plain JSON (one width per art,
+`.` and `.final` kept apart because the sentence period is wider than an
+ellipsis dot); `--height` sets the band rows, 16 by default and 20 for the
+ending screen's larger face.
+
+One asymmetry is part of the format, not of the reader: the game clips the drop
+shadow of a line's **last** letter, so that run is one shadow column short of the
+same letter mid-line. `harvest`, `replay` and `transcribe` accept a difference in
+that single column for the terminal run only - and `harvest` keeps the fuller art,
+whatever order the lines were measured in. A shadow that differs in the middle of
+a line still fails by name. On the English Radical Red build the six Link screens
+measure 19 lines into 41 letter arts without a special case; the same alphabet
+reads the German build back as 19 of 19 lines.
+
+`--height` is the band a line occupies. Without it a 12-row line picks up the
+ascenders of the line 16 rows below, and a 20-row title font does not fit.
+
+`--scan` needs no job file: it walks the ROM for adjacent words that point at an
+LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block
+holds, and prints the records as JSON. A sheet without its tilemap renders as a
+scrambled grid and never reads as text, so the pair is the unit that is worth
+looking for. `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` finds 18 screens in
+the Radical Red build, 7 of which draw text; a pointer inventory of the same ROM
+reports 0 readable text sheets, because it never pairs a sheet with its map.
+The same 7 are the only screens whose sheet carries a whole letterform family,
+which is the independent second check (see the CHANGELOG entry).
 
 ## Tests
 

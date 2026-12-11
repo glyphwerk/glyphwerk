@@ -853,6 +853,11 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "completion":
+        from glyphwerk.gfx import completion as gfx_completion
+
+        return gfx_completion.main(args)
+
     if args.action == "inventory":
         from glyphwerk.gfx.inventory import SizeWindow, scan, summarize
 
@@ -1277,7 +1282,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
                                        "stripfont", "stripfont-batch", "stripfont-scan",
                                        "harvest-glyphs", "font-lint", "obj-frames",
-                                       "inventory"])
+                                       "inventory", "completion"])
     pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
@@ -1331,6 +1336,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="inventory: tiles a missed stream needs to hold a word (default: 3)")
     pg.add_argument("--top", type=int, default=10,
                     help="obj-frames: biggest tables to list; inventory: busiest streams to list (default 10)")
+    pg.add_argument("--inventory", help="completion: the LZ77 inventory report")
+    pg.add_argument("--coverage", help="completion: the OCR coverage audit report")
+    pg.add_argument("--objects", help="completion: the OBJ-frame screen report")
+    pg.add_argument("--gate", help="completion: the asset-diff gate report")
+    pg.add_argument("--status", help="completion: the text-sheet status manifest")
+    pg.add_argument("--strict", action="store_true",
+                    help="completion: exit 1 when the verdict is not complete")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -1487,7 +1499,9 @@ def main(argv: list[str] | None = None) -> int:
                   "harvest-glyphs": ["rom", "job", "letters"],
                   "font-lint": ["rom", "table_offset", "codepoints"],
                   "obj-frames": ["rom"],
-                  "inventory": ["rom"]}[args.action]
+                  "inventory": ["rom"],
+                  "completion": ["inventory", "coverage", "objects", "gate", "status",
+                                 "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
