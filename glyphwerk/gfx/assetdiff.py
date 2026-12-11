@@ -167,9 +167,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quiet", action="store_true", help="print nothing, only set the exit code")
     args = parser.parse_args(argv)
 
-    report = compare(args.base.read_bytes(), args.other.read_bytes(), limit=args.limit,
+    base_bytes = args.base.read_bytes()
+    other_bytes = args.other.read_bytes()
+    report = compare(base_bytes, other_bytes, limit=args.limit,
                      expect=args.expect_change, strict=args.strict)
-    report = {"base": args.base.name, "other": args.other.name, **report}
+    # The file names move, the bytes do not: a later pass that joins this report
+    # with others can only check that they all describe the same pair when the
+    # digests are in the record.
+    report = {
+        "base": args.base.name,
+        "other": args.other.name,
+        "base_sha256": hashlib.sha256(base_bytes).hexdigest(),
+        "other_sha256": hashlib.sha256(other_bytes).hexdigest(),
+        **report,
+    }
     if args.out:
         args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     if not args.quiet:

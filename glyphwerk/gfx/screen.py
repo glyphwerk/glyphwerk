@@ -19,6 +19,10 @@ This module is that script as a job file:
   tile when its pattern already exists, appending one otherwise), recompresses
   the tile block *and* the tilemap, and places both in the original slot or in
   verified free ``FF`` space with every aligned pointer rewritten.
+* :func:`transcribe` runs the measurement backwards: with a saved alphabet it
+  reads each ink run cell for cell and prints the line. A run that matches no
+  saved letter becomes ``?`` with its x position, so a wrong build fails by name
+  instead of being accepted as "close enough". No OCR, no confidence score.
 
 Nothing about the ROM is hard-coded: offsets, lines, palette pairs and the
 replacement text live in a JSON job file. Everything except the final byte
@@ -28,6 +32,14 @@ Usage::
 
     python -m glyphwerk.gfx.screen --rom IN.gba --job link_screens.json \
         --out-rom OUT.gba --report OUT.json
+
+    python -m glyphwerk.gfx.screen --rom IN.gba --job link_screens.json \
+        --png preview/          # one 256x256 preview per screen, no emulator
+
+    python -m glyphwerk.gfx.screen --rom IN.gba --job job.json \
+        --check --alphabet letters.json          # pin the harvested art
+    python -m glyphwerk.gfx.screen --rom OUT.gba --job job.json \
+        --alphabet letters.json --read --report read.json
 """
 from __future__ import annotations
 
@@ -40,6 +52,7 @@ from pathlib import Path
 
 from glyphwerk.gfx.asset import decode_tiles
 from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+from glyphwerk.gfx.png import IndexedImage, write_png
 from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
 
 TILE = 8
@@ -51,6 +64,7 @@ MAX_TILES = 0x3FF  # 10 bits; bit 10 is the x-flip
 DEFAULT_SPACE = 6
 DEFAULT_START = 8
 DEFAULT_GAP = 1
+DEFAULT_BAND = 16   # rows of one baked line; the ending screen's face is 20
 
 
 def _offset(value: int | str) -> int:
@@ -70,6 +84,40 @@ def _expect_pointer(rom: bytes | bytearray, site: int, offset: int) -> None:
         got = int.from_bytes(rom[site:site + 4], "little")
         raise ValueError(f"pointer at {site:#x} is {got:#010x}, "
                          f"expected {GBA_BASE + offset:#010x}")
+
+
+def _verify_pointers(rom: bytes | bytearray, job: ScreenJob) -> None:
+    """Refuse a ROM where the job's own sheet or map pointer points elsewhere.
+
+    The job names the offsets it measured; a build that moved them would decode
+    whatever now sits there, so the listed sites are checked before any pixel.
+    """
+    for site in job.sheet_pointers:
+        _expect_pointer(rom, site, job.sheet)
+    for site in job.map_pointers:
+        _expect_pointer(rom, site, job.map)
+
+
+def _pointer(rom: bytes | bytearray, site: int) -> int:
+    """The offset one aligned GBA pointer word addresses."""
+    return int.from_bytes(rom[site:site + 4], "little") - GBA_BASE
+
+
+def _listed_target(rom: bytes | bytearray, sites: tuple[int, ...], fallback: int, *,
+                   kind: str, name: str) -> int:
+    """Resolve a stream through its listed pointer sites.
+
+    A rewritten screen that did not fit in place has been moved and its pointers
+    updated, so reading a built ROM means following the word, not trusting the
+    offset the job measured on the English source.
+    """
+    if not sites:
+        return fallback
+    targets = {_pointer(rom, site) for site in sites}
+    if len(targets) != 1:
+        raise ValueError(f"{name}: {kind} pointers disagree: "
+                         + ", ".join(f"{target:#x}" for target in sorted(targets)))
+    return targets.pop()
 
 
 def _verify_screen(pixels: bytes | bytearray, job: ScreenJob) -> None:
@@ -198,6 +246,89 @@ def decode_screen(rom: bytes | bytearray, sheet: int, map_offset: int, *,
     return pixels, stored, map_stored
 
 
+#: Grey ramp for the preview PNG: index 0 is white and higher indices get
+#: darker, so a screen's background ink, core ink and its drop shadow stay
+#: distinguishable without copying the ROM's own palette. It is a legibility
+#: ramp, not the colour the game shows.
+PREVIEW_PALETTE = tuple((255 - 17 * index,) * 3 for index in range(16))
+
+
+def screen_png(pixels: bytes | bytearray, *, size: int = DEFAULT_SIZE) -> bytes:
+    """The composed screen as an indexed PNG, without an emulator.
+
+    Every value in ``pixels`` is a palette index of the tile block, so a screen
+    can be looked at and read back right after it was decoded. The palette is
+    the grey ramp above: it keeps the art visible and says nothing about the
+    in-game colours.
+    """
+    if len(pixels) != size * size:
+        raise ValueError(f"screen is {len(pixels)} pixels, expected {size * size}")
+    return write_png(IndexedImage(width=size, height=size,
+                                 pixels=bytes(pixels),
+                                 palette=PREVIEW_PALETTE))
+
+
+def preview_path(directory: Path | str, name: str) -> Path:
+    """``DIR/<name>.png`` for a job name that is a file name, not a path.
+
+    Job files are data, so a name like ``../../elsewhere`` must not decide where
+    a preview is written.
+    """
+    if not name or name in (".", "..") or "/" in name or "\\" in name \
+            or "\0" in name or name != name.strip():
+        raise ValueError(f"job name {name!r} is not a file name")
+    return Path(directory) / f"{name}.png"
+
+
+@dataclass(frozen=True)
+class ScreenRef:
+    """One screen record: an LZ77 tile sheet, its tilemap, and the record site."""
+
+    sheet: int
+    map: int
+    pointer_site: int
+
+
+def find_screens(rom: bytes | bytearray, *, min_tiles: int = 2,
+                 max_bytes: int = 0x10000) -> list[ScreenRef]:
+    """Find sheet+tilemap pairs by their shape, without an offset table.
+
+    A screen record is two adjacent absolute words: the LZ77 tile sheet and a
+    32x32 tilemap whose every entry names a tile the sheet actually holds. A
+    lone pointer, a text string that happens to look like one, or a scrambled
+    sheet fails at least one of those checks, so the shape is enough to find a
+    screen without knowing where its record lives. The result is sorted by
+    offset and deduplicated, so two records that share a screen yield one ref.
+    """
+    end = GBA_BASE + len(rom)
+    found: dict[tuple[int, int], int] = {}
+    for site in range(0, len(rom) - 8, 4):
+        first = int.from_bytes(rom[site:site + 4], "little")
+        second = int.from_bytes(rom[site + 4:site + 8], "little")
+        if not (GBA_BASE <= first < end and GBA_BASE <= second < end):
+            continue
+        sheet, map_offset = first - GBA_BASE, second - GBA_BASE
+        try:
+            raw, _stored = decompress_lz77(rom, sheet)
+            tilemap, _map_stored = decompress_lz77(rom, map_offset)
+        except ValueError:            # not an LZ77 stream at all
+            continue
+        if len(tilemap) != 0x800 or not raw or len(raw) % TILE_BYTES:
+            continue
+        if len(raw) > max_bytes:
+            continue
+        tiles = len(raw) // TILE_BYTES
+        entries = [int.from_bytes(tilemap[2 * i:2 * i + 2], "little")
+                   for i in range(1024)]
+        if any((entry & MAX_TILES) >= tiles for entry in entries):
+            continue
+        if len({entry & MAX_TILES for entry in entries}) < min_tiles:
+            continue
+        found.setdefault((sheet, map_offset), site)
+    return [ScreenRef(sheet, map_offset, site)
+            for (sheet, map_offset), site in sorted(found.items())]
+
+
 def core_runs(pixels: bytes | bytearray, size: int, top: int, core: int,
               height: int = 16) -> list[tuple[int, int]]:
     """Half-open column runs that hold the core ink colour in one 16-row line.
@@ -227,6 +358,19 @@ def _normalised(value: int, core: int, edge: int) -> str:
     return "."
 
 
+def _last_column_only(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    """True when two arts of one width differ only in their shadow column."""
+    width = len(left[0])
+    if not width or len(right[0]) != width:
+        return False
+    return all(a[:-1] == b[:-1] for a, b in zip(left, right, strict=True))
+
+
+def _shadow_cells(art: tuple[str, ...]) -> int:
+    """How many pixels of the last (shadow) column the art paints."""
+    return sum(row[-1] != "." for row in art)
+
+
 def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             size: int = DEFAULT_SIZE, height: int = 16) -> tuple[dict, list]:
     """Letter art (colour-normalised) plus the measured positions of one screen.
@@ -235,8 +379,15 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
     field. Two arts of the same character are only allowed for ``.``: the
     sentence period is wider than a dot of an ellipsis, so the wide one is
     stored as ``.final``.
+
+    The one other tolerance is the shadow column of a line's *last* letter: the
+    game clips it, so a terminal run can be one shadow column short of the same
+    letter mid-line (``"please follow ... your"`` ends in a clipped ``r``). That
+    run keeps the fuller art instead of failing, and the check stays strict for
+    every letter that is not at a line end.
     """
     glyphs: dict[str, tuple[str, ...]] = {}
+    clipped: set[str] = set()        # stored art came from a line's last run
     measured = []
     for line in lines:
         letters = [char for char in line.text if char != " "]
@@ -245,6 +396,7 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             raise ValueError(f"{line.text!r}: {len(runs)} ink runs for {len(letters)} letters")
         for i, (start, end) in enumerate(runs):
             char = letters[i]
+            final = i + 1 == len(runs)
             width = end - start + 1          # ink plus its one-pixel shadow
             art = tuple("".join(_normalised(pixels[(line.top + dy) * size + start + dx],
                                             line.core, line.edge)
@@ -252,13 +404,26 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
             previous = glyphs.get(char)
             if previous is not None and previous != art:
                 if char != ".":
-                    raise ValueError(f"letter {char!r} has two arts "
-                                     f"({line.top}, {start})")
-                wide = max((previous, art), key=lambda item: len(item[0]))
-                glyphs[".final"] = wide
-                glyphs["."] = previous if wide is art else art
+                    if not ((final or char in clipped)
+                            and _last_column_only(previous, art)):
+                        raise ValueError(f"letter {char!r} has two arts "
+                                         f"({line.top}, {start})")
+                    # Keep the art with the painted shadow, whatever order the
+                    # lines were measured in.
+                    fuller = art if _shadow_cells(art) > _shadow_cells(previous) else previous
+                    glyphs[char] = fuller
+                    if fuller is art:
+                        clipped.discard(char)
+                else:
+                    wide = max((previous, art), key=lambda item: len(item[0]))
+                    glyphs[".final"] = wide
+                    glyphs["."] = previous if wide is art else art
             else:
                 glyphs[char] = art
+                if final:
+                    clipped.add(char)
+                else:
+                    clipped.discard(char)
         measured.append((line, runs, letters))
     return glyphs, measured
 
@@ -300,21 +465,142 @@ def advances(glyphs: dict[str, tuple[str, ...]], gap: int = DEFAULT_GAP) -> dict
 
 def replay(glyphs: dict[str, tuple[str, ...]], measured, pixels: bytes | bytearray, *,
            size: int = DEFAULT_SIZE, height: int = 16) -> None:
-    """Prove that the harvested art at the measured positions is the source."""
+    """Prove that the harvested art at the measured positions is the source.
+
+    Like :func:`harvest`, the shadow column of a line's last letter is not
+    compared: the game clips it, so that run is allowed to be one column short.
+    """
     for line, runs, letters in measured:
         for i, (start, _end) in enumerate(runs):
             char = letters[i]
+            at_end = i + 1 == len(runs)
             final = char == "." and i + 1 == len(letters) and line.text.endswith(".") \
                 and not line.text.endswith("...")
             art = glyphs[".final" if final and ".final" in glyphs else char]
             for dy, row in enumerate(art):
                 for dx, cell in enumerate(row):
-                    if cell == ".":
+                    if cell == "." or (at_end and dx + 1 == len(row)):
                         continue
                     value = pixels[(line.top + dy) * size + start + dx]
                     if value != (line.core if cell == "1" else line.edge):
                         raise ValueError(f"replay differs at {char!r} "
                                          f"x={start + dx} y={line.top + dy}")
+
+
+@dataclass(frozen=True)
+class TranscribedLine:
+    """What the pixels of one line band actually say."""
+
+    top: int
+    text: str
+    unknown: tuple[int, ...] = ()
+
+
+def alphabet_to_dict(glyphs: dict[str, tuple[str, ...]]) -> dict[str, list[str]]:
+    """Serialise a harvested alphabet as plain JSON-friendly rows."""
+    return {char: list(art) for char, art in sorted(glyphs.items())}
+
+
+def alphabet_from_dict(data: dict, name: str = "alphabet") -> dict[str, tuple[str, ...]]:
+    """Read an alphabet written by :func:`alphabet_to_dict`.
+
+    The rows are the only content of an alphabet, so they are validated instead
+    of trusted: a char key, non-empty rows, one width for all rows, and only the
+    three cells the model knows (``1`` ink, ``2`` shadow, ``.`` field).
+    """
+    if not isinstance(data, dict) or not data:
+        raise ValueError(f"{name}: empty alphabet")
+    glyphs: dict[str, tuple[str, ...]] = {}
+    for char, rows in data.items():
+        # ".final" is the one named art: the wide sentence period, kept apart
+        # from the narrow ellipsis dot because the two are different pixels.
+        if not isinstance(char, str) or (len(char) != 1 and char != ".final"):
+            raise ValueError(f"{name}: {char!r} is not a single character")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"{name}: {char!r} has no rows")
+        if any(not isinstance(row, str) or not row for row in rows):
+            raise ValueError(f"{name}: {char!r} has an empty row")
+        if len({len(row) for row in rows}) != 1:
+            raise ValueError(f"{name}: {char!r} has rows of different widths")
+        bad = {cell for row in rows for cell in row} - {"1", "2", "."}
+        if bad:
+            raise ValueError(f"{name}: {char!r} uses {sorted(bad)}")
+        glyphs[char] = tuple(rows)
+    return glyphs
+
+
+def _read_art(pixels: bytes | bytearray, top: int, start: int, width: int,
+              core: int, edge: int, *, size: int, height: int) -> tuple[str, ...]:
+    return tuple("".join(_normalised(pixels[(top + dy) * size + start + dx], core, edge)
+                         for dx in range(width)) for dy in range(height))
+
+
+def _cell_differences(left: tuple[str, ...],
+                      right: tuple[str, ...]) -> list[tuple[int, int]]:
+    return [(dy, dx) for dy, (a, b) in enumerate(zip(left, right, strict=False))
+            for dx, (x, y) in enumerate(zip(a, b, strict=False)) if x != y]
+
+
+def transcribe(pixels: bytes | bytearray,
+               lines: tuple[Line, ...] | list[Line],
+               glyphs: dict[str, tuple[str, ...]], *,
+               size: int = DEFAULT_SIZE, height: int = DEFAULT_BAND,
+               gap: int = DEFAULT_GAP, space: int = DEFAULT_SPACE) -> list[TranscribedLine]:
+    """Read the words back out of a screen with a known alphabet.
+
+    This is :func:`harvest` and :func:`render_line` run backwards: one ink run is
+    one letter, its art is compared cell for cell with the alphabet, and the gap
+    between two runs becomes spaces. No OCR and no confidence: a run that matches
+    nothing becomes ``?`` and its x position is reported, so a wrong build is
+    named instead of smoothed over.
+
+    The alphabet's ``.final`` (wide sentence period) and ``.`` (ellipsis dot) are
+    both read as ``.``; the width tells them apart, so they must stay two entries.
+    """
+    by_width: dict[int, list[tuple[str, tuple[str, ...]]]] = {}
+    for char, art in glyphs.items():
+        by_width.setdefault(len(art[0]), []).append(
+            ("." if char == ".final" else char, art))
+    advance = advances(glyphs, gap)
+
+    lines_read: list[TranscribedLine] = []
+    for line in lines:
+        runs = core_runs(pixels, size, line.top, line.core, height)
+        text = ""
+        unknown: list[int] = []
+        cursor = None
+        for index, (start, end) in enumerate(runs):
+            # One run is the ink of one letter; the art adds its one-pixel drop
+            # shadow column, exactly as harvest measures it.
+            width = end - start + 1
+            art = _read_art(pixels, line.top, start, width, line.core, line.edge,
+                            size=size, height=height)
+            at_end = index + 1 == len(runs)
+            match = None
+            for char, candidate in by_width.get(width, ()):
+                differences = _cell_differences(candidate, art)
+                if not differences:
+                    match = char
+                    break
+                # The game clips the shadow column of a line's last letter; that
+                # run may differ from the saved art in its last column only.
+                if at_end and match is None and all(dx == width - 1
+                                                    for _dy, dx in differences):
+                    match = char
+            if match is None:
+                unknown.append(start)
+                text += "?"
+                cursor = start + width + gap
+                continue
+            if cursor is not None:
+                # A space paints `space` pixels and does not add the letter gap,
+                # so whole spaces are what is left after the previous advance.
+                text += " " * max(0, round((start - cursor) / space)) if space else ""
+            text += match
+            cursor = start + advance[match]
+        lines_read.append(TranscribedLine(top=line.top, text=text,
+                                          unknown=tuple(unknown)))
+    return lines_read
 
 
 def clear_line(pixels: bytearray, line: Line, *, size: int = DEFAULT_SIZE,
@@ -546,32 +832,109 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rom", type=Path, required=True,
                         help="ROM with the original English screens")
-    parser.add_argument("--job", type=Path, action="append", required=True,
+    parser.add_argument("--job", type=Path, action="append", default=[],
                         help="screen job JSON (repeatable)")
+    parser.add_argument("--scan", action="store_true",
+                        help="list every screen found by record shape and exit")
     parser.add_argument("--out-rom", type=Path, help="write the patched ROM")
     parser.add_argument("--report", type=Path, help="write a JSON report")
-    parser.add_argument("--check", action="store_true", help="measure only, write nothing")
+    parser.add_argument("--png", type=Path,
+                        help="write one preview PNG per screen into this directory")
+    parser.add_argument("--check", action="store_true", help="measure only; the preview is only written with --png")
+    parser.add_argument("--alphabet", type=Path,
+                        help="read/write the harvested letter art as JSON")
+    parser.add_argument("--read", action="store_true",
+                        help="read the screen with --alphabet and compare to the job's new_text")
+    parser.add_argument("--height", type=int, default=DEFAULT_BAND,
+                        help="rows of one line band, used by --check and --read "
+                             f"(default {DEFAULT_BAND}; the Link screens use 12, "
+                             "the ending face 20)")
     args = parser.parse_args(argv)
+    if args.scan:
+        refs = find_screens(args.rom.read_bytes())
+        rows = [{"sheet": f"0x{ref.sheet:07X}", "map": f"0x{ref.map:07X}",
+                 "pointer_site": f"0x{ref.pointer_site:07X}"} for ref in refs]
+        print(json.dumps({"screens": rows, "count": len(rows)}))
+        return 0
+    if not args.job:
+        parser.error("--job is required unless --scan is given")
+    if args.read and not args.alphabet:
+        parser.error("--read needs --alphabet: the letters are harvested elsewhere")
+    if args.read and (args.check or args.out_rom):
+        parser.error("--read only measures; do not combine it with --check or --out-rom")
+    if args.read and args.png:
+        # --png shows the input ROM as measured; --read follows the pointers of a
+        # built one. One call would otherwise preview and silently skip the read.
+        parser.error("--png previews the input ROM; run --read in a separate call")
 
     jobs: list[ScreenJob] = []
     for path in args.job:
         _data, loaded = load_jobs(path)
         jobs.extend(loaded)
+    if args.png:
+        args.png.mkdir(parents=True, exist_ok=True)
+        rom = args.rom.read_bytes()
+        written: set[str] = set()
+        for job in jobs:
+            target = preview_path(args.png, job.name)
+            key = job.name.casefold()
+            if key in written:
+                raise ValueError(f"two job files use the name {job.name!r}")
+            written.add(key)
+            _verify_pointers(rom, job)
+            pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
+            target.write_bytes(screen_png(pixels))
+            print(f"{job.name}: {target}")
+        if not (args.check or args.out_rom):
+            return 0
     if args.check:
         rom = args.rom.read_bytes()
         glyphs: dict[str, tuple[str, ...]] = {}
         for job in jobs:
-            for site in job.sheet_pointers:
-                _expect_pointer(rom, site, job.sheet)
-            for site in job.map_pointers:
-                _expect_pointer(rom, site, job.map)
+            _verify_pointers(rom, job)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
             _verify_screen(pixels, job)
-            found, measured = harvest(job.lines, pixels)
-            replay(found, measured, pixels)
+            found, measured = harvest(job.lines, pixels, height=args.height)
+            replay(found, measured, pixels, height=args.height)
             merge(glyphs, found)
-        print(f"{len(glyphs)} arts, {len(jobs)} screen(s), {sum(len(j.lines) for j in jobs)} lines")
+        if args.alphabet:
+            args.alphabet.write_text(json.dumps(
+                {"alphabet": alphabet_to_dict(glyphs)}, indent=1) + "\n", encoding="utf-8")
+        print(f"{len(glyphs)} arts, {len(jobs)} screen(s), {sum(len(j.lines) for j in jobs)} lines"
+              + (f", alphabet {args.alphabet}" if args.alphabet else ""))
         return 0
+
+    if args.read:
+        glyphs = alphabet_from_dict(
+            json.loads(args.alphabet.read_text(encoding="utf-8")).get("alphabet"),
+            args.alphabet.name)
+        rom = args.rom.read_bytes()
+        rows = []
+        for job in jobs:
+            # A moved screen is read through its pointer words, exactly like
+            # ``apply`` writes it; a job without sites uses its measured offset.
+            sheet = _listed_target(rom, job.sheet_pointers, job.sheet,
+                                   kind="sheet", name=job.name)
+            mapping = _listed_target(rom, job.map_pointers, job.map,
+                                     kind="map", name=job.name)
+            pixels, _s, _m = decode_screen(rom, sheet, mapping)
+            read = transcribe(pixels, job.lines, glyphs, height=args.height,
+                              gap=job.gap, space=job.space)
+            for line, got in zip(job.lines, read, strict=True):
+                rows.append({"screen": job.name, "top": got.top,
+                             "expected": line.new_text, "read": got.text,
+                             "unknown": list(got.unknown),
+                             "ok": got.text == line.new_text and not got.unknown})
+                status = "ok" if rows[-1]["ok"] else "MISMATCH"
+                print(f"{job.name} {got.top}: {got.text!r} ({status})")
+        matched = sum(1 for row in rows if row["ok"])
+        data = {"ok": matched == len(rows), "lines": len(rows), "matched": matched,
+                "rows": rows}
+        if args.report:
+            args.report.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n",
+                                   encoding="utf-8")
+        print(json.dumps({key: data[key] for key in ("ok", "lines", "matched")}))
+        return 0 if data["ok"] else 1
     if not args.out_rom:
         parser.error("--out-rom is required unless --check is used")
     patched, reports = apply(args.rom.read_bytes(), jobs)
