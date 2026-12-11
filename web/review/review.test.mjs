@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  adoptState, exportPayload, paginate, readCards, segments, sliceSession, tally,
+  adoptState, exportPayload, paginate, readCards, readEmbedded, romLabel, segments,
+  sliceSession, tally, tallyShipped,
 } from "./review.js";
+import { buildStandalone, escapeForInlineScript } from "./build-standalone.mjs";
 
 const SHA = "a".repeat(64);
 const card = (id, target = "Hallo", source = "Hello") => ({ id, target, source, category: "Dialog" });
@@ -62,9 +64,22 @@ for (const broken of [
   { catalog_sha256: SHA, cards: [{ id: "a", target: "x" }] },
   { catalog_sha256: SHA, cards: [{ id: "", target: "x", source: "y" }] },
   { catalog_sha256: SHA, cards: [card("a"), card("a")] },
+  // A ROM block must be complete: a half-rendered origin is worse than none.
+  { catalog_sha256: SHA, cards: [], rom: { sha256: "xyz", size: 1 } },
+  { catalog_sha256: SHA, cards: [], rom: { sha256: "a".repeat(64), size: 0 } },
+  { catalog_sha256: SHA, cards: [], rom: { sha256: "a".repeat(64), size: 1.5 } },
 ]) {
   assert.throws(() => readCards(broken), Error);
 }
+
+// --- ROM provenance ---------------------------------------------------------
+const ROM = { name: "base.gba", sha256: "a".repeat(64), size: 32 * 1024 * 1024 };
+assert.deepEqual(readCards({ ...payload, rom: ROM }).rom, ROM);
+assert.equal(readCards(payload).rom, null);
+assert.equal(romLabel(ROM), "Quelle: base.gba · 32,0 MiB · SHA-256 aaaaaaaaaaaa…");
+assert.match(romLabel(null), /^Herkunft unbekannt/);
+assert.equal(romLabel({ ...ROM, name: "" }), "Quelle: ROM ohne Dateinamen · 32,0 MiB · "
+  + "SHA-256 aaaaaaaaaaaa…");
 
 // --- sliceSession -----------------------------------------------------------
 const cards = Array.from({ length: 23 }, (_, index) => card(`c${index}`));
@@ -80,6 +95,20 @@ const decisions = { a: "ok", b: "fix", c: "ok" };
 assert.deepEqual(tally(decisions, 120), { ok: 2, fix: 1, decided: 3, open: 117 });
 // Verdicts outside ok/fix are not counted as decided; the sheet already rejects them.
 assert.deepEqual(tally({ a: "maybe" }, 10), { ok: 0, fix: 0, decided: 0, open: 10 });
+
+// --- tallyShipped -----------------------------------------------------------
+// A `--limit` pack ships ten cards out of 12 780 entries; the bar must count
+// the shipped cards, so a full pass ends at 10/10 and not at 10/12780.
+const shipped = [card("s1"), card("s2"), card("s3")];
+assert.deepEqual(tallyShipped({ s1: "ok", s2: "fix" }, shipped),
+                 { ok: 1, fix: 1, decided: 2, open: 1 });
+// A verdict for an id outside this shipment is ignored here but stays in the export.
+assert.deepEqual(tallyShipped({ s1: "ok", gone: "ok" }, shipped),
+                 { ok: 1, fix: 0, decided: 1, open: 2 });
+assert.deepEqual(tallyShipped({}, []), { ok: 0, fix: 0, decided: 0, open: 0 });
+// Unknown verdict strings never count as decided.
+assert.deepEqual(tallyShipped({ s1: "maybe" }, shipped),
+                 { ok: 0, fix: 0, decided: 0, open: 3 });
 
 const exported = exportPayload({ sha: SHA, decisions, entries: 120,
                                 reviewer: "  Test ", comments: { b: "besser" } });
@@ -121,5 +150,60 @@ assert.ok(demo.cards.length >= 1);
 for (const item of demo.cards) {
   assert.ok(item.id.startsWith("demo."), `public demo card must be marked: ${item.id}`);
 }
+
+// --- standalone build -------------------------------------------------------
+const ANCHOR = '<script type="module" src="review.js"></script>';
+// The whole point: one file that opens from file://, so the payload must be in
+// the page and must run before the module that reads it.
+const embedded = readEmbedded({ ...JSON.parse(readFileSync(
+  new URL("./demo-cards.json", import.meta.url), "utf8")), demo: true });
+assert.equal(embedded.demo, true);
+assert.equal(embedded.cards.length, demo.cards.length);
+
+const page = buildStandalone({
+  html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
+  source: readFileSync(new URL("./review.js", import.meta.url), "utf8"),
+  payload: { catalog_sha256: SHA, cards: [card("c0")], entries: 1 },
+});
+assert.ok(!page.includes('src="review.js"'), "module src must be inlined");
+const dataAt = page.indexOf("__GLYPHWERK_CARDS__");
+const moduleAt = page.indexOf('type="module"');
+assert.ok(dataAt > 0 && moduleAt > dataAt, "payload script must come first");
+
+// A crafted value must not be able to close the script block.
+const evil = escapeForInlineScript(JSON.stringify({ t: "</script><b>x" }));
+assert.ok(!evil.includes("</script") && !evil.includes("<"));
+assert.throws(() => buildStandalone({ html: "<p>no tag</p>", source: "", payload: {} }),
+  /no longer contains|exactly once/);
+
+// Escape must survive a round trip and must also cover the two separators a
+// JSON string may carry verbatim.
+const tricky = { catalog_sha256: SHA, entries: 2, cards: [card("c0"), card("u")] };
+tricky.cards[1].target = "a\u2028b\u2029c </script> <b>";
+const trickyJson = JSON.stringify(tricky);
+const escaped = escapeForInlineScript(trickyJson);
+assert.deepEqual(JSON.parse(escaped), JSON.parse(trickyJson), "escape must not change the payload");
+assert.ok(!/\u2028|\u2029/.test(escaped), "line separators must be escaped");
+
+// The built page must carry the payload, not a fetch stub.
+const builtPage = buildStandalone({
+  html: readFileSync(new URL("./index.html", import.meta.url), "utf8"),
+  source: readFileSync(new URL("./review.js", import.meta.url), "utf8"),
+  payload: tricky,
+});
+const MARKER = "window.__GLYPHWERK_CARDS__=";
+const payloadText = builtPage.slice(builtPage.indexOf(MARKER) + MARKER.length);
+const payloadJson = payloadText.slice(0, payloadText.indexOf(";</script>"));
+assert.deepEqual(JSON.parse(payloadJson), tricky, "the page must embed the exact payload");
+
+// A page with two anchors would keep a fetching module behind the payload.
+assert.throws(() => buildStandalone({
+  html: `<p>${ANCHOR}${ANCHOR}</p>`, source: "", payload: {},
+}), /exactly once/);
+
+// readEmbedded must keep validating; a refactor that skipped readCards would
+// let a malformed payload reach the page.
+assert.throws(() => readEmbedded({ cards: "nope" }));
+assert.throws(() => readEmbedded({}));
 
 console.log("review.test.mjs: ok");

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Review workshop: a full demo round
+- The public demo payload carries twelve invented cards instead of four, one per shape the page tells apart: `\n`/`\l` line breaks, `\p` page break, `[left]`/`[right]` and `{#0001}` tags, `{POKEMON}` placeholders, battle lines and a self-wrapped sentence. A round is now visible without a cards payload.
+
 ### `bot live`: border connections
 - `read_live_map` now parses the header's `MapConnections` struct: direction, signed offset and destination map. FireRed, Emerald and CFRU share one layout (`s32` count, 12-byte entries, `SOUTH 1 ... EMERGE 6` per `pret/pokefirered`), so there is one reader and no layout flag; a wrong count, pointer or direction is reported instead of yielding plausible garbage. `to_world()` records the seams so a merged `World` can route across the border, and names seams it cannot cross (`dive`/`emerge`, missing destination rows) under the new `World.notes` field instead of `issues`. Measured on Pewter `3.2`: `D 12 -> 3.20`, `R 10 -> 3.21`.
 
@@ -75,6 +78,7 @@
 - `web/review/` is a static page for community review: ten cards, two verdicts (`Passt` / `Ändern`), no account, no download, no Python. Escapes and the game's line/page layout are shown side by side, the source is revealed on request, and a comment field opens on `Ändern`.
 - The page holds no game text. It fetches `cards.json` built by `l10n review-pack` from the private catalog, and falls back to invented `demo-cards.json` when that file is missing. Verdicts stay in `localStorage`; the export is the same `catalog_sha256` + `decisions` shape the apply step already validates.
 - Card order is a stable pseudo-random spread keyed by the catalog hash; `--skip` drops ids a previous export decided and `--limit` bounds the shipment.
+- `web/review/build-standalone.mjs` builds the whole page into one HTML file with the payload inlined, so it opens from `file://` with no server and no `fetch`. The hosted variant is unchanged; verdicts still live in `localStorage` and leave only through the export button.
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
 
 ### `gfx ribbon`: repaint a proportional baked ribbon
