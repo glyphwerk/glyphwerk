@@ -139,6 +139,39 @@ def test_sprite_tables_trainers_and_pokemon():
     assert (w, h) == (64, 64) and len(rgba) == 64 * 64 * 4
 
 
+def test_text_editing_without_control_codes():
+    from glyphwerk.desk import textedit
+    game = "Brechen wir mit unseren neuen\\nPokémon hier aus!\\pLos!"
+    plain = textedit.to_plain(game)
+    assert plain == "Brechen wir mit unseren neuen Pokémon hier aus!\n\nLos!"
+    long = textedit.layout("Wir brechen jetzt mit unseren neuen Pokémon hier aus, und zwar sofort, bevor die Wachen kommen!")
+    assert long.count("\\n") == 1 and long.count("\\l") >= 1 and "\\p" not in long
+    assert all(w <= textedit.BOX_PX for w in textedit.check(long)["zeilen"])
+    assert textedit.from_plain(plain, game) == game              # unchanged text keeps its own breaks
+    assert textedit.layout(plain).count("\\p") == 1
+    assert textedit.check("Hallo €")["nicht_darstellbar"] == ["€"]
+
+
+def test_text_placement_in_place_and_moved():
+    from glyphwerk.codec.pcs import encode
+    from glyphwerk.desk import textedit
+    rom = bytearray(b"\xff" * 0x4000)
+    old = encode("Hallo Welt", terminate=True)[0]
+    rom[0x100:0x100 + len(old)] = old
+    struct.pack_into("<I", rom, 0x200, P + 0x100)               # aligned pointer (table)
+    rom[0x301:0x303] = bytes([0x0F, 0x00])                        # loadword 0, <text> inside a script
+    struct.pack_into("<I", rom, 0x303, P + 0x100)
+    rom[0x2000:0x2010] = bytes(16)                                # not free
+    short = encode("Hi", terminate=True)[0]
+    parts = textedit.placement(bytes(rom), 0x100, 0x100 + len(old) - 1, short, [])
+    assert parts == [{"offset": 0x100, "bytes": short.hex(), "orig": bytes(rom[0x100:0x100 + len(short)]).hex()}]
+    longer = encode("Hallo du schöne weite Welt", terminate=True)[0]
+    parts = textedit.placement(bytes(rom), 0x100, 0x100 + len(old) - 1, longer, [])
+    new_at = parts[0]["offset"]
+    assert new_at >= 0x2000 and new_at % 4 == 0 and {p["offset"] for p in parts[1:]} == {0x200, 0x303}
+    assert all(p["bytes"] == struct.pack("<I", P + new_at).hex() for p in parts[1:])
+
+
 def test_flag_diff_skips_temporary_flags():
     old = bytes(trace.FLAGS_LEN)
     new = bytearray(old)

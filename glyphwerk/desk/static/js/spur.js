@@ -1,6 +1,7 @@
 // "Spur": while you play, the Studio shows which map you are on, which event you just triggered
 // and the text the game shows, each with a jump to the place where you edit it.
 import { api, h, clear, icon, emptyNote, go, num } from './core.js';
+import { openTextEditor } from './texteditor.js';
 
 const ART = {
   text: { label: 'Text', icon: 'text', cls: 'b-mint' },
@@ -34,7 +35,10 @@ function ortLine(o) {
 function card(e) {
   const a = ART[e.art] || ART.skript;
   const acts = [];
-  if (e.art === 'text') acts.push(h('button', { type: 'button', class: 'chip', onclick: () => go('texte', { q: e.adr.toLowerCase() }) }, icon('edit'), 'Text bearbeiten'));
+  if (e.art === 'text') {
+    acts.push(h('button', { type: 'button', class: 'chip chip-strong', onclick: () => openTextEditor({ adr: e.adr, szene: e.szene ?? null, bild: e.bild ?? null }) }, icon('edit'), 'Im Spiel bearbeiten'));
+    acts.push(h('button', { type: 'button', class: 'chip', onclick: () => go('texte', { q: e.adr.toLowerCase() }) }, icon('text'), 'In Texte'));
+  }
   const karte = e.art === 'karte' ? e.id : e.ort ? `${e.ort.group}.${e.ort.num}` : null;
   if (karte) acts.push(h('button', { type: 'button', class: 'chip', onclick: () => go('welt', { karte }) }, icon('map'), 'Karte öffnen'));
   const small = e.art === 'flag' || e.art === 'var';

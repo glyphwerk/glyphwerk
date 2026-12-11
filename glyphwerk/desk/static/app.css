@@ -551,6 +551,21 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .spur-item.spur-flag, .spur-item.spur-var { padding: 6px 10px; border-left-color: var(--tx3); }
 .spur-change { font-size: 12px; }
 
+.chip-strong { color: var(--mint); border-color: rgba(95, 227, 185, .35); background: var(--mint-12); }
+.chip-strong:hover { color: #a9efd8; border-color: var(--mint); }
+
+/* live text editor */
+.te { display: flex; flex-direction: column; gap: 10px; width: min(600px, 76vw); max-width: 100%; }
+.te-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.te-area { width: 100%; height: auto; min-height: 120px; padding: 10px 12px; font: 15px/1.55 var(--ui); resize: vertical; }
+.te-preview { display: flex; justify-content: flex-start; padding: 10px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); overflow-x: auto; }
+.te-preview canvas { image-rendering: pixelated; }
+.te-status { font-size: 12px; color: var(--mint); }
+.te-status.bad { color: var(--red); }
+.te-orig { font-size: 12px; color: var(--tx2); }
+.te-orig p { margin-top: 6px; white-space: pre-wrap; }
+.te-opts { display: flex; gap: 18px; flex-wrap: wrap; }
+
 /* flags */
 .flag-badges { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; margin: 8px 0; }
 .flag-badge {

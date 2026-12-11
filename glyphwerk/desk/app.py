@@ -20,8 +20,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from glyphwerk.codec.pcs import decode as pcs_decode
+from glyphwerk.codec.pcs import encode as pcs_encode
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, trace
+from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -44,6 +46,18 @@ def rgba_png(w: int, h: int, rgba: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
+def _release_a(emu, f0: int) -> None:
+    deadline = time.monotonic() + 2
+    while emu.frame_no < f0 + 8 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    emu.held_by_cheat &= ~1
+
+
+def _parts(e: dict) -> list[dict]:
+    """The byte changes of one edit: several for a moved text (new place plus every pointer), else one."""
+    return e.get("teile") or [{"offset": e["offset"], "bytes": e["bytes"], "orig": e["orig"]}]
 
 
 def new_file(folder: Path, stem: str, suffix: str) -> Path:
@@ -188,7 +202,7 @@ class Studio:
                 return {"aktiv": False, "hinweis": "Keine Kartentabelle in dieser ROM: " + w.get("reason", "")}
             starts = {t["adr"] for t in self.texts()}
             self.trace = trace.Trace(self.rom, w["maps"], w["places"], starts,
-                                     lambda adr: content.text_of(self.rom, adr)[0][:600], w.get("names"))
+                                     lambda adr: self.text_now(adr)[:600], w.get("names"))
         tr = self.trace
         if "spur" not in self.emu.frame_hooks:
             now = time.monotonic()
@@ -240,6 +254,8 @@ class Studio:
                 raise ApiError("Laden nicht gefunden")
             off, data = tables.shop_edit_bytes(shop, [int(v) for v in body["value"]])
             body["index"], field = shop["list"], "items"
+        elif table == "texts":
+            return self.edit_text(body)
         else:
             raise ApiError("unbekannte Tabelle")
         edits = [e for e in prof.edits() if not (e["table"] == table and e["index"] == body["index"] and e["field"] == field)]
@@ -250,6 +266,61 @@ class Studio:
         self._apply_edits()
         return {"ok": True, "edits": len(edits)}
 
+    def edit_text(self, body: dict) -> dict:
+        """A text in plain prose (``text``) or as game text (``raw``, expert mode), live in the running game."""
+        prof = self.need_profile()
+        adr = int(str(body["adr"]), 16)
+        t = next((x for x in self.texts() if x["adr"] == adr), None)
+        if t is None:
+            raise ApiError("an dieser Adresse beginnt kein bekannter Text")
+        game = body["raw"] if body.get("raw") is not None else textedit.from_plain(body["text"], self.text_now(adr))
+        chk = textedit.check(game)
+        if chk["nicht_darstellbar"]:
+            raise ApiError("Diese Zeichen kann die Spielschrift nicht: " + " ".join(chk["nicht_darstellbar"]))
+        raw = pcs_encode(game)[0] + b"\xff"
+        key = f"{adr:07X}"
+        others = [e for e in prof.edits() if not (e["table"] == "texts" and e["index"] == key)]
+        taken = [(p["offset"], p["offset"] + len(bytes.fromhex(p["bytes"]))) for e in others for p in _parts(e)]
+        try:
+            parts = textedit.placement(self.rom, adr, t["ende"], raw, taken)
+        except ValueError as exc:
+            raise ApiError(str(exc)) from exc
+        others.append({"table": "texts", "index": key, "field": "text", "value": game, "teile": parts,
+                       "offset": parts[0]["offset"], "bytes": parts[0]["bytes"], "orig": parts[0]["orig"],
+                       "umzug": len(parts) > 1, "zeit": time.strftime("%Y-%m-%d %H:%M")})
+        prof.set_edits(others)
+        self._apply_edits()
+        if self.trace is not None:
+            self.trace.text_starts.add(parts[0]["offset"])
+        return {"ok": True, "text": game, "pruefung": chk, "umzug": len(parts) > 1,
+                "adresse": f"{parts[0]['offset']:07X}", "edits": len(others)}
+
+    def replay(self, body: dict) -> dict:
+        """Back to just before a scene and press A once, so an edited text shows at once."""
+        emu, tr = self.emu, self.trace
+        nr = body.get("szene")
+        if tr is not None and nr is not None and int(nr) in tr.scenes:
+            with emu.lock:
+                emu._need().load_raw_state(tr.scenes[int(nr)])
+                emu._reapply_patches()
+        elif body.get("bild") is not None:
+            emu.rewind_to_frame(int(body["bild"]) - 2)
+        else:
+            raise ApiError("keine Szene zum Wiederholen")
+        emu.held_by_cheat |= 1  # A (bit 0) for a moment, as if the player talked again
+        threading.Thread(target=_release_a, args=(emu, emu.frame_no), daemon=True).start()
+        return {"ok": True}
+
+    def text_now(self, adr: int) -> str:
+        """The text as the running game has it (with live edits), else as in the ROM file."""
+        if self.emu.core is not None:
+            try:
+                raw = self.emu.read(0x08000000 + adr, 1200)
+                return pcs_decode(raw[: raw.find(b"\xff")] if b"\xff" in raw else raw)
+            except EmuError:
+                pass
+        return content.text_of(self.rom, adr)[0]
+
     def _apply_edits(self) -> None:
         if not self.profile or self.emu.core is None:
             return
@@ -257,8 +328,9 @@ class Studio:
             self.emu.unpatch_rom(name)
         for e in self.profile.edits():
             try:
-                self.emu.patch_rom(f"edit:{e['table']}:{e['index']}:{e['field']}", e["offset"], bytes.fromhex(e["bytes"]),
-                                   expect=bytes.fromhex(e["orig"]))
+                for k, p in enumerate(_parts(e)):
+                    self.emu.patch_rom(f"edit:{e['table']}:{e['index']}:{e['field']}:{k}", p["offset"], bytes.fromhex(p["bytes"]),
+                                       expect=bytes.fromhex(p["orig"]))
             except EmuError as exc:
                 self.emu.error = str(exc)
 
@@ -268,10 +340,11 @@ class Studio:
         data = bytearray(self.rom)
         n = 0
         for e in prof.edits():
-            o, b, orig = e["offset"], bytes.fromhex(e["bytes"]), bytes.fromhex(e["orig"])
-            if bytes(data[o:o + len(orig)]) != orig:
-                raise ApiError(f"Änderung {e['table']} {e['index']} passt nicht mehr zur ROM (Original geändert?)")
-            data[o:o + len(b)] = b
+            for p in _parts(e):
+                o, b, orig = p["offset"], bytes.fromhex(p["bytes"]), bytes.fromhex(p["orig"])
+                if bytes(data[o:o + len(orig)]) != orig:
+                    raise ApiError(f"Änderung {e['table']} {e['index']} passt nicht mehr zur ROM (Original geändert?)")
+                data[o:o + len(b)] = b
             n += 1
         out = new_file(prof.folder / "exporte", self.rom_path.stem + "_bearbeitet", ".gba")
         out.write_bytes(bytes(data))
@@ -780,6 +853,32 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ texts, trainers, graphics
     def _texts(self):
         return self.studio.texts()
+
+    def api_get_text_id(self, adr, q):
+        """One text for editing: as prose (no control codes) and as game text, with the line check."""
+        st = self.studio
+        a = int(adr, 16)
+        game = st.text_now(a)
+        prof = st.profile
+        edited = next((e for e in (prof.edits() if prof else []) if e["table"] == "texts" and e["index"] == f"{a:07X}"), None)
+        self._json({"adr": f"{a:07X}", "text": textedit.to_plain(game), "raw": game, "pruefung": textedit.check(game),
+                    "original": textedit.to_plain(content.text_of(st.rom, a)[0]), "bearbeitet": bool(edited),
+                    "profil": bool(prof)})
+
+    def api_post_text_vorschau(self, q):
+        b = self._body()
+        if b.get("raw") is not None:
+            game = b["raw"]
+        elif b.get("adr"):
+            game = textedit.from_plain(b.get("text", ""), self.studio.text_now(int(b["adr"], 16)))
+        else:
+            game = textedit.layout(b.get("text", ""))
+        self._json({"raw": game, "text": textedit.to_plain(game), "pruefung": textedit.check(game),
+                    "hex": pcs_encode(game)[0].hex() + "ff"})
+
+    def api_post_emu_replay(self, q):
+        """Back to just before a scene and press A once, so the edited text shows at once."""
+        self._json(self.studio.replay(self._body()))
 
     def api_get_spur(self, q):
         self._json(self.studio.live_trace())

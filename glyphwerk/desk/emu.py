@@ -282,6 +282,18 @@ class Emulator:
             self._reapply_patches()
             return s
 
+    def rewind_to_frame(self, frame: int) -> Snapshot:
+        """Go back to the newest rewind point taken before ``frame`` (to replay a scene)."""
+        with self.lock:
+            older = [s for s in self.rewind if s.frame < frame]
+            if not older:
+                raise EmuError("so weit reicht das Zurückspulen nicht")
+            s = older[-1]
+            self._need().load_raw_state(s.state)
+            del self.rewind[self.rewind.index(s) + 1:]
+            self._reapply_patches()
+            return s
+
     def export_state(self, sid: int) -> bytes:
         for s in self.snapshots:
             if s.id == sid:

@@ -1,5 +1,6 @@
 // Texte: search all pointed-at texts, page through them, preview each 1:1 in the game's own font.
 import { api, h, $, clear, icon, toast, fail, state, on, num, seg, emptyNote, loading, go, baseName } from './core.js';
+import { openTextEditor } from './texteditor.js';
 
 const N = 100, BOX_W = 240, BOX_H = 48, MAXW = 213, OKW = 200;
 const FC_ARGS = { 0x01: 1, 0x02: 1, 0x03: 1, 0x05: 1, 0x06: 1, 0x08: 1, 0x0C: 1, 0x0D: 1, 0x0E: 1, 0x11: 1, 0x12: 1, 0x13: 1, 0x14: 1, 0x04: 3, 0x0B: 2, 0x10: 2 };
@@ -57,8 +58,8 @@ async function loadFont() {
     im.src = 'data:image/png;base64,' + f.png;
     await im.decode();
     font = { img: im, widths: f.widths };
-    for (const c of list.querySelectorAll('canvas.tb')) paint(c);
-  } catch (e) { fontErr = e.message; for (const c of list.querySelectorAll('canvas.tb')) paint(c); }
+    for (const c of list ? list.querySelectorAll('canvas.tb') : []) paint(c);
+  } catch (e) { fontErr = e.message; for (const c of list ? list.querySelectorAll('canvas.tb') : []) paint(c); }
 }
 
 async function load() {
@@ -94,7 +95,8 @@ function render(d) {
         h('span', { class: 'mono text-adr' }, r.adr),
         h('span', { class: 'muted tnum' }, r.zeiger === 1 ? '1 Zeiger' : `${num(r.zeiger)} Zeiger`),
         flags.boxes ? h('span', { class: 'muted tnum' }, flags.boxes === 1 ? '1 Box' : `${flags.boxes} Boxen`) : null,
-        flags.over ? h('span', { class: 'badge b-red' }, 'zu breit') : flags.tight ? h('span', { class: 'badge b-amber' }, 'knapp') : null),
+        flags.over ? h('span', { class: 'badge b-red' }, 'zu breit') : flags.tight ? h('span', { class: 'badge b-amber' }, 'knapp') : null,
+        h('button', { type: 'button', class: 'chip', onclick: () => openTextEditor({ adr: r.adr, onDone: () => load() }) }, icon('edit'), 'Bearbeiten')),
       h('div', { class: 'text-preview' }, c),
       h('div', { class: 'text-strings' },
         h('p', { class: 'mono text-cur' }, r.text),
@@ -109,6 +111,16 @@ function render(d) {
       h('button', { type: 'button', class: 'btn btn-sm', disabled: page >= pages, onclick: () => goPage(page + 1) }, 'Weiter ›'));
   }
   root.querySelector('.text-scroll').scrollTop = 0;
+}
+
+/** A canvas that shows game text bytes (hex) as the game draws them; used by the live text editor too. */
+export function gameBox(rawHex) {
+  const c = h('canvas', { class: 'tb', 'aria-label': 'Vorschau in Spielschrift' });
+  c._raw = rawHex;
+  paint(c);
+  if (!font && !fontErr) { fontReady = loadFont(); }
+  fontReady.then(() => paint(c));
+  return c;
 }
 
 /* ------------------------------------------------------------------ layout like the game */

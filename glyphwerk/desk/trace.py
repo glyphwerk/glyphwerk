@@ -123,6 +123,9 @@ class Trace:
         self._vars: bytes | None = None
         self._script_frame = -10**9
         self._noisy: set = set()
+        self._idle: bytes | None = None
+        self._scene: int | None = None
+        self.scenes: dict[int, bytes] = {}  # number of a script event -> state taken just before it
         self.text_starts = text_starts
         self.decode_text = decode_text
         self.keys = {(m.layout + ROM, m.events + ROM if m.events >= 0 else 0, m.scripts + ROM if m.scripts >= 0 else 0): m
@@ -164,6 +167,10 @@ class Trace:
     def hook(self, emu) -> None:
         self.frame += 1
         rl = len(self.rom)
+        core = getattr(emu, "core", None)
+        if core is not None and self.frame % 8 == 0 and not any(self.last_ptr.values()):
+            # a state from just before any scene, so "replay" can start the conversation again
+            self._idle = bytes(core.save_raw_state())
         for a in self.ctx:
             b = emu.read(a, CTX_SIZE)
             mode = b[1]
@@ -171,6 +178,12 @@ class Trace:
             if mode and _rom_ptr(sp, rl):
                 prev = self.last_ptr.get(a, 0)
                 if not prev:  # a script just started
+                    self.last_text = 0  # the same message may show again (replay, talking twice)
+                    self._scene = self.seq
+                    if self._idle is not None:
+                        self.scenes[self.seq] = self._idle
+                        for old in sorted(self.scenes)[:-30]:
+                            del self.scenes[old]
                     self._event("skript", sp - ROM, emu=emu)
                 self.last_ptr[a] = sp
             else:
@@ -322,6 +335,8 @@ class Trace:
 
     def _event(self, kind: str, adr: int, karte=None, emu=None, extra: dict | None = None) -> None:
         e = {"nr": self.seq, "frame": self.frame, "art": kind, "adr": f"{adr:07X}"}
+        if emu is not None and hasattr(emu, "frame_no"):
+            e["bild"] = emu.frame_no  # emulator frame: "replay the scene" rewinds to just before it
         pos = self._pos(emu) if emu is not None else None
         if kind == "karte":
             e.update(karte=karte.label, id=f"{karte.group}.{karte.num}")
@@ -340,6 +355,8 @@ class Trace:
             e["ort"] = self.cur_ort if running and self.cur_ort else self.attribute(-1, adr, pos=pos)
         if pos:
             e["pos"] = pos
+        if kind in ("skript", "text") and self._scene in self.scenes:
+            e["szene"] = self._scene  # replay from just before this scene
         with self.lock:
             self.seq += 1
             self.history.appendleft(e)
