@@ -92,13 +92,16 @@ Then `gfx import` as above. A caption change becomes three commands, with no dra
 
 ```
 glyphwerk gfx inventory --rom game.gba --window 256:32768 --out inventory.json
+
+# the same report plus every stream as an "assets" list (needed for ranking)
+glyphwerk gfx inventory --rom game.gba --assets --out inventory.json
 ```
 
 It scans every 4-byte aligned word, keeps the targets that validate as a GBA BIOS type-0x10 LZ77 stream, counts the pointer sites per stream and skips words inside a compressed payload (they are pixels, not pointers, even when they look like one).
 
 `--window MIN:MAX` takes the size range a renderer or OCR pass actually covered and reports the gap: how many streams fell outside it, and how many of those are at least `--min-tiles` 8x8 tiles large - the ones that could hold a word.
 
-The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report.
+The report holds offsets, sizes and pointer counts only, never ROM bytes or pixels, so it can be published next to a progress report. It keeps the ten busiest streams under `top_by_pointer_sites`; `--assets` adds the full list under `assets` (one row per stream, sorted by offset). `gfx on-screen --inventory` needs that list and refuses a summary-only file: ranking ten rows while claiming to screen the whole ROM would be a false proof.
 
 ```
 {"referenced_lz77_assets": 10010, "pointer_sites": 12397,
@@ -120,7 +123,7 @@ those without a script per label.
  "jobs": [{
    "name": "title_start", "sheet": "0xEAE0B4", "tiles": [21,22,23,24,25,26,53,54,55,56,57,58],
    "cols": 12, "source_sha256": "<sha256 of those tiles>", "pointers": ["0x78AB0"],
-   "background": 6, "clear_rows": [0,7], "keep_rows": [1,7],
+   "background": 6, "clear_rows": [0,8], "keep_rows": [1,7],
    "text": "PRESS START", "new_text": "DRÜCKE START",
    "glyphs": {"D": ["######.","##...##","##...##","##...##","######."],
               "Ü": [".#...#.",".......","##...##","##...##","##...##","##...##",".#####."]}}]}
@@ -139,11 +142,15 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
   German needs but English never had. A strip with an outline or shadow row
   cannot be split into glyph runs, so it passes `font`
   (`{"top","height","shades","space","start"}`) plus every glyph instead.
-- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted;
+- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted, `[start, end)` with an exclusive end (so `[0,8]` is all eight tile rows);
   `keep_rows` protects a border that runs through the text band. Defaults are
   the measured text box, so a frame outside the band is never touched.
   `align: "center"` centres the line in `clear_cols` instead of starting at
-  `start`. `clear: "ink"` repaints only pixels of the old letterforms (the
+  `start`; a line that cannot fit the clear range is refused instead of being
+  cut off silently. `proportional: true` measures a line whose gaps mix letter
+  and word spacing (`insets` says how far a cell starts left of its ink), and
+  `monospace: true` fits one pitch per letter; neither combines with a
+  hand-written `font`. `clear: "ink"` repaints only pixels of the old letterforms (the
   font's shades plus every index found in the measured old art, so a fixed
   highlight index cannot survive as a ghost), which
   keeps a plaque's rounded corners and any scenery colour inside the box while
@@ -212,6 +219,82 @@ rewritten; an aligned word outside the list that still points at the old block
 fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
+## 6. On screen: prove that a sheet was really loaded
+
+"Inventory" says a stream exists; it cannot say that a player ever saw it. `gfx on-screen` compares a decoded sheet with the tiles of a RAM dump (`mgba_vramdump` writes `<prefix>_VRAM.bin`):
+
+```
+# rank every referenced stream by how many of its tiles are in VRAM
+glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
+    --inventory inventory.json --top 10 --report onscreen.json
+
+# gate one sheet: at least this share of its non-flat tiles must be present
+glyphwerk gfx on-screen --rom game.gba --vram state_VRAM.bin \
+    --sheet 0x8F034 --pointer --min-ratio 0.9
+```
+
+Only *useful* tiles count: blank tiles and single flat colours are on every screen and prove nothing. A single matching tile is still no proof — one-sheet mode needs two matches unless `--min-hits 1` is passed on purpose. `--tile-size 64` compares 8bpp tiles instead of the default 32-byte 4bpp ones. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` belong to `--sheet`; without it they are refused instead of silently ignored. Tiles are compared aligned to their natural 32-byte (4bpp) or 64-byte (8bpp) size, so a byte-shifted copy is not mistaken for the tile.
+
+`--sheet` takes the payload offset. Label jobs name the pointer *site*, and relocation rewrites the word there, so `--pointer` reads that site and follows the live pointer to wherever the sheet ended up. The box label is the case that forced this: site `0x8F034` pointed at `0xE9C438` in the base ROM and at `0x386D48` after the graphics pass - the tile match is 126 of 126 useful tiles either way.
+
+`--sheet-bytes N` reads the offset as uncompressed tiles, which the few raw sheets (the credits strip is one) need - they have no LZ77 header. A broken stream is skipped instead of aborting the ranking, because one bad pointer must not hide the real match.
+
+The report names offsets, hit counts and ratios only - no pixels, so it can be attached to a public progress report. A high count is the machine-checked half of "this label may enter the manifest"; the other half is a 1:1 render of the loaded sheet, read by OCR.
+
+`--png DIR` writes one preview per job, so a screen can be looked at without
+an emulator: `--check` says "the alphabet exists", the PNG says "this is what
+the input ROM shows". That is the ROM the run reads, so with `--out-rom` the
+preview shows the state *before* the run, never the patch. The palette is a
+grey ramp (index 0 white, higher indices darker), not the game's colours; the
+pixels are the decoded palette indices, and the listed pointers are checked
+first, so a build that moved a sheet is refused instead of previewed under the
+old name.
+
+The job name is used as a file name: an empty name, `.`/`..`, a path separator,
+a null byte or surrounding spaces are refused, and so is a name that repeats
+another job's (case-insensitively, since macOS and Windows would write the same
+file). A job file therefore cannot choose where the preview lands.
+
+`examples/screen_preview_demo/run_demo.py` is the smallest runnable proof: it draws block letters into a synthetic screen, writes the job and gets `demo.png` back, without a game ROM.
+
+`--png` alone does not enforce a job's pinned image hash, on purpose: a translated or
+rebuilt screen *is* a different image, and the preview exists to look at that
+one. `--check` still enforces the pin before it harvests. Because the preview
+shows the input ROM as measured, `--png` and `--read` (which follows the
+pointers of a built ROM) are refused in one call.
+
+Reading a shipped screen back is the same measurement run backwards:
+`--check --alphabet LETTERS.json` saves the harvested art, and
+`--read --alphabet LETTERS.json --report READ.json` transcribes every line band
+of the built ROM and compares it to the job's `new_text`. A run that matches no
+saved letter becomes `?` and its x position is reported in `unknown`, and the
+command exits 1 - a build with a wrong or clipped glyph is named instead of
+being read as "close enough". The alphabet is plain JSON (one width per art,
+`.` and `.final` kept apart because the sentence period is wider than an
+ellipsis dot); `--height` sets the band rows, 16 by default and 20 for the
+ending screen's larger face.
+
+One asymmetry is part of the format, not of the reader: the game clips the drop
+shadow of a line's **last** letter, so that run is one shadow column short of the
+same letter mid-line. `harvest`, `replay` and `transcribe` accept a difference in
+that single column for the terminal run only - and `harvest` keeps the fuller art,
+whatever order the lines were measured in. A shadow that differs in the middle of
+a line still fails by name. On the English Radical Red build the six Link screens
+measure 19 lines into 41 letter arts without a special case; the same alphabet
+reads the German build back as 19 of 19 lines.
+
+`--height` is the band a line occupies. Without it a 12-row line picks up the
+ascenders of the line 16 rows below, and a 20-row title font does not fit.
+
+`--scan` needs no job file: it walks the ROM for adjacent words that point at an
+LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block
+holds, and prints the records as JSON. A sheet without its tilemap renders as a
+scrambled grid and never reads as text, so the pair is the unit that is worth
+looking for. `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` finds 18 screens in
+the Radical Red build, 7 of which draw text; a pointer inventory of the same ROM
+reports 0 readable text sheets, because it never pairs a sheet with its map.
+The same 7 are the only screens whose sheet carries a whole letterform family,
+which is the independent second check (see the CHANGELOG entry).
 
 ### Measure a baked line before translating it
 
