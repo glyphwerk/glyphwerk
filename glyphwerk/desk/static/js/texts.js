@@ -1,6 +1,7 @@
 // Texte: search all pointed-at texts, page through them, preview each 1:1 in the game's own font.
 import { api, h, $, clear, icon, toast, fail, state, on, num, seg, emptyNote, loading, go, baseName } from './core.js';
 import { openTextEditor } from './texteditor.js';
+import { openAgentExchange } from './agent-exchange.js';
 
 const N = 100, BOX_W = 240, BOX_H = 48, MAXW = 213, OKW = 200;
 const FC_ARGS = { 0x01: 1, 0x02: 1, 0x03: 1, 0x05: 1, 0x06: 1, 0x08: 1, 0x0C: 1, 0x0D: 1, 0x0E: 1, 0x11: 1, 0x12: 1, 0x13: 1, 0x14: 1, 0x04: 3, 0x0B: 2, 0x10: 2 };
@@ -21,6 +22,7 @@ export function mount(el) {
       h('form', { class: 'text-search', onsubmit: (ev) => { ev.preventDefault(); go('texte', input.value.trim() ? { q: input.value.trim() } : null); } }, input,
         h('button', { type: 'submit', class: 'btn btn-primary' }, icon('search'), 'Suchen')),
       h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn', onclick: () => openAgentExchange(load, gameBox) }, 'Textaustausch'),
       h('label', { class: 'inline-label' }, 'Vergleich', compareSel),
       h('span', { class: 'inline-label' }, 'Vorschau', seg([{ value: 1, label: '1×' }, { value: 2, label: '2×' }], scale, (v) => { scale = v; localStorage.setItem('gw.textScale', v); for (const c of root.querySelectorAll('canvas.tb')) sizeCanvas(c); }, 'Vorschaugröße'))),
     h('div', { class: 'text-legend' }, meta, h('span', { class: 'spacer' }),

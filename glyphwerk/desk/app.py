@@ -22,8 +22,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from glyphwerk.codec.pcs import decode as pcs_decode
 from glyphwerk.codec.pcs import encode as pcs_encode
+from glyphwerk.desk import agent_exchange, content, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk import cheats as cheatmod
-from glyphwerk.desk import content, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
 
@@ -77,6 +77,7 @@ class Studio:
         self.runner = cheatmod.Runner(self.emu)
         self.search = cheatmod.RamSearch()
         self.lanes = LanePool()
+        self.agent_proposals = agent_exchange.Proposals()
         self.rom: bytes = b""
         self.rom_path: Path | None = None
         self.identity: dict = {}
@@ -404,6 +405,30 @@ def native_dialog(kind: str, start: str = "") -> str:
 
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
+    agent_key = None
+
+    def agent_route(self, method, name, q):
+        routes = {
+            ("GET", "texts"): lambda: self.api_get_agent_texts(q),
+            ("GET", "text"): lambda: self.api_get_agent_text(q),
+            ("POST", "preview"): lambda: self.api_post_agent_preview(q),
+            ("POST", "propose"): lambda: self.api_post_agent_propose(q),
+            ("POST", "import"): lambda: self.api_post_agent_import(q),
+            ("GET", "trainers"): lambda: self.api_get_trainers({k: q[k] for k in ("q", "ab", "n") if k in q} | {"paged": True}),
+            ("GET", "items"): lambda: self.api_get_agent_items(q),
+            ("GET", "maps"): lambda: self.api_get_maps(q),
+            ("GET", "map"): lambda: self.api_get_maps_id(q["id"], {}),
+            ("GET", "trace"): lambda: self.api_get_agent_trace(q),
+            ("GET", "flags"): lambda: self.api_get_flags(q),
+            ("GET", "saves"): lambda: self.api_get_agent_saves(q),
+            ("GET", "screenshot"): lambda: self.api_get_emu_screenshot(q),
+            ("GET", "export"): lambda: self.api_get_agent_export(q),
+        }
+        route = routes.get((method, name))
+        if route is None:
+            raise ApiError("Dieser Pfad steht Agenten nicht zur Verfügung.", 403)
+        route()
+
     studio: Studio
     sitzung: str
     protocol_version = "HTTP/1.1"
@@ -463,6 +488,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path, q = url.path, {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
+            agent = self.headers.get("X-Glyphwerk-Agent")
+            if agent is not None:
+                if (not self.agent_key or not secrets.compare_digest(agent.encode(), self.agent_key.encode())
+                        or not path.startswith("/api/agent/")):
+                    raise ApiError("Agenten-Zugriff verweigert.", 403)
+                return self.agent_route(method, path.removeprefix("/api/agent/"), q)
             if method == "GET" and not path.startswith("/api/"):
                 return self._static(path)
             if self.headers.get("X-Glyphwerk-Token") != self.sitzung and q.get("t") != self.sitzung:
@@ -833,7 +864,9 @@ class Handler(BaseHTTPRequestHandler):
                         map_scripts=[f"{s:07X}" for s in m.map_scripts]))
 
     def api_post_edit(self, q):
-        self._json(self.studio.edit(self._body()))
+        with self.studio.lock:
+            data = self.studio.edit(self._body())
+        self._json(data)
 
     def api_get_edits(self, q):
         self._json({"edits": self.studio.profile.edits() if self.studio.profile else []})
@@ -866,6 +899,110 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"adr": f"{a:07X}", "text": textedit.to_plain(game), "raw": game, "pruefung": textedit.check(game),
                     "original": textedit.to_plain(content.text_of(st.rom, a)[0]), "bearbeitet": bool(edited),
                     "profil": bool(prof)})
+
+    def api_get_agent_text(self, q):
+        st = self.studio
+        token = q.get("address", "")
+        if not agent_exchange.ADDRESS.fullmatch(token):
+            raise ApiError("Ungültige Adresse")
+        address = int(token, 16)
+        with st.lock:
+            entry = next((row for row in st.texts() if row["adr"] == address), None)
+            if entry is None:
+                raise ApiError("Text unbekannt", 404)
+            raw = agent_exchange.current(st, address, entry, agent_exchange.edits_by_address(st))
+            self._json({"address": f"{address:07X}", "text": agent_exchange.plain(raw), "raw": raw,
+                        "before_sha256": agent_exchange.digest(raw), "check": textedit.check(raw)})
+
+    def api_get_agent_texts(self, q):
+        st = self.studio
+        start = max(0, int(q.get("ab", 0)))
+        count = max(1, min(100, int(q.get("n", 25))))
+        needle = q.get("q", "").casefold()
+        with st.lock:
+            edits = agent_exchange.edits_by_address(st)
+            rows, hits = [], 0
+            for entry in st.texts():
+                address = entry["adr"]
+                label = f"{address:07X}"
+                raw = agent_exchange.current(st, address, entry, edits)
+                readable = agent_exchange.plain(raw)
+                if needle not in readable.casefold() and needle != label.casefold():
+                    continue
+                hits += 1
+                if hits > start and len(rows) < count:
+                    rows.append({"address": label, "text": readable, "before_sha256": agent_exchange.digest(raw)})
+        self._json({"hits": hits, "rows": rows})
+
+    def api_post_agent_preview(self, q):
+        body = self._body()
+        token, text = body.get("adr", ""), body.get("text", "")
+        if not isinstance(text, str) or len(text) > 4000:
+            raise ApiError("Text muss aus höchstens 4.000 Zeichen bestehen")
+        if token:
+            if not isinstance(token, str) or not agent_exchange.ADDRESS.fullmatch(token):
+                raise ApiError("Ungültige Adresse")
+            st = self.studio
+            address = int(token, 16)
+            with st.lock:
+                entry = next((row for row in st.texts() if row["adr"] == address), None)
+                if entry is None:
+                    raise ApiError("Text unbekannt", 404)
+                before = agent_exchange.current(st, address, entry, agent_exchange.edits_by_address(st))
+            game = textedit.from_plain(text, before)
+            keeps_controls = agent_exchange.protected(pcs_encode(game)[0]) == agent_exchange.protected(pcs_encode(before)[0])
+        else:
+            game, keeps_controls = textedit.layout(text), None
+        self._json({"raw": game, "text": agent_exchange.plain(game), "pruefung": textedit.check(game),
+                    "controls_preserved": keeps_controls, "hex": pcs_encode(game)[0].hex() + "ff"})
+
+    def api_get_agent_items(self, q):
+        rows = self.studio.items()["rows"]
+        start = max(0, int(q.get("offset", 0)))
+        count = max(1, min(100, int(q.get("limit", 25))))
+        self._json({"rows": rows[start:start + count], "total": len(rows)})
+
+    def api_get_agent_trace(self, q):
+        st = self.studio
+        with st.lock:
+            active = st.trace is not None and "spur" in st.emu.frame_hooks
+            self._json(st.trace.state(st.emu) if active else {"aktiv": False})
+
+    def api_get_agent_saves(self, q):
+        st = self.studio
+        profile = st.need_profile()
+        rows = []
+        for folder in profile.data.get("spielstand_ordner", []):
+            if Path(folder).is_dir():
+                for row in saves.scan(folder, st.emu.session.crc32 or None):
+                    rows.append({k: row[k] for k in ("name", "kind", "fits", "size")})
+        self._json({"rows": rows[:100], "total": len(rows)})
+
+    def api_get_agent_export(self, q):
+        with self.studio.lock:
+            data = agent_exchange.export_zip(self.studio)
+        self._send(200, data, "application/zip", {"Content-Disposition": 'attachment; filename="glyphwerk-texts.zip"'})
+
+    def api_post_agent_propose(self, q):
+        with self.studio.lock:
+            self._json({"pending": self.studio.agent_proposals.stage(self.studio, [self._body()])}, 202)
+
+    def api_post_agent_import(self, q):
+        pin, rows = agent_exchange.import_zip(self._raw_body())
+        with self.studio.lock:
+            self._json({"pending": self.studio.agent_proposals.stage(self.studio, rows, pin)}, 202)
+
+    def api_get_agent_review(self, q):
+        with self.studio.lock:
+            self._json({"pending": list(self.studio.agent_proposals.pending.values())})
+
+    def api_post_agent_decide(self, q):
+        b = self._body()
+        if type(b.get("approve")) is not bool:
+            raise ApiError("Explizite Entscheidung fehlt")
+        with self.studio.lock:
+            self.studio.agent_proposals.decide(self.studio, b["id"], b["approve"])
+        self._json({"ok": True})
 
     def api_post_text_vorschau(self, q):
         b = self._body()
@@ -985,7 +1122,15 @@ class Handler(BaseHTTPRequestHandler):
             for r in rows:
                 r["orte"] = places.get(r["id"], [])
             st.cache["trainers"] = {"table": {k: v for k, v in t.items() if k != "classes"}, "rows": rows}
-        self._json(st.cache["trainers"])
+        if q.get("paged"):
+            start = max(0, int(q.get("ab", 0)))
+            count = max(1, min(100, int(q.get("n", 25))))
+            needle = q.get("q", "").casefold()
+            rows = [r for r in st.cache["trainers"]["rows"]
+                    if not needle or needle in str(r.get("name", "")).casefold() or needle == str(r["id"])]
+            self._json({"rows": rows[start:start + count], "total": len(rows)})
+        else:
+            self._json(st.cache["trainers"])
 
     def _pics(self, kind: str) -> dict:
         st = self.studio
@@ -1133,13 +1278,22 @@ def open_window(url: str) -> subprocess.Popen | None:
                              "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"])
 
 
-def serve(rom: str | None = None, port: int = 0, window: bool = True, save: str | None = None) -> None:
+def serve(rom: str | None = None, port: int = 0, window: bool = True, save: str | None = None,
+          *, agent_api: bool = False) -> None:
     studio = Studio()
     sitzung = secrets.token_urlsafe(24)
-    handler = type("H", (Handler,), {"studio": studio, "sitzung": sitzung})
+    key = secrets.token_urlsafe(32) if agent_api else None
+    handler = type("H", (Handler,), {"studio": studio, "sitzung": sitzung, "agent_key": key})
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     httpd.daemon_threads = True
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    if key:
+        connection = hackprofile.home() / "desk" / "agent.json"
+        connection.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        pending = connection.with_name(f"agent-{secrets.token_hex(8)}.tmp")
+        with os.fdopen(os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as file:
+            json.dump({"port": httpd.server_address[1], "key": key}, file)
+        pending.replace(connection)
     if not rom:  # pick up where the last session ended
         last = recent().get("roms") or []
         rom = next((r for r in last if Path(r).is_file()), None)
@@ -1172,8 +1326,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--save")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--no-window", action="store_true")
+    ap.add_argument("--agent-api", action="store_true", help="Lokale, eingeschränkte Agentenschnittstelle aktivieren")
     a = ap.parse_args(argv)
-    serve(a.rom, a.port, not a.no_window, a.save)
+    serve(a.rom, a.port, not a.no_window, a.save, agent_api=a.agent_api)
     return 0
 
 

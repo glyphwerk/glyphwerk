@@ -33,6 +33,7 @@ dev = ["pytest>=8.0.0", "ruff>=0.6.0", "capstone>=5.0.0"]
 
 [project.scripts]
 glyphwerk = "glyphwerk.cli:main"
+glyphwerk-mcp = "glyphwerk.desk.mcp:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
