@@ -348,12 +348,21 @@ class Trace:
     def state(self, emu) -> dict:
         m = self.last_map
         pos = self._pos(emu)
+        game_id = None
+        try:  # the map number the game itself uses (differs from ours for maps outside the master table)
+            p = save_block1(emu)
+            if p:
+                g, n = emu.read(p + 4, 2)
+                game_id = f"{g}.{n}"
+        except Exception:
+            game_id = None
         running = [{"ctx": f"{a:08X}", "adr": f"{v - ROM:07X}",
                     "ort": self.attribute(v - ROM, pos=pos)}
                    for a, v in self.last_ptr.items() if v]
         with self.lock:
             hist = list(self.history)
         return {"aktiv": True, "hinweis": self.note, "kontexte": [f"{a:08X}" for a in self.ctx],
-                "karte": {"label": m.label, "id": f"{m.group}.{m.num}", "breite": m.width, "hoehe": m.height}
+                "karte": {"label": m.label, "id": f"{m.group}.{m.num}", "breite": m.width, "hoehe": m.height,
+                          "im_spiel": game_id}
                 if m is not None else None,
                 "pos": pos, "laeuft": running, "verlauf": hist, "seq": self.seq}

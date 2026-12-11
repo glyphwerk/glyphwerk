@@ -83,7 +83,8 @@ export const Spur = {
       icon('map'),
       h('div', null,
         h('strong', null, k ? k.label : 'Karte unbekannt'),
-        h('p', { class: 'quiet mono tnum' }, d.pos ? `x ${d.pos.x} · y ${d.pos.y}` : '')),
+        h('p', { class: 'quiet mono tnum' }, [d.pos ? `x ${d.pos.x} · y ${d.pos.y}` : '',
+          k && k.im_spiel && k.im_spiel !== k.id ? `im Spiel ${k.im_spiel}` : ''].filter(Boolean).join(' · '))),
       h('span', { class: 'spacer' }),
       k ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => go('welt', { karte: k.id }) }, 'In Welt öffnen') : null));
     if (d.laeuft && d.laeuft.length) {

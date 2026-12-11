@@ -59,7 +59,8 @@ function renderList() {
         type: 'button', class: 'list-row' + (current === id ? ' active' : ''), 'data-id': id,
         style: { display: 'flex', width: '100%', justifyContent: 'space-between', padding: '5px 12px', background: current === id ? 'var(--sel, #1f2a2a)' : 'transparent', border: '0', color: 'inherit', cursor: 'pointer', textAlign: 'left' },
         onclick: () => openMap(id),
-      }, h('span', { class: 'mono' }, id), h('span', { class: 'muted small tnum' }, `${m.width}×${m.height} · ${m.objects} Fig.`)));
+      }, h('span', { class: 'mono' }, id, m.extra ? h('span', { class: 'badge b-grey', style: { marginLeft: '6px' }, title: 'Aus einer Gruppentabelle, die die Haupttabelle nicht nennt. Die Nummer vergibt das Studio; das Spiel nutzt eine eigene.' }, 'Zusatz') : null),
+        h('span', { class: 'muted small tnum' }, `${m.width}×${m.height} · ${m.objects} Fig.`)));
     }
   }
 }
@@ -104,6 +105,7 @@ async function openMap(id) {
   clear(detail).append(
     h('div', { class: 'detail-title' }, h('div', { class: 'label' }, `Karte ${id} · Kopf ${m.header}`), h('h2', null, m.name || 'ohne Ortsnamen')),
     h('p', { class: 'muted small' }, `${m.width} × ${m.height} Felder · Ort-ID ${m.mapsec} · Musik ${m.music} · ${m.map_scripts.length} Kartenskripte`),
+    m.extra ? h('p', { class: 'muted small' }, 'Zusatzkarte: Die Haupttabelle nennt sie nicht. Die Nummer vergibt das Studio; welche Nummer das Spiel nutzt, zeigt die Spur beim Spielen.') : null,
     cv, tip, legend,
     h('h3', { class: 'block-head' }, `Figuren (${m.objects_list.length})`),
     table(['Nr.', 'Grafik', 'Stelle', 'Trainer', 'Skript', 'Flag'], m.objects_list.map((o) => h('tr', null,

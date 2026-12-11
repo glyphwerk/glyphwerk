@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - exercised by the pure-Python test
 ROM = 0x08000000
 HOLES = {0, 0xFFFFFFFF, 0xF7F7F7F7}  # removed maps in a group table
 MAPSEC_BASE = 0x58  # FireRed: location ids of Kanto start here; the names table is indexed from it
+EXTRA_GROUP = 100   # maps from group tables that the master table does not list get group numbers from here
 
 
 def _words(rom: bytes):
@@ -69,13 +70,14 @@ class MapInfo:
     coords: list[dict] = field(default_factory=list)
     signs: list[dict] = field(default_factory=list)
     map_scripts: list[int] = field(default_factory=list)
+    extra: bool = False  # from a group table the master table does not list (number is ours, not the game's)
 
     @property
     def label(self) -> str:
         return f"{self.name or 'Karte'} ({self.group}.{self.num})"
 
     def short(self) -> dict:
-        return {"group": self.group, "num": self.num, "name": self.name, "label": self.label,
+        return {"group": self.group, "num": self.num, "name": self.name, "label": self.label, "extra": self.extra,
                 "header": f"{self.header:07X}", "width": self.width, "height": self.height,
                 "mapsec": self.mapsec, "music": self.music, "objects": len(self.objects),
                 "warps": len(self.warps), "coords": len(self.coords), "signs": len(self.signs)}
@@ -124,7 +126,25 @@ def _groups(a, pt_hdr, n: int, start: int, count: int, tgt) -> dict:
                 last = k + 1
             k += 1
         sizes.append(last)
-    return {"ok": True, "offset": start * 4, "groups": groups, "sizes": sizes}
+    # Header pointers outside these group tables: hacks keep further group tables that the master table
+    # does not list (Unbound reaches some maps through its own code). Runs of at least two count.
+    known = set()
+    for g, s in zip(groups, sizes, strict=True):
+        known.update(range(g // 4, g // 4 + s))
+    idx = np.nonzero(pt_hdr)[0].tolist() if np is not None and not isinstance(pt_hdr, bytearray) \
+        else [i for i, v in enumerate(pt_hdr) if v]
+    extra, run = [], []
+    for i in idx:
+        if i in known:
+            continue
+        if run and i - run[-1] > 2:  # one hole (0 / FFFFFFFF) may sit between two maps
+            extra.append(run)
+            run = []
+        run.append(i)
+    if run:
+        extra.append(run)
+    extra = [(r[0] * 4, r[-1] - r[0] + 1) for r in extra if len(r) >= 2]
+    return {"ok": True, "offset": start * 4, "groups": groups, "sizes": sizes, "extra": extra}
 
 
 def _py_index(rom: bytes):
@@ -291,6 +311,15 @@ def read_maps(rom: bytes) -> dict:
         for k in range(n):
             m = map_at(rom, _p(rom, gt + 4 * k), g, k)
             if m is not None:
+                maps.append(m)
+    # further group tables outside the master table: numbered from EXTRA_GROUP on, marked as "extra"
+    seen = {m.header for m in maps}
+    for j, (gt, n) in enumerate(t.get("extra", [])):
+        for k in range(n):
+            m = map_at(rom, _p(rom, gt + 4 * k), EXTRA_GROUP + j, k)
+            if m is not None and m.header not in seen:
+                m.extra = True
+                seen.add(m.header)
                 maps.append(m)
     secs = [m.mapsec for m in maps if m.mapsec >= MAPSEC_BASE]
     names = find_location_names(rom, (max(secs) - MAPSEC_BASE + 1) if secs else 20)

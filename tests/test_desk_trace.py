@@ -96,6 +96,19 @@ def test_hook_records_map_script_text_and_flags():
     assert not any(e["art"] == "var" for e in tr.history) and ("v", 0x4021) in tr._noisy
 
 
+def test_group_tables_outside_the_master_table():
+    rom = bytearray(_synthetic_world())
+    for k in range(2):  # two more headers, listed only in a table that the master table does not name
+        h = 0x1500 + 0x40 * k
+        struct.pack_into("<II", rom, h, P + 0x1000, P + 0x1100)
+        rom[h + 20] = 0x58
+        struct.pack_into("<I", rom, 0x1A00 + 4 * k, P + h)
+    res = maps.read_maps(bytes(rom))
+    extra = [m for m in res["maps"] if m.extra]
+    assert len(res["maps"]) == 5 and [(m.group, m.num) for m in extra] == [(100, 0), (100, 1)]
+    assert extra[0].short()["extra"] and extra[0].name == "ABC"
+
+
 def test_sprite_tables_trainers_and_pokemon():
     from glyphwerk.desk import content
     from glyphwerk.gfx.lz77 import compress_lz77
