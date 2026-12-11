@@ -8,10 +8,11 @@ import struct
 
 import pytest
 
+from glyphwerk.cli import main
 from glyphwerk.desk import gfxdesk
 from glyphwerk.desk.app import ApiError, Handler
 from glyphwerk.gfx.completion import SCHEMA_VERSION
-from glyphwerk.gfx.lz77 import compress_lz77
+from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
 from glyphwerk.gfx.png import read_png
 from glyphwerk.gfx.screen import Line, alphabet_to_dict, compose_tiles, harvest
 
@@ -171,9 +172,75 @@ def test_completion_refuses_unknown_and_missing_reports() -> None:
         gfxdesk.completion(reports, rom=rom)
 
 
+def _vram_with_sheet(rom: bytearray, sheet: int) -> bytes:
+    """A full VRAM image whose first tiles are the decoded sheet, as the PPU would hold them."""
+    raw, _stored = decompress_lz77(rom, sheet)
+    vram = bytearray(gfxdesk.VRAM_SIZE)
+    vram[:len(raw)] = raw
+    return bytes(vram)
+
+
+def test_on_screen_ranks_the_sheet_first_and_proves_it() -> None:
+    rom, _pixels, sheet, _map = _screen()
+    vram = _vram_with_sheet(rom, sheet)
+    ranked = gfxdesk.onscreen(rom, vram)
+    assert (ranked["ok"], ranked["screened_streams"]) == (True, 2)
+    assert ranked["top"][0]["offset"] == f"0x{sheet:07X}"
+    proof = gfxdesk.onscreen(rom, vram, sheet=sheet)
+    assert proof["ok"] is True
+    assert proof["hits"] == proof["sheet_tiles"] >= 2
+    via_pointer = gfxdesk.onscreen(rom, vram, sheet=SHEET_SITE, pointer=True)
+    assert (via_pointer["ok"], via_pointer["sheet_offset"]) == (True, f"0x{sheet:07X}")
+    assert via_pointer["pointer_site"] == f"0x{SHEET_SITE:07X}"
+    empty = bytes(gfxdesk.VRAM_SIZE)
+    assert gfxdesk.onscreen(rom, empty, sheet=sheet)["ok"] is False
+    assert gfxdesk.onscreen(rom, empty)["ok"] is False
+
+
+def test_on_screen_gives_the_cli_answer(tmp_path, capsys) -> None:
+    rom, _pixels, sheet, _map = _screen()
+    vram = _vram_with_sheet(rom, sheet)
+    rom_path, vram_path = tmp_path / "rom.gba", tmp_path / "state_VRAM.bin"
+    rom_path.write_bytes(rom)
+    vram_path.write_bytes(vram)
+    for extra, studio in (([], gfxdesk.onscreen(rom, vram)),
+                          (["--sheet", hex(sheet)], gfxdesk.onscreen(rom, vram, sheet=sheet)),
+                          (["--sheet", hex(SHEET_SITE), "--pointer"],
+                           gfxdesk.onscreen(rom, vram, sheet=SHEET_SITE, pointer=True))):
+        assert main(["gfx", "on-screen", "--rom", str(rom_path), "--vram", str(vram_path), *extra]) == 0
+        cli = json.loads(capsys.readouterr().out)
+        assert cli.pop("vram") == str(vram_path)
+        assert cli == studio
+
+
+def test_on_screen_refuses_what_the_cli_refuses() -> None:
+    rom, _pixels, sheet, _map = _screen()
+    vram = _vram_with_sheet(rom, sheet)
+    with pytest.raises(ValueError, match="only work together with a sheet"):
+        gfxdesk.onscreen(rom, vram, pointer=True)
+    with pytest.raises(ValueError, match="tile size"):
+        gfxdesk.onscreen(rom, vram, tile_size=16)
+    with pytest.raises(ValueError, match="not a GBA ROM pointer"):
+        gfxdesk.onscreen(rom, vram, sheet=0, pointer=True)
+    with pytest.raises(ValueError, match="negative"):
+        gfxdesk.onscreen(rom, vram, sheet=sheet, min_hits=-1)
+
+
+class _FakeEmu:
+    """Just enough emulator for the live check: running or not, and a VRAM image."""
+
+    def __init__(self, vram: bytes | None) -> None:
+        self.core = None if vram is None else object()
+        self.vram, self.frame_no = vram, 1234
+
+    def read(self, addr: int, length: int) -> bytes:
+        assert (addr, length) == (gfxdesk.VRAM_BASE, gfxdesk.VRAM_SIZE)
+        return self.vram
+
+
 class _FakeStudio:
-    def __init__(self, rom: bytes | bytearray) -> None:
-        self.rom, self.cache = rom, {}
+    def __init__(self, rom: bytes | bytearray, vram: bytes | None = None) -> None:
+        self.rom, self.cache, self.emu = rom, {}, _FakeEmu(vram)
 
     def need_rom(self) -> None:
         if not self.rom:
@@ -224,9 +291,35 @@ def test_the_handlers_need_an_open_rom_and_whole_inputs() -> None:
         _Probe(_FakeStudio(rom), {"reports": []}).api_post_gfx_completion({})
 
 
+def test_the_live_check_reads_the_running_game() -> None:
+    rom, _pixels, sheet, _map = _screen()
+    studio = _FakeStudio(rom, _vram_with_sheet(rom, sheet))
+    ranking = _Probe(studio)
+    ranking.api_post_gfx_on_screen({})
+    code, data = ranking.out[-1]
+    assert (code, data["ok"], data["vram"], data["frame"]) == (200, True, "live", 1234)
+    assert data["rom_sha256"] == hashlib.sha256(rom).hexdigest()
+    assert data["top"][0]["offset"] == f"0x{sheet:07X}"
+    assert "gfx_streams" in studio.cache                      # the next check skips the scan
+    proof = _Probe(studio, {"sheet": f"{sheet:X}", "min_ratio": "1"})
+    proof.api_post_gfx_on_screen({})
+    assert (proof.out[-1][1]["ok"], proof.out[-1][1]["min_ratio"]) == (True, 1.0)
+    pointer = _Probe(studio, {"sheet": f"0x{SHEET_SITE:X}", "pointer": True, "top": "", "min_hits": ""})
+    pointer.api_post_gfx_on_screen({})
+    assert pointer.out[-1][1]["sheet_offset"] == f"0x{sheet:07X}"
+
+
+def test_the_live_check_needs_a_running_game() -> None:
+    rom, _pixels, _sheet, _map = _screen()
+    with pytest.raises(ApiError, match="läuft nicht"):
+        _Probe(_FakeStudio(rom)).api_post_gfx_on_screen({})
+    with pytest.raises(ApiError, match="erst eine ROM"):
+        _Probe(_FakeStudio(b"", bytes(gfxdesk.VRAM_SIZE))).api_post_gfx_on_screen({})
+
+
 @pytest.mark.parametrize(("method", "path"), [
     ("get", "/api/gfx/inventory"), ("get", "/api/gfx/screens"), ("get", "/api/gfx/screen.png"),
-    ("post", "/api/gfx/read"), ("post", "/api/gfx/completion"),
+    ("post", "/api/gfx/read"), ("post", "/api/gfx/completion"), ("post", "/api/gfx/on-screen"),
 ])
 def test_every_graphics_route_has_a_handler(method: str, path: str) -> None:
     # The studio router turns /api/a/b.c into api_<method>_a_b_c; a typo would answer 404.

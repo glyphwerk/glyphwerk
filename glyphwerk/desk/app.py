@@ -7,6 +7,7 @@ into the page. Files are only ever created new (exports get a fresh name); nothi
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -26,6 +27,7 @@ from glyphwerk.desk import cheats as cheatmod
 from glyphwerk.desk import content, gfxdesk, hackprofile, maps, pokeapi, saves, tables, textedit, trace
 from glyphwerk.desk.emu import EmuError, Emulator, load_mgba, rgbx_to_png
 from glyphwerk.desk.lanes import LanePool
+from glyphwerk.gfx.inventory import scan as scan_streams
 
 STATIC = Path(__file__).with_name("static")
 MAX_BODY = 8 * 1024 * 1024
@@ -1077,6 +1079,43 @@ class Handler(BaseHTTPRequestHandler):
         if "inventory" not in reports:
             st.need_rom()
         self._json(gfxdesk.completion(reports, rom=st.rom or None))
+
+    def api_post_gfx_on_screen(self, q):
+        """``gfx on-screen`` on the running game: which ROM graphics the VRAM holds right now.
+
+        Body: ``sheet`` (hex offset, or pointer site with ``pointer``) proves one
+        sheet; without it every LZ77 stream is ranked. ``sheet_bytes``,
+        ``tile_size`` (32/64), ``min_hits``, ``min_ratio`` and ``top`` are the
+        CLI's options. The answer names the frame and the ROM hash, so it can go
+        into the status report as proof.
+        """
+        st, b = self.studio, self._body()
+        st.need_rom()
+        if not st.emu.core:
+            raise ApiError("Das Spiel läuft nicht: erst unter „Spielen“ starten "
+                           "und den Bildschirm mit der Grafik öffnen", 409)
+        vram = st.emu.read(gfxdesk.VRAM_BASE, gfxdesk.VRAM_SIZE)
+        frame = st.emu.frame_no
+
+        def opt(key, kind):
+            value = b.get(key)
+            return None if value in (None, "") else kind(value)
+
+        sheet = b.get("sheet")
+        sheet = None if sheet in (None, "") else (sheet if isinstance(sheet, int) else int(str(sheet).strip(), 16))
+        streams = None
+        if sheet is None:
+            if "gfx_streams" not in st.cache:
+                st.cache["gfx_streams"] = scan_streams(st.rom)
+            streams = st.cache["gfx_streams"]
+        if "rom_sha256" not in st.cache:
+            st.cache["rom_sha256"] = hashlib.sha256(st.rom).hexdigest()
+        data = gfxdesk.onscreen(st.rom, vram, sheet=sheet, pointer=bool(b.get("pointer")),
+                                sheet_bytes=opt("sheet_bytes", int), tile_size=opt("tile_size", int) or 32,
+                                min_hits=opt("min_hits", int), min_ratio=opt("min_ratio", float),
+                                top=min(opt("top", int) or 10, 100), streams=streams)
+        self._json({"ok": data.pop("ok"), "vram": "live", "frame": frame,
+                    "rom_sha256": st.cache["rom_sha256"], **data})
 
     # ------------------------------------------------------------ PokeAPI
     def api_post_pokeapi_fetch(self, q):

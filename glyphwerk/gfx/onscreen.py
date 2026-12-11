@@ -147,3 +147,79 @@ def rank_streams(
             bpp=best_bpp,
         ))
     return sorted(ranked, key=lambda m: (m.hits, m.ratio), reverse=True)
+
+
+def check_sheet(
+    rom: bytes | bytearray,
+    vram: bytes,
+    site: int,
+    *,
+    pointer: bool = False,
+    sheet_bytes: int | None = None,
+    size: int = TILE_4BPP,
+    min_hits: int = 2,
+    min_ratio: float | None = None,
+) -> dict:
+    """Prove one sheet: decode it and count how many of its tiles ``vram`` holds.
+
+    This is ``gfx on-screen --sheet``; the studio runs the same check on the
+    VRAM of the running game. ``pointer`` reads ``site`` as a pointer word
+    first: the label jobs name the pointer *site*, and relocation moves the
+    payload, so the live word decides where the sheet is. ``sheet_bytes``
+    takes an uncompressed sheet of that size (the credits strip is one), which
+    has no LZ77 header to say how long it is.
+
+    ``ok`` needs ``min_hits`` matching tiles: one tile is a coincidence on a
+    busy screen, so the CLI asks for two unless the caller lowers the bar.
+    ``min_ratio`` raises the bar to a share of the sheet's useful tiles.
+    """
+    if min_hits < 0:
+        raise ValueError("min_hits must not be negative")
+    offset = site
+    if pointer:
+        if site < 0 or site + 4 > len(rom):
+            raise ValueError(f"pointer site {site:#x} is past the ROM end")
+        value = int.from_bytes(rom[site:site + 4], "little")
+        if not 0x08000000 <= value < 0x0A000000:
+            raise ValueError(f"pointer site {site:#x} holds {value:#010x}, "
+                             "not a GBA ROM pointer")
+        offset = value - 0x08000000
+    if sheet_bytes:
+        end = offset + sheet_bytes
+        if end > len(rom):
+            raise ValueError(f"the sheet runs past the ROM end at {end:#x}")
+        sheet = bytes(rom[offset:end])
+    else:
+        sheet, _ = decompress_lz77(rom, offset)
+    match = match_sheet(sheet, vram, offset=offset, size=size)
+    payload = {"ok": match.hits >= min_hits, **match.as_dict()}
+    if pointer:
+        payload["pointer_site"] = f"0x{site:07X}"
+        payload["sheet_offset"] = f"0x{offset:07X}"
+    if payload["ok"] and min_ratio is not None:
+        payload["ok"] = match.ratio >= min_ratio
+        payload["min_ratio"] = min_ratio
+    return payload
+
+
+def rank(
+    rom: bytes | bytearray,
+    streams: Sequence[Stream],
+    vram: bytes,
+    *,
+    size: int = TILE_4BPP,
+    min_hits: int = 1,
+    top: int = 10,
+) -> dict:
+    """Rank ``streams`` by their tiles in ``vram``: ``gfx on-screen`` without ``--sheet``.
+
+    ``ok`` says that at least one stream reached ``min_hits``; ``top`` keeps the
+    best matches, ``screened_streams`` says how many were looked at.
+    """
+    matches = rank_streams(rom, streams, vram, sizes=(size,), min_hits=min_hits)
+    return {
+        "ok": bool(matches),
+        "screened_streams": len(streams),
+        "matching_streams": len(matches),
+        "top": [m.as_dict() for m in matches[:top]],
+    }

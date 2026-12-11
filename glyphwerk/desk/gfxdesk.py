@@ -8,7 +8,9 @@ uses, so the studio and ``glyphwerk gfx`` give the same answer for the same ROM:
   pairs found by their shape);
 * :func:`screen_preview` is ``--png`` (one 256x256 grey preview, no emulator);
 * :func:`read` is ``--read`` (a job file and an alphabet, line by line);
-* :func:`completion` is ``gfx completion`` (five reports, one verdict).
+* :func:`completion` is ``gfx completion`` (five reports, one verdict);
+* :func:`onscreen` is ``gfx on-screen``, run on the VRAM of the running game
+  instead of a saved ``*_VRAM.bin``.
 
 Nothing is written to disk. Reports come in as parsed JSON, so the browser can
 hand over files the user picked without the server opening paths.
@@ -17,10 +19,12 @@ hand over files the user picked without the server opening paths.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 
 from glyphwerk.gfx import completion as gfx_completion
-from glyphwerk.gfx.inventory import SizeWindow, asset_rows, scan, summarize
+from glyphwerk.gfx.inventory import SizeWindow, Stream, asset_rows, scan, summarize
 from glyphwerk.gfx.lz77 import decompress_lz77
+from glyphwerk.gfx.onscreen import TILE_4BPP, TILE_8BPP, check_sheet, rank
 from glyphwerk.gfx.screen import (
     TILE_BYTES,
     alphabet_from_dict,
@@ -33,6 +37,10 @@ from glyphwerk.gfx.screen import (
 
 #: The four reports a user brings; the inventory can come from the open ROM.
 REPORTS = ("inventory", "coverage", "objects", "gate", "status")
+
+#: GBA video RAM, where the PPU reads every tile it draws: 96 KiB from 0x06000000.
+VRAM_BASE = 0x06000000
+VRAM_SIZE = 0x18000
 
 
 def inventory(rom: bytes | bytearray, *, window: tuple[int, int] | None = None,
@@ -97,3 +105,25 @@ def completion(reports: dict, *, rom: bytes | bytearray | None = None) -> dict:
     record = gfx_completion.build(**{name: parts[name] for name in REPORTS})
     return {"record": record, "complete": record["graphics_complete"],
             "open": gfx_completion.verdict(record), "markdown": gfx_completion.markdown(record)}
+
+
+def onscreen(rom: bytes | bytearray, vram: bytes, *, sheet: int | None = None, pointer: bool = False,
+             sheet_bytes: int | None = None, tile_size: int = TILE_4BPP, min_hits: int | None = None,
+             min_ratio: float | None = None, top: int = 10,
+             streams: Sequence[Stream] | None = None) -> dict:
+    """``gfx on-screen`` on one VRAM image: prove one sheet, or rank every stream.
+
+    With ``sheet`` it is the one-sheet proof (two matching tiles by default);
+    without, every LZ77 stream of ``rom`` is ranked by its tiles on screen
+    (one tile by default). ``streams`` lets the caller reuse a scan it cached.
+    The defaults and the refusals are the CLI's, so both give the same answer.
+    """
+    if tile_size not in (TILE_4BPP, TILE_8BPP):
+        raise ValueError("tile size is 32 (4bpp) or 64 (8bpp)")
+    if sheet is None:
+        if pointer or sheet_bytes is not None or min_ratio is not None:
+            raise ValueError("pointer, sheet_bytes and min_ratio only work together with a sheet")
+        return rank(rom, scan(rom) if streams is None else streams, vram, size=tile_size,
+                    min_hits=1 if min_hits is None else min_hits, top=top)
+    return check_sheet(rom, vram, sheet, pointer=pointer, sheet_bytes=sheet_bytes, size=tile_size,
+                       min_hits=2 if min_hits is None else min_hits, min_ratio=min_ratio)

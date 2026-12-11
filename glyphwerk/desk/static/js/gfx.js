@@ -1,6 +1,7 @@
 // Grafik: every LZ77 block that decodes to whole 4bpp tiles, as a paged grid, with a detail inspector.
-// Three more panes answer "is the graphics pass done?" with the same code as 'glyphwerk gfx':
-// Inventur (inventory), Bildschirme (screens: preview and read-back) and Vollständigkeit (completion).
+// Four more panes answer "is the graphics pass done?" with the same code as 'glyphwerk gfx':
+// Inventur (inventory), Bildschirme (screens: preview and read-back), Am Bildschirm (on-screen,
+// on the VRAM of the running game) and Vollständigkeit (completion).
 import { api, h, $, $$, clear, icon, imgUrl, toast, fail, on, num, hex, emptyNote, loading, go, seg, modal } from './core.js';
 
 const N = 120, CELL = 128;
@@ -9,6 +10,7 @@ const TABS = [
   { value: 'bloecke', label: 'Blöcke', title: 'Alle LZ77-Blöcke als Kacheln' },
   { value: 'inventur', label: 'Inventur', title: 'Gezählte Liste aller Grafiken, auf die die ROM zeigt' },
   { value: 'bildschirme', label: 'Bildschirme', title: 'Ganze Hintergründe: Vorschau und Text zurücklesen' },
+  { value: 'live', label: 'Am Bildschirm', title: 'Welche Grafiken das laufende Spiel gerade zeigt' },
   { value: 'vollstaendigkeit', label: 'Vollständigkeit', title: 'Ein Urteil aus den Prüfberichten' },
 ];
 let tabSeg, blockBar, panes = {}, tab = 'bloecke', inv = null, scr = null;
@@ -28,6 +30,7 @@ export function mount(el) {
     bloecke: h('div', { class: 'gfx-body' }, h('div', { class: 'scroll gfx-scroll' }, grid), detail),
     inventur: h('div', { class: 'gfx-pane scroll', hidden: true }),
     bildschirme: h('div', { class: 'gfx-pane scroll', hidden: true }),
+    live: h('div', { class: 'gfx-pane scroll', hidden: true }),
     vollstaendigkeit: h('div', { class: 'gfx-pane scroll', hidden: true }),
   };
   root.append(h('div', { class: 'page' },
@@ -52,7 +55,7 @@ function setTab(t) {
   const pane = panes[t];
   if (t === 'bloecke' || pane.dataset.ready) return;
   pane.dataset.ready = '1';
-  ({ inventur: mountInventory, bildschirme: mountScreens, vollstaendigkeit: mountCompletion })[t](pane);
+  ({ inventur: mountInventory, bildschirme: mountScreens, live: mountLive, vollstaendigkeit: mountCompletion })[t](pane);
 }
 
 async function doJump() {
@@ -295,6 +298,105 @@ function renderRead(out, d) {
         h('td', null, r.screen), h('td', { class: 'r tnum' }, num(r.top)), h('td', null, r.expected), h('td', null, r.read),
         h('td', null, r.ok ? h('span', { class: 'badge b-mint' }, 'stimmt')
           : h('span', { class: 'badge b-red' }, r.unknown.length ? `unbekannt bei x = ${r.unknown.join(', ')}` : 'weicht ab'))))))));
+}
+
+/* ------------------------------------------------------------ Am Bildschirm (VRAM of the running game) */
+function mountLive(pane) {
+  const depth = h('select', { id: 'gfx-live-depth', class: 'input gfx-depth' },
+    h('option', { value: '32' }, '4 bpp (16 Farben)'), h('option', { value: '64' }, '8 bpp (256 Farben)'));
+  const sheet = h('input', { id: 'gfx-live-sheet', class: 'input mono', placeholder: 'z. B. 166DBC', maxlength: '10',
+    onkeydown: (ev) => { if (ev.key === 'Enter') check(); } });
+  const isPointer = h('input', { type: 'checkbox', id: 'gfx-live-pointer' });
+  const minHits = h('input', { id: 'gfx-live-hits', class: 'input tnum', type: 'number', min: '0', step: '1', placeholder: '2' });
+  const minRatio = h('input', { id: 'gfx-live-ratio', class: 'input tnum', type: 'number', min: '0', max: '1', step: '0.05', placeholder: 'leer = keiner' });
+  const rawBytes = h('input', { id: 'gfx-live-bytes', class: 'input tnum', type: 'number', min: '1', step: '1', placeholder: 'leer = LZ77' });
+  const rankOut = h('div', { class: 'gfx-out' });
+  const checkOut = h('div', { class: 'gfx-out' });
+  const failed = (out, e) => clear(out).append(e.status === 409 && /läuft nicht/.test(e.message)
+    ? h('div', { class: 'gfx-out' }, emptyNote('Das Spiel läuft nicht', 'Starte es unter „Spielen“, öffne den Bildschirm mit der Grafik und prüfe dann hier.'),
+      h('div', { class: 'panel-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => go('spielen') }, 'Zu „Spielen“')))
+    : emptyNote('Prüfung nicht möglich', e.message));
+  async function scanAll() {
+    clear(rankOut).append(loading('Vergleiche jede Grafik der ROM mit dem Videospeicher (beim ersten Mal einige Sekunden) …'));
+    try {
+      renderRanking(rankOut, await api('gfx/on-screen', { tile_size: Number(depth.value) }),
+        (off) => { sheet.value = hex(off, 7); isPointer.checked = false; rawBytes.value = ''; check(); });
+    } catch (e) { failed(rankOut, e); }
+  }
+  async function check() {
+    const s = sheet.value.trim().replace(/^0x/i, '');
+    if (!/^[0-9a-f]{1,8}$/i.test(s)) { toast('Offset als Hex-Zahl eingeben, z. B. 166DBC', 'err'); sheet.focus(); return; }
+    clear(checkOut).append(loading('Prüfe den Bogen …'));
+    try {
+      renderProof(checkOut, await api('gfx/on-screen', { sheet: s, pointer: isPointer.checked, tile_size: Number(depth.value),
+        min_hits: minHits.value, min_ratio: minRatio.value, sheet_bytes: rawBytes.value }));
+    } catch (e) { failed(checkOut, e); }
+  }
+  clear(pane).append(h('div', { class: 'gfx-pane-inner' },
+    lead('Welche Grafiken der ROM das laufende Spiel gerade im Videospeicher hat. So belegst du, dass ein übersetzter Schriftbogen wirklich am Bildschirm erscheint, ohne Speicherauszug (wie glyphwerk gfx on-screen).'),
+    h('div', { class: 'field-row gfx-row' }, h('label', { class: 'label', for: 'gfx-live-depth' }, 'Farbtiefe'), depth),
+    h('section', { class: 'gfx-box' },
+      h('h2', { class: 'gfx-h2' }, 'Alles durchsuchen'),
+      h('p', { class: 'muted' }, 'Ordnet jede komprimierte Grafik danach, wie viele ihrer Kacheln gerade im Videospeicher liegen. Leere und einfarbige Kacheln zählen nicht, sie stehen auf jedem Bildschirm.'),
+      h('div', { class: 'panel-actions' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: scanAll }, 'Bildschirm durchsuchen')),
+      rankOut),
+    h('section', { class: 'gfx-box' },
+      h('h2', { class: 'gfx-h2' }, 'Einen Bogen belegen'),
+      h('div', { class: 'gfx-live-form' },
+        h('label', { class: 'label', for: 'gfx-live-sheet' }, 'Offset'), sheet,
+        h('label', { class: 'gfx-check', for: 'gfx-live-pointer' }, isPointer, 'ist eine Zeigerstelle: der Zeiger dort sagt, wo der Bogen liegt'),
+        h('label', { class: 'label', for: 'gfx-live-hits' }, 'Mindestens Kacheln'), minHits,
+        h('label', { class: 'label', for: 'gfx-live-ratio' }, 'Mindestanteil (0 bis 1)'), minRatio,
+        h('label', { class: 'label', for: 'gfx-live-bytes' }, 'Unkomprimiert: Bytes'), rawBytes),
+      h('div', { class: 'panel-actions' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: check }, 'Prüfen')),
+      checkOut)));
+}
+
+const percent = (ratio) => Math.round(ratio * 100) + ' %';
+
+function renderRanking(out, d, onProve) {
+  if (!d.top.length) {
+    clear(out).append(emptyNote('Keine Grafik erkannt', `Von ${num(d.screened_streams)} Grafiken liegt keine Kachel im Videospeicher. Unkomprimierte Grafiken sieht diese Suche nicht; sie lassen sich unten mit „Unkomprimiert: Bytes“ prüfen.`));
+    return;
+  }
+  clear(out).append(
+    h('div', { class: 'gfx-figs' },
+      fig(num(d.screened_streams), 'Grafiken verglichen'),
+      fig(num(d.matching_streams), 'mit Kacheln am Bildschirm'),
+      fig(num(d.frame), 'Bild Nr.', 'Bildnummer des Emulators beim Lesen des Videospeichers')),
+    h('div', { class: 'table-scroll' }, h('table', { class: 'grid-table' },
+      h('thead', null, h('tr', null, h('th', null, 'Offset'), h('th', { class: 'r' }, 'Kacheln am Bildschirm'), h('th', null, 'Anteil'),
+        h('th', { class: 'r' }, 'Zeiger'), h('th', null, h('span', { class: 'sr-only' }, 'Aktion')))),
+      h('tbody', null, ...d.top.map((r) => {
+        const off = parseInt(r.offset, 16);
+        return h('tr', null,
+          h('td', null, offsetButton(off)),
+          h('td', { class: 'r tnum' }, `${num(r.hits)} von ${num(r.sheet_tiles)}`),
+          h('td', { class: 'gfx-ratio' }, h('span', { class: 'gfx-ratio-bar', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(r.ratio * 100)}%` })),
+            h('span', { class: 'tnum' }, percent(r.ratio))),
+          h('td', { class: 'r tnum' }, num(r.pointer_sites)),
+          h('td', null, h('button', { type: 'button', class: 'btn btn-sm', onclick: () => onProve(off) }, 'Belegen')));
+      })))),
+    h('div', { class: 'panel-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: () => saveFile('on-screen.json', JSON.stringify(d, null, 1) + '\n') }, 'Bericht speichern (JSON)'),
+      h('span', { class: 'muted gfx-hint' }, 'Derselbe Bericht wie glyphwerk gfx on-screen; er nennt Offsets und Zahlen, keine Pixel.')));
+}
+
+function renderProof(out, d) {
+  const where = d.sheet_offset || d.offset;
+  clear(out).append(
+    h('p', { class: 'gfx-verdict' }, h('span', { class: 'badge ' + (d.ok ? 'b-mint' : 'b-amber') }, d.ok ? 'Am Bildschirm belegt' : 'Nicht belegt')),
+    h('div', { class: 'gfx-figs' },
+      fig(`${num(d.hits)} von ${num(d.sheet_tiles)}`, 'Kacheln am Bildschirm', 'Nur Kacheln mit Form zählen; leere und einfarbige Kacheln beweisen nichts.'),
+      fig(percent(d.ratio), 'Anteil des Bogens'),
+      fig(num(d.frame), 'Bild Nr.', 'Bildnummer des Emulators beim Lesen des Videospeichers'),
+      fig(d.rom_sha256.slice(0, 8), 'ROM (SHA-256)', d.rom_sha256)),
+    d.pointer_site ? h('p', { class: 'muted' }, `Zeigerstelle ${d.pointer_site} zeigt auf ${d.sheet_offset}.`) : null,
+    h('div', { class: 'panel-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: () => saveFile(`on-screen_${where}.json`, JSON.stringify(d, null, 1) + '\n') }, 'Beleg speichern (JSON)'),
+      h('span', { class: 'muted gfx-hint' }, d.ok
+        ? 'Der Beleg nennt Bild und ROM-Hash; damit kann der Bogen im Status-Bericht als am Bildschirm belegt gelten.'
+        : 'Ist der Bildschirm mit dieser Grafik gerade offen? Bei 256-Farben-Grafik die Farbtiefe umstellen.')));
 }
 
 /* ------------------------------------------------------------ Vollständigkeit */

@@ -894,8 +894,7 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
 
     if args.action == "on-screen":
         from glyphwerk.gfx.inventory import Stream, scan
-        from glyphwerk.gfx.lz77 import decompress_lz77
-        from glyphwerk.gfx.onscreen import match_sheet, rank_streams
+        from glyphwerk.gfx.onscreen import check_sheet, rank
 
         rom_bytes = Path(args.rom).read_bytes()
         vram = Path(args.vram).read_bytes()
@@ -915,37 +914,12 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             raise ValueError("--min-hits must not be negative")
         tile_size = args.tile_size or 32
         if args.sheet:
-            site = int(str(args.sheet), 0)
-            offset = site
-            if args.pointer:
-                # The label jobs name the pointer *site*; relocation moves the
-                # payload, so the live word at the site decides where it is.
-                if site + 4 > len(rom_bytes):
-                    raise ValueError(f"pointer site {site:#x} is past the ROM end")
-                value = int.from_bytes(rom_bytes[site:site + 4], "little")
-                if not 0x08000000 <= value < 0x0A000000:
-                    raise ValueError(f"pointer site {site:#x} holds {value:#010x}, "
-                                     "not a GBA ROM pointer")
-                offset = value - 0x08000000
-            if args.sheet_bytes:
-                # Uncompressed sheets exist (the credits strip is one); they have
-                # no LZ77 header, so the byte count comes from the caller.
-                end = offset + args.sheet_bytes
-                if end > len(rom_bytes):
-                    raise ValueError(f"--sheet-bytes runs past the ROM end at {end:#x}")
-                sheet = rom_bytes[offset:end]
-            else:
-                sheet, _ = decompress_lz77(rom_bytes, offset)
-            match = match_sheet(sheet, vram, offset=offset, size=tile_size)
-            payload = {"ok": match.hits >= min_hits,
-                       "vram": str(args.vram),
-                       **match.as_dict()}
-            if args.pointer:
-                payload["pointer_site"] = f"0x{site:07X}"
-                payload["sheet_offset"] = f"0x{offset:07X}"
-            if payload["ok"] and args.min_ratio is not None:
-                payload["ok"] = match.ratio >= args.min_ratio
-                payload["min_ratio"] = args.min_ratio
+            # The studio's live check calls the same function, so a saved
+            # *_VRAM.bin and the running game give the same verdict.
+            found = check_sheet(rom_bytes, vram, int(str(args.sheet), 0),
+                                pointer=args.pointer, sheet_bytes=args.sheet_bytes,
+                                size=tile_size, min_hits=min_hits, min_ratio=args.min_ratio)
+            payload = {"ok": found.pop("ok"), "vram": str(args.vram), **found}
             print(json.dumps(payload))
             if args.report:
                 Path(args.report).write_text(
@@ -968,14 +942,8 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             ]
         else:
             streams = scan(rom_bytes)
-        matches = rank_streams(rom_bytes, streams, vram, sizes=(tile_size,), min_hits=min_hits)
-        payload = {
-            "ok": bool(matches),
-            "vram": str(args.vram),
-            "screened_streams": len(streams),
-            "matching_streams": len(matches),
-            "top": [m.as_dict() for m in matches[:args.top]],
-        }
+        ranked = rank(rom_bytes, streams, vram, size=tile_size, min_hits=min_hits, top=args.top)
+        payload = {"ok": ranked.pop("ok"), "vram": str(args.vram), **ranked}
         # Print the same payload that goes into the report: dropping "top"
         # here made the ranking work vanish when nobody named --report.
         print(json.dumps(payload, ensure_ascii=False))

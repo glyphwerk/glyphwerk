@@ -883,4 +883,14 @@ div.ctl { grid-template-columns: 64px 1fr auto; }
 .gfx-open { margin: 0; padding-left: 18px; color: var(--tx2); }
 .gfx-screen-big { display: flex; flex-direction: column; gap: 8px; }
 .gfx-screen-big img { image-rendering: pixelated; display: block; max-width: 100%; height: auto; }
-@media (max-width: 720px) { .gfx-file { grid-template-columns: minmax(0, 1fr); } .gfx-file .gfx-hint { grid-column: 1; } }
+.gfx-row .gfx-depth { flex: 0 1 220px; }
+.gfx-live-form { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 8px 10px; align-items: center; max-width: 680px; }
+.gfx-live-form .input { max-width: 220px; }
+.gfx-check { grid-column: 2; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--tx2); }
+.gfx-ratio { white-space: nowrap; }
+.gfx-ratio-bar { display: inline-block; vertical-align: middle; width: 64px; height: 6px; margin-right: 8px; background: var(--s3); border-radius: 3px; overflow: hidden; }
+.gfx-ratio-bar > span { display: block; height: 100%; background: var(--mint); }
+@media (max-width: 720px) {
+  .gfx-file { grid-template-columns: minmax(0, 1fr); } .gfx-file .gfx-hint { grid-column: 1; }
+  .gfx-live-form { grid-template-columns: minmax(0, 1fr); } .gfx-check { grid-column: 1; }
+}
