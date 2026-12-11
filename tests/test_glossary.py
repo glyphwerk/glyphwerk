@@ -262,3 +262,36 @@ def test_terms_split_by_a_line_break_match_on_both_sides():
     # A target that never mentions the term is still reported.
     assert base.missing("The Safari\\nZone is awesome!", "Der Park ist toll!") == [
         ("Safari Zone", ["Safari-Zone"])]
+
+
+def test_a_term_broken_across_a_line_break_in_the_target_counts_as_used():
+    # Measured on a shipped 12,780-entry German catalog: the glossary wanted
+    # "Prismania Kaufhaus" and the (correct) translation wrote the name across a
+    # line break, which the old comparison read as a missing term.
+    terms = [
+        {"source": "Celadon Dept. Store", "target": "Prismania Kaufhaus", "kind": "location"},
+        {"source": "Saffron City", "target": "Saffronia City", "kind": "location"},
+    ]
+    base = glossary.TermBase(terms)
+    assert base.missing("Get your items at the Celadon\\nDept. Store!",
+                        "Hol dir deine Items im Prismania\\nKaufhaus!") == []
+    assert base.missing("You can go to Saffron\\nCity.", "Du kannst nach Saffronia\\lCity.") == []
+    # A genuinely different city name is still reported.
+    assert base.missing("Get your items at the Celadon\\nDept. Store!",
+                        "Hol dir deine Items in Vertania!") == [
+        ("Celadon Dept. Store", ["Prismania Kaufhaus"])]
+
+
+def test_hyphenated_compound_and_gen3_capitals_count_as_used():
+    terms = [
+        {"source": "Gym Leader", "target": "Arenaleiter", "kind": "character"},
+        {"source": "Ledyba", "target": "Ledyba", "kind": "species"},
+    ]
+    base = glossary.TermBase(terms)
+    # German capitalizes the second half of a hyphenated compound, and the message
+    # box breaks exactly there: "Arena-\lLeiter".
+    assert base.missing("our Gym\\lLeader!", "unseren Arena-\\lLeiter!") == []
+    # Gen-3 species names ship in capitals - the possessive "s" is still the name.
+    assert base.missing("numerous\\nLedyba gather", "viele\\nLEDYBAs versammeln sich") == []
+    assert base.missing("our Gym Leader!", "unser Trainer!") == [
+        ("Gym Leader", ["Arenaleiter"])]

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Glossary: both sides of a term check are normalized the same way
+- `glossary.TermBase.missing` compared a target the message box had split (`Prismania\nKaufhaus`, `Arena-\lLeiter`, `LEDYBAs`) against a glossary target written in one piece and reported a *missing term* although the translator had used it. The cause was asymmetric normalization: breaks and hyphens were stripped from the entry's target, the space inside `Prismania Kaufhaus` survived on the glossary side. `_plain` now removes breaks, `\.`, hyphens and spaces and case-folds, and both sides go through it.
+- Measured on a shipped 12,780-entry German catalog: the same run reported 15 glossary errors before and 5 after; the 10 that disappeared are a term broken across a line break (7), a hyphenated compound whose second half is capitalized (2) and a Gen-3 species name in capitals (1). The remaining 5 are one real gap in the catalog and four English homographs (a dialogue `roar`, `Plus` the adverb, `Dark` inside a move name), which the caller has to scope; the comparison compares letters, not spelling, so `Vergiftung` satisfies `Gift`.
+- Two tests pin the three split shapes and keep a wrong name reportable.
+
 ### `l10n build`: shared suffixes as their own entries (#139)
 - A message that reuses the tail of a longer message is a catalog entry of its own. When the longer text changes, the shared tail takes a relocated copy and its pointer sites are retargeted instead of reading a cut fragment.
 - The interior-reference scan now only treats a copy as its entry's reader after that copy really received the new bytes (it was written in place, or at least one of its pointers was retargeted). Copies that kept the source text still surface as interior references instead of hiding behind an older copy list.
