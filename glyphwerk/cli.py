@@ -853,22 +853,32 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
         print(json.dumps(data))
         return 0
 
+    if args.action == "completion":
+        from glyphwerk.gfx import completion as gfx_completion
+
+        return gfx_completion.main(args)
+
     if args.action == "inventory":
-        from glyphwerk.gfx.inventory import SizeWindow, scan, summarize
+        # hashlib is imported at module level; a local import here would make the
+        # name local to the whole function and break the obj-frames branch (F823).
+        from glyphwerk.gfx.inventory import SizeWindow, asset_rows, scan, summarize
 
         data_bytes = Path(args.rom).read_bytes()
         window = None
         if args.window:
             low, high = (int(v, 0) for v in re.split("[:,]", args.window))
             window = SizeWindow(low, high)
+        streams = scan(data_bytes)
         data = summarize(
-            scan(data_bytes),
+            streams,
             window=window,
             min_tiles_for_word=args.min_tiles,
             top=args.top,
         )
         data["rom_sha256"] = hashlib.sha256(data_bytes).hexdigest()
         data["rom_size"] = len(data_bytes)
+        if args.assets:
+            data["assets"] = asset_rows(streams)
         if args.out:
             Path(args.out).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n",
                                       encoding="utf-8")
@@ -881,6 +891,99 @@ def _cmd_gfx(args: argparse.Namespace) -> int:
             printed["out"] = args.out
         print(json.dumps(printed))
         return 0
+
+    if args.action == "on-screen":
+        from glyphwerk.gfx.inventory import Stream, scan
+        from glyphwerk.gfx.lz77 import decompress_lz77
+        from glyphwerk.gfx.onscreen import match_sheet, rank_streams
+
+        rom_bytes = Path(args.rom).read_bytes()
+        vram = Path(args.vram).read_bytes()
+        if not args.sheet:
+            for flag, value, empty in (
+                ("--pointer", args.pointer, False),
+                ("--sheet-bytes", args.sheet_bytes, None),
+                ("--min-ratio", args.min_ratio, None),
+            ):
+                if value is not empty:
+                    raise ValueError(f"{flag} only works together with --sheet")
+        # A single matching tile is a coincidence on a busy screen, not proof
+        # that the sheet was loaded; one-sheet mode therefore needs two unless
+        # the caller lowers the bar on purpose.
+        min_hits = args.min_hits if args.min_hits is not None else (2 if args.sheet else 1)
+        if min_hits < 0:
+            raise ValueError("--min-hits must not be negative")
+        tile_size = args.tile_size or 32
+        if args.sheet:
+            site = int(str(args.sheet), 0)
+            offset = site
+            if args.pointer:
+                # The label jobs name the pointer *site*; relocation moves the
+                # payload, so the live word at the site decides where it is.
+                if site + 4 > len(rom_bytes):
+                    raise ValueError(f"pointer site {site:#x} is past the ROM end")
+                value = int.from_bytes(rom_bytes[site:site + 4], "little")
+                if not 0x08000000 <= value < 0x0A000000:
+                    raise ValueError(f"pointer site {site:#x} holds {value:#010x}, "
+                                     "not a GBA ROM pointer")
+                offset = value - 0x08000000
+            if args.sheet_bytes:
+                # Uncompressed sheets exist (the credits strip is one); they have
+                # no LZ77 header, so the byte count comes from the caller.
+                end = offset + args.sheet_bytes
+                if end > len(rom_bytes):
+                    raise ValueError(f"--sheet-bytes runs past the ROM end at {end:#x}")
+                sheet = rom_bytes[offset:end]
+            else:
+                sheet, _ = decompress_lz77(rom_bytes, offset)
+            match = match_sheet(sheet, vram, offset=offset, size=tile_size)
+            payload = {"ok": match.hits >= min_hits,
+                       "vram": str(args.vram),
+                       **match.as_dict()}
+            if args.pointer:
+                payload["pointer_site"] = f"0x{site:07X}"
+                payload["sheet_offset"] = f"0x{offset:07X}"
+            if payload["ok"] and args.min_ratio is not None:
+                payload["ok"] = match.ratio >= args.min_ratio
+                payload["min_ratio"] = args.min_ratio
+            print(json.dumps(payload))
+            if args.report:
+                Path(args.report).write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                    encoding="utf-8", newline="\n")
+            return 0 if payload["ok"] else 1
+
+        if args.inventory:
+            inventory = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+            if "assets" not in inventory:
+                raise ValueError(
+                    f"{args.inventory} has no 'assets' list: it holds only the busiest streams, "
+                    "so a ranking would claim to screen the ROM while seeing a fraction of it. "
+                    "Write the report with 'gfx inventory --assets'")
+            streams = [
+                Stream(offset=int(str(row["offset"]), 0), unpacked_bytes=row["unpacked_bytes"],
+                       compressed_bytes=row.get("compressed_bytes", 0),
+                       pointer_sites=row.get("pointer_sites", 0))
+                for row in inventory["assets"]
+            ]
+        else:
+            streams = scan(rom_bytes)
+        matches = rank_streams(rom_bytes, streams, vram, sizes=(tile_size,), min_hits=min_hits)
+        payload = {
+            "ok": bool(matches),
+            "vram": str(args.vram),
+            "screened_streams": len(streams),
+            "matching_streams": len(matches),
+            "top": [m.as_dict() for m in matches[:args.top]],
+        }
+        # Print the same payload that goes into the report: dropping "top"
+        # here made the ranking work vanish when nobody named --report.
+        print(json.dumps(payload, ensure_ascii=False))
+        if args.report:
+            Path(args.report).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8", newline="\n")
+        return 0 if payload["ok"] else 1
 
     if args.action == "stripfont":
         from glyphwerk.gfx.stripfont import Strip, build_font, render
@@ -1291,7 +1394,7 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("action", choices=["describe", "export", "import", "label", "sheet-label",
                                        "stripfont", "stripfont-batch", "stripfont-scan",
                                        "harvest-glyphs", "font-lint", "obj-frames",
-                                       "inventory"])
+                                       "inventory", "on-screen", "completion"])
     pg.add_argument("--rom", help="describe/export/import/label/sheet-label/harvest-glyphs/font-lint/obj-frames/inventory: the ROM file or the manifest ROM")
     pg.add_argument("--manifest", help="describe/export/import: asset manifest JSON")
     pg.add_argument("--name", help="export/import: asset name")
@@ -1341,10 +1444,39 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--min-frames", type=int, default=3,
                     help="obj-frames: entries a run needs to count as a table (default 3)")
     pg.add_argument("--window", help="inventory: MIN:MAX unpacked size a renderer looked at (default: all)")
+    pg.add_argument("--assets", action="store_true",
+                    help="inventory: write every referenced stream as an 'assets' list, not just "
+                         "the top ten; 'on-screen --inventory' ranks that list")
     pg.add_argument("--min-tiles", type=int, default=3,
                     help="inventory: tiles a missed stream needs to hold a word (default: 3)")
     pg.add_argument("--top", type=int, default=10,
-                    help="obj-frames: biggest tables to list; inventory: busiest streams to list (default 10)")
+                    help="obj-frames: biggest tables to list; inventory: busiest streams to list (default 10); "
+                         "on-screen: best matches to report (default 10)")
+    pg.add_argument("--vram", help="on-screen: raw VRAM dump (mgba_vramdump writes <prefix>_VRAM.bin)")
+    pg.add_argument("--sheet", help="on-screen: one LZ77 offset to prove on screen (hex or dec)")
+    # One flag, two readers: both take the JSON that 'gfx inventory' writes.
+    pg.add_argument("--inventory",
+                    help="on-screen: inventory JSON (written with --assets) to rank instead of "
+                         "scanning the ROM; completion: the LZ77 inventory report")
+    pg.add_argument("--pointer", action="store_true",
+                    help="on-screen --sheet: read the sheet offset as a pointer site "
+                         "and decompress its target")
+    pg.add_argument("--sheet-bytes", type=int,
+                    help="on-screen --sheet: read uncompressed tiles of this many bytes "
+                         "instead of an LZ77 stream")
+    pg.add_argument("--min-hits", type=int,
+                    help="on-screen: matched non-flat tiles needed to count "
+                         "(default 2 for --sheet, 1 when ranking)")
+    pg.add_argument("--tile-size", type=int, choices=(32, 64),
+                    help="on-screen: bytes per tile, 32 for 4bpp (default) or 64 for 8bpp")
+    pg.add_argument("--min-ratio", type=float,
+                    help="on-screen --sheet: require at least this share of the sheet's tiles")
+    pg.add_argument("--coverage", help="completion: the OCR coverage audit report")
+    pg.add_argument("--objects", help="completion: the OBJ-frame screen report")
+    pg.add_argument("--gate", help="completion: the asset-diff gate report")
+    pg.add_argument("--status", help="completion: the text-sheet status manifest")
+    pg.add_argument("--strict", action="store_true",
+                    help="completion: exit 1 when the verdict is not complete")
     pg.set_defaults(func=_cmd_gfx)
 
     plang = sub.add_parser("language", help="Check target alphabets and plan one-byte remaps")
@@ -1501,7 +1633,10 @@ def main(argv: list[str] | None = None) -> int:
                   "harvest-glyphs": ["rom", "job", "letters"],
                   "font-lint": ["rom", "table_offset", "codepoints"],
                   "obj-frames": ["rom"],
-                  "inventory": ["rom"]}[args.action]
+                  "inventory": ["rom"],
+                  "on-screen": ["rom", "vram"],
+                  "completion": ["inventory", "coverage", "objects", "gate", "status",
+                                 "out"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":

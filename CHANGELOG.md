@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### Report: numbers match the shipped build again
+- [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
+
+### `gfx on-screen`: prove a sheet is loaded
+- New `glyphwerk gfx on-screen` compares a decoded sheet with a VRAM dump and counts how many of its non-flat tiles are present. Used as the machine-checked half of "this label was seen on a real screen": `--sheet` gates one stream (optionally with `--min-ratio`), `--inventory` ranks every referenced stream, and `--sheet-bytes` reads the few uncompressed sheets that have no LZ77 header. Reports offsets and counts only, never pixels. On a Pewter City dump the top hit is the map tileset (519 of 560 tiles); a short cable-club dialog cannot fake a match because blank and flat tiles are ignored.
+- One-sheet mode needs two matching tiles by default: a single non-flat tile occurs on any busy screen by accident. `--min-hits 1` lowers the bar for a genuinely one-tile sheet. `--tile-size 64` compares 8bpp tiles. `--pointer`, `--sheet-bytes`, `--min-ratio` and `--tile-size` are refused without `--sheet`, and the ranking now prints the same `top` list it writes into `--report` instead of dropping it.
+- `gfx inventory --assets` writes every referenced stream as an `assets` list; the ranking refuses a summary-only inventory instead of screening ten rows while claiming the ROM.
+- `--inventory` is one flag for two readers: `gfx on-screen` ranks the `assets` list and `gfx completion` reads the same report.
+
+### `gfx screen --png`: look at a decoded screen without an emulator
+- `python -m glyphwerk.gfx.screen --rom ROM --job JOB --png DIR` writes one 256x256 preview per screen job of the input ROM. With `--out-rom` the preview therefore shows the state before that run, never the patch. The pixels are the decoded 4 bpp palette indices, the palette is a grey ramp (index 0 white, higher indices darker) and not the game's colours. `--check` still measures only; `--png` may be combined with it or with `--out-rom`.
+- The preview checks the job's listed pointer sites first, so a build that moved a sheet is refused with the site and both words instead of being previewed under the old name. `--check` uses the same guard.
+- `examples/screen_preview_demo/run_demo.py` draws its own block letters into a synthetic 256x256 screen, compresses the tile block and tilemap, and shows the real CLI writing `demo.png`; `tests/test_screen_preview_demo.py` pins the indices. No game data.
+- Tests in `tests/test_gfx_screen.py`: the round trip through `read_png` keeps the inked and the untouched index, a short buffer is refused, the CLI writes one file per job, a moved pointer fails by name, `--png` and `--check` run in one call, and a name that would leave the folder or repeat another job is refused.
+- Job names are file names, not paths: `preview_path` rejects empty names, `.`/`..`, separators, null bytes and surrounding spaces, and two jobs with the same name are refused instead of overwriting each other. Names that differ only in case count as the same name, because macOS and Windows would write the same file.
+- `--png` and `--read` are refused in one call: the preview shows the input ROM as measured, while `--read` follows the pointers of a built ROM.
+
+### `gfx screen --read`: read a baked screen back to text
+- `python -m glyphwerk.gfx.screen --check --alphabet out.json` writes the harvested letter art of a job; `--read --alphabet out.json --report r.json` transcribes every line band of a built ROM and compares it to the job's `new_text`. A run that matches no saved letter becomes `?` with its x position in `unknown`, and the command exits 1. A wrong or clipped glyph is named instead of read as "close enough".
+- `alphabet_to_dict` / `alphabet_from_dict` keep the art as validated JSON: one-character keys plus `.final` (the wide sentence period, kept apart from the ellipsis dot), one width per art, only the three cells the model knows. `--height` sets the band rows (default 16, the ending screen's face is 20); `--read` refuses to be combined with `--check` or `--out-rom`.
+- `harvest`, `replay` and `transcribe` agree on the game's clipped shadow column: only a line's last run may differ in that one column, and `harvest` keeps the fuller art regardless of line order. A clipped shadow mid-line still fails. The six Link screens now measure in one pass (19 lines, 41 arts) instead of one per screen.
+- Tests in `tests/test_gfx_screen.py`: round trip through the alphabet, a painted space, an unmatched run at its x, the JSON guard, the CLI report with its exit codes, and both sides of the clipped-shadow rule.
+
+### `gfx screen --scan`: find screens without an offset table
+- `glyphwerk.gfx.screen.find_screens` and `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` find a screen by its shape: two adjacent words that point at an LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block holds. A lone pointer or a sheet without its map fails the check, so the pair is found without knowing where the record lives. On the Radical Red build the walk finds 18 screens, 7 of them draw text (all 7 are translated), where a sheet-at-a-time inventory of the same ROM reported 0 readable text sheets. The seven are also the only screens whose sheet holds a whole letterform family (20 or more distinct donor masks), so the two rules name the same seven.
+
+### `gfx completion`: the graphics end state as one recomputed verdict
+- `glyphwerk gfx completion --inventory … --coverage … --objects … --gate … --status … --out … --report …` joins the five audit reports (LZ77 inventory, OCR coverage, OBJ-frame screen, asset gate, text-sheet manifest) into one JSON record plus a Markdown table. Counts, offsets and flags only, no ROM bytes and no decoded pixels.
+- The verdict is computed, not retyped: readable words left, text sheets proven only offline, dropped/added asset sites and unexpected gate changes each become a named open point. `--strict` exits `1` when the verdict is not complete, so a release script can stop on it.
+- Every input is checked by key and version before use; a report from another schema is named by its own key instead of reading as a zero. A payload written before the field existed is read as version 1 and listed under `report_versions`, so a mixed report set stays visible.
+- `asset_set_carries_over` states whether the OCR counts measured on the base asset set apply to the patched build: only a gate with no dropped and no added site proves it.
+- `tests/test_gfx_completion.py` pins the join on synthetic reports: one offline sheet blocks the complete flag, a dropped site blocks the carry-over, a missing key is refused by name, and `--strict` returns `1`/`0` as documented.
+
 ### Asset QA demo
 - `examples/asset_qa_demo/run_demo.py` builds a synthetic 64 KiB image (own block-letter sign and icons, GBA addressing, no ROM) and patches it twice. The careless build writes a grown sign in place and destroys the badge icons behind it. Both builds pass size, self-decode and `gfx_pointers` checks; `glyphwerk.gfx.assetdiff --strict` passes the careful build and names both badge pointer sites as `dropped` in the careless one. See [docs/QA_DEMO.md](docs/QA_DEMO.md); `tests/test_asset_qa_demo.py` pins the result.
 
@@ -18,7 +51,6 @@
 ### `gfx ribbon`: repaint a proportional baked ribbon
 - `python -m glyphwerk.gfx.ribbon` (not a `glyphwerk gfx` action yet) reads a baked copyright strip as one row-major line, measures the proportional advance from the ink gaps, harvests every letter and refuses a donor whose own text does not reproduce its pixels. English company names are copied as pixel spans.
 - Without a `limit` in the job the slot is the length the stored stream occupies, so a grown German text cannot overwrite the asset behind it; the clear pass covers the whole strip including column 0.
-
 ### `l10n width`: pages taller than the window
 - `width_audit` now also counts the lines of every page against the window's `max_lines` (or a `--max-lines` override). A fixed page (`\n`) does not scroll, so a third line is clipped; a page with `\l` scrolls on purpose and stays silent. Only growth over the source page is reported, so pre-existing English pages with more lines do not fail the audit. The report adds `overfull_page_entries` and `overfull_pages`.
 
@@ -119,6 +151,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 - `gfx sheet-label` repaints words that are pixels inside a compressed sheet: the font is measured from the visible English, `glyphs` supply letterforms German needs, `source_sha256` pins the strip and `relocate` moves a grown sheet with its pointers.
 - `gfx harvest-glyphs` collects those missing letterforms from another measured strip and writes a `glyphs` fragment a job can paste: a donor only counts when its own text is reproduced pixel for pixel, two donors may not disagree about a letter's art, and the widest advance wins because a trailing glyph can only be measured with the minimum gap.
 - `gfx sheet-label` now batches a sheet: every job on it is painted before the sheet is compressed and placed once, so a label that shrinks the stream no longer makes a later label look too big for a sheet that still fits. `align: "center"` centres a word in a fixed plaque, `clear: "ink"` repaints only the old letterforms so a frame and the scenery inside it survive, and top-level `font`/`glyphs` are shared defaults for many labels on one sheet.
+- `clear_rows`/`clear_cols` are documented and enforced as `[start, end)`: centring uses the same exclusive end as painting, so a centred word is no longer one pixel off and a word wider than its clear range is refused instead of silently cut. `proportional: true` exposes the proportional-line fitter (mixed letter and word gaps, `insets` for cells that start left of their ink) as a job field; `monospace` and `proportional` are mutually exclusive, and a `capacity` written as hex no longer crashes the sheet reader. A relocation that finds no free block reports the sheet names instead of a bare `MemoryError`.
 
 ### Safety, bot and project
 - Guarded in-place ROM operations with interior-reference checks, plus native print evidence (#37).
