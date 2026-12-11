@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### `l10n build`: shared suffixes as their own entries (#139)
+- A message that reuses the tail of a longer message is a catalog entry of its own. When the longer text changes, the shared tail takes a relocated copy and its pointer sites are retargeted instead of reading a cut fragment.
+- The interior-reference scan now only treats a copy as its entry's reader after that copy really received the new bytes (it was written in place, or at least one of its pointers was retargeted). Copies that kept the source text still surface as interior references instead of hiding behind an older copy list.
+
 ### Report: numbers match the shipped build again
 - [docs/REPORT_RADICAL_RED_2026-12.md](docs/REPORT_RADICAL_RED_2026-12.md) still carried the numbers of an earlier catalog and ROM. It now states what the shipped files actually contain: 12,780 entries (787,538 characters / 104,228 words), 235 translation batches, 7,976 entries that must move, 11,788 retargeted pointer sites, 577,795 relocated bytes of 1,375,712. Determinism is re-proven: two fresh builds and the shipped text ROM all hash to `9fa49531…d788`. Graphics: 6 of 8 text sheets proven on a native screen, 2 offline-only with their reason, `graphics_complete: false`. Bot coverage: 391 of 12,780 entries (3.059 %) over 103 traces.
 
@@ -67,6 +71,8 @@
 
 ### `l10n build` pointer gates (#86, #88, #42)
 - Interior references: before writing, the build lists every ROM word that points *into* a changed string (in-place copies and copies left behind by a relocation). Each one is a problem unless `--pointer-review` classifies it as incidental `data`; real readers and stale reviews keep blocking (#86).
+- A word that points at the first byte of another catalog entry is that entry's own reader, not an interior reference. Shared suffixes can therefore be translated as their own entry: the word keeps pointing at the suffix, the containing string grows and moves.
+- A shared suffix is relocated when the containing string stays in place. Two entries whose copies nest cannot both be written where they are: the containing string writes over the suffix. The inner entry now always takes a relocated copy, its sites are retargeted, and the readback checks its new home.
 - Skipped pointer sites are listed per entry with their reason (`header`, `table_base`, `gfx`, `stale`). Skipped sites that the game still reads are reported as `missing_relocations`; `--strict-relocations` turns them into problems for release builds (#88).
 - `docs/GUARDED_RELEASE.md` shows one script operand and one incidental data pattern with the same target, and a test proves that only the reviewed data case passes (#42).
 
