@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### BPS patches in the reference format (#89)
+- `encode_bps` and `decode_bps` use the BPS number encoding of the reference (the last byte carries bit 7, one is subtracted after every byte) instead of LEB128, and sign-magnitude relative offsets instead of zigzag. A patch produced by Glyphwerk is no longer Glyphwerk-only: standard patchers can read it, and Glyphwerk can read patches from Floating IPS and other writers.
+- `SourceCopy` and `TargetCopy` move running cursors as the format specifies. Two moved blocks used to point at the wrong place; a hand-built reference patch with four `SourceCopy` actions and a `TargetCopy` test pin the semantics, and golden byte strings from a Flips header (`00 7f 7e 8e` = 33554432) pin the encoding.
+- `decode_bps` lets a `TargetCopy` repeat a run past the bytes written so far, as the reference RLE does; the browser patcher got the same bound.
+- `tests/fixtures/bps/flips_linear.bps.bin` is a patch written by Floating IPS v198 (`--bps-linear`, libbps) from the two synthetic fixture files; Glyphwerk did not write it. `decode_bps` and `web/patcher.js` reproduce `target.bin` from it, and `node web/patcher.test.mjs` pins fixed byte vectors. The `.bin` suffix keeps `.gitignore` and `glyphwerk secret-scan` strict: no `.bps` file enters the repository.
+
 ### `gfx screen`: the review fixes from #141
 - `harvest` takes the job's `field` (its background index) and refuses a letter cell that holds a third colour, by letter and position, instead of turning the gloss or mid tone into a hole. Callers that only measure art pass no field and keep working.
 - The wide sentence period advances by its painted width plus the letter gap, so a line that ends past its box is caught; the last dot of an ellipsis stays a narrow dot, as in `replay`.
@@ -212,7 +218,7 @@ The localization release. Glyphwerk is now a full pipeline for translation teams
 
 ### Known issues
 Found while checking this release; each is tracked as an issue and is due before or right after the tag.
-- **BPS (#81):** the number encoding and the SourceCopy/TargetCopy offsets do not follow the BPS format yet. Patches from `glyphwerk release` round-trip in Glyphwerk and in the web patcher, but Floating IPS and other BPS patchers reject them, and Glyphwerk cannot read their patches. Until this is fixed, build public patches with `glyphwerk bps create --flips-bin …`.
+- **BPS (#81, fixed in #89):** the number encoding and the SourceCopy/TargetCopy offsets did not follow the BPS format. Patches from `glyphwerk release` round-tripped in Glyphwerk and in the web patcher, but Floating IPS and other BPS patchers rejected them, and Glyphwerk could not read their patches. Fixed after 1.0.0; until you are on that commit, build public patches with `glyphwerk bps create --flips-bin …`.
 - **`l10n build` (#76):**
   - An in-place write does not yet check pointers that reach into the middle of a string.
   - A full free-space pool raises an error instead of reporting the entry.
