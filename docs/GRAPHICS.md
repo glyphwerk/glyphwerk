@@ -405,6 +405,35 @@ finds the same field and ink; `fit` still refuses it, because that line kerns
 (`t` is 6 and 5 px wide in different places) and no single advance per letter can
 reproduce it.
 
+## 7. Coverage: which sheets were ever on a screen
+
+One dump answers "is this sheet loaded right now". `gfx screens` answers the coverage question instead, over a whole set of dumps:
+
+```
+# every *_VRAM.bin in the directory counts as one screen
+glyphwerk gfx screens --rom game.gba --dump dumps/ \
+    --inventory inventory.json --min-ratio 0.9 --top 10 --report screens.json
+```
+
+A sheet counts for a screen when at least `--min-ratio` (default `0.9`) of its useful tiles are in that screen's VRAM - a 560-tile tileset never fits completely into 798 tile slots, so demanding a full match would hide exactly the sheets that matter. `--dump` is repeatable and takes either a file or a directory of `*_VRAM.bin` files; `--inventory` needs the same `assets` list as `on-screen` and is refused otherwise.
+
+The report separates what a coverage claim needs: `screened_streams`, `streams_with_tiles`, `seen_on_a_screen`, `seen_fully` and `never_seen`, plus the screens by file name and the best rows. Counts and offsets only, no pixels.
+
+Every row also names the dumps it was seen on, and `--report-md` writes the same numbers as a table a reviewer can check by hand:
+
+```
+glyphwerk gfx screens --rom game.gba --dump dumps/ --inventory inventory.json \
+    --report screens.json --report-md screens.md
+```
+
+| sheet | tiles | best | ratio | screens |
+| --- | --- | --- | --- | --- |
+| `0x026D9C0` | 85 | 85 | 1.00 | `overworld_VRAM.bin`, `menu_VRAM.bin` |
+
+A total like "15 sheets seen" is not checkable on its own; the dump names make the jump from the number back to a savestate that can be reproduced. Sheets that were never seen stay in the counts and are deliberately absent from the table - the table is a list of proofs, not of guesses.
+
+Example from Radical Red 4.1 with eight dumps (overworld, battle, party list, party actions, item pocket, key-items pocket, Poké Ball pocket, Pokédex): 15 of 9,998 sheets with tiles appear on at least one screen, 14 of them completely. The large remainder is expected and is not a defect: VRAM holds 798 tiles at a time, so most of the 10,010 referenced streams belong to maps, trainers and menus that were never visited. The number is honest in both directions - it grows when more screens are sampled and it never claims a sheet was seen that nobody loaded.
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.
