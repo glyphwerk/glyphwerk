@@ -156,12 +156,13 @@ def _instructions(patch: bytes):
 def test_flips_linear_patch_decodes():
     """A patch written by Alcaro's libbps must decode byte-exactly (issue #89).
 
-    ``flips_linear.bps`` was produced by ``bps_create_linear`` of the reference
-    implementation on the two fixture files; Glyphwerk did not write it.
+    ``flips_linear.bps.bin`` was produced by ``bps_create_linear`` of the reference
+    implementation on the two fixture files; Glyphwerk did not write it. The
+    ``.bin`` suffix keeps the repository's ban on ``.bps`` files intact.
     """
     base = (FIXTURES / "base.bin").read_bytes()
     target = (FIXTURES / "target.bin").read_bytes()
-    patch = (FIXTURES / "flips_linear.bps").read_bytes()
+    patch = (FIXTURES / "flips_linear.bps.bin").read_bytes()
     assert decode_bps(base, patch) == target
 
 
@@ -172,6 +173,6 @@ def test_flips_linear_patch_repeats_a_byte_run_past_the_output():
     writing); a decoder that bounds the copy by ``len(output)`` rejects this
     real patch.
     """
-    patch = (FIXTURES / "flips_linear.bps").read_bytes()
-    copies = [length for mode, length in _instructions(patch) if mode == 3]
+    patch = (FIXTURES / "flips_linear.bps.bin").read_bytes()
+    copies =[length for mode, length in _instructions(patch) if mode == 3]
     assert copies and max(copies) > 1

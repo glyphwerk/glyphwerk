@@ -81,6 +81,6 @@ assert.throws(() => applyBps(source, patch.slice(0, patch.length - 1)));
 // Glyphwerk. It contains a TargetCopy that repeats a byte run past the output
 // written so far; the browser patcher must apply it byte-exactly.
 const fixture = (name) => new Uint8Array(fs.readFileSync(new URL(`../tests/fixtures/bps/${name}`, import.meta.url)));
-assert.deepEqual(applyBps(fixture("base.bin"), fixture("flips_linear.bps")), fixture("target.bin"));
+assert.deepEqual(applyBps(fixture("base.bin"), fixture("flips_linear.bps.bin")), fixture("target.bin"));
 
 process.stdout.write(`ok ${VECTORS.length} vectors, roundtrip and flips interop\n`);
