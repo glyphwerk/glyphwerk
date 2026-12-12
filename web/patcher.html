@@ -69,7 +69,15 @@
   </footer>
 </main>
 <script type="module">
-import { applyBps, crc32, parseBpsHeader, sha1Hex } from "./patcher.js";
+import { applyBps, crc32, isLegacyBps, parseBpsHeader, sha1Hex } from "./patcher.js";
+
+// A patch from Glyphwerk before #89 applies here, but not in other patchers.
+const LEGACY_HINT = "\nHinweis: alter Glyphwerk-Patch (vor #89). Dieser Patcher kann ihn anwenden, andere Patcher wie Floating IPS nicht. " +
+  "Wer ihn veröffentlicht, kann mit „glyphwerk bps convert“ einen Standard-Patch daraus machen.";
+const readHeader = (bytes) => {
+  const legacy = isLegacyBps(bytes);
+  return { ...parseBpsHeader(bytes, { legacy }), legacy };
+};
 
 const $ = (id) => document.getElementById(id);
 const state = { rom: null, romName: "", patch: null, patchName: "", release: null, output: null };
@@ -125,8 +133,9 @@ async function loadPatchFromRelease() {
     }
     state.patch = bytes;
     state.patchName = state.release.patch.file;
-    const header = parseBpsHeader(bytes);
-    log(`Patch geladen: ${state.patchName}\nGröße ${header.sourceSize.toLocaleString("de-DE")} → ${header.targetSize.toLocaleString("de-DE")} Byte\nMeta: ${header.metadata || "—"}`);
+    const header = readHeader(bytes);
+    log(`Patch geladen: ${state.patchName}\nGröße ${header.sourceSize.toLocaleString("de-DE")} → ${header.targetSize.toLocaleString("de-DE")} Byte\nMeta: ${header.metadata || "—"}` +
+      (header.legacy ? LEGACY_HINT : ""));
     updateApply();
   } catch (err) {
     log(`Patch konnte nicht geladen werden: ${err.message}`, "bad");
@@ -172,10 +181,10 @@ wireDrop("romDrop", "romFile", async (file) => {
 wireDrop("patchDrop", "patchFile", async (file) => {
   const bytes = new Uint8Array(await file.arrayBuffer());
   try {
-    const header = parseBpsHeader(bytes);
+    const header = readHeader(bytes);
     state.patch = bytes;
     state.patchName = file.name;
-    log(`Patch geöffnet: ${file.name}\nMeta: ${header.metadata || "—"}`);
+    log(`Patch geöffnet: ${file.name}\nMeta: ${header.metadata || "—"}` + (header.legacy ? LEGACY_HINT : ""));
   } catch (err) {
     log(`Kein gültiger BPS-Patch: ${err.message}`, "bad");
   }
@@ -207,7 +216,8 @@ $("apply").addEventListener("click", async () => {
     $("download").disabled = false;
     log(
       `Fertig in ${ms} ms.\n${output.length.toLocaleString("de-DE")} Byte · SHA-256 ${digest}\n` +
-      (match ? "✓ Prüfsumme stimmt." : "⚠ Prüfsumme weicht vom Index ab."),
+      (match ? "✓ Prüfsumme stimmt." : "⚠ Prüfsumme weicht vom Index ab.") +
+      (isLegacyBps(state.patch) ? LEGACY_HINT : ""),
       match ? "ok" : "bad",
     );
   } catch (err) {

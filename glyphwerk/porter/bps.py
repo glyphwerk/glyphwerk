@@ -9,12 +9,18 @@ that is identical to the source at the same offset becomes a ``SourceRead`` and
 everything else becomes a literal ``TargetRead`` run (with a bounded
 ``SourceCopy`` attempt for moved blocks). It is a correct, dependency-free
 encoder, not a byte-optimal one.
+
+Patches written by Glyphwerk before #89 (6 to 12 December 2026) use LEB128
+numbers; no other patcher can read them. :func:`decode_bps` still reads them,
+with a :class:`LegacyBpsWarning`, and :func:`convert_legacy_bps` rewrites one
+as a standard patch for the same base and target.
 """
 from __future__ import annotations
 
 import shutil
 import struct
 import subprocess
+import warnings
 import zlib
 from pathlib import Path
 
@@ -27,6 +33,15 @@ TARGET_COPY = 3
 
 class BpsError(ValueError):
     """A malformed patch, a checksum mismatch or an unsupported input."""
+
+
+class LegacyBpsWarning(UserWarning):
+    """The patch was written by Glyphwerk before #89: Glyphwerk reads it, other patchers cannot."""
+
+
+LEGACY_NOTE = ("this patch was written by Glyphwerk before #89 (LEB128 numbers): Glyphwerk applies it, "
+               "but Floating IPS, beat and browser patchers cannot. 'glyphwerk bps convert' writes a "
+               "standard patch for the same ROMs")
 
 
 # BPS does not use LEB128. The reference encoder marks the *last* byte with bit
@@ -79,10 +94,27 @@ def _signed(value: int) -> bytes:
     return _varint((abs(value) << 1) | (1 if value < 0 else 0))
 
 
-def _read_signed(data: bytes, pos: int) -> tuple[int, int]:
-    raw, pos = _read_varint(data, pos)
+def _read_signed(data: bytes, pos: int, read=None) -> tuple[int, int]:
+    raw, pos = (read or _read_varint)(data, pos)
     magnitude = raw >> 1
     return (-magnitude if raw & 1 else magnitude), pos
+
+
+def _read_leb128(data: bytes, pos: int) -> tuple[int, int]:
+    """The number encoding of Glyphwerk's writer before #89: plain LEB128 (bit 7 means *more* bytes follow)."""
+    value = 0
+    shift = 0
+    while True:
+        if pos >= len(data):
+            raise BpsError("truncated varint")
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+        if shift > 63:
+            raise BpsError("varint is too long")
 
 
 def _equal_run(base: bytes, target: bytes, start: int) -> int:
@@ -190,13 +222,85 @@ def encode_bps(
     return bytes(out)
 
 
-def decode_bps(base: bytes, patch: bytes) -> bytes:
-    """Apply a BPS patch in memory and verify every CRC it carries."""
+def decode_bps(base: bytes, patch: bytes, *, legacy: bool = True) -> bytes:
+    """Apply a BPS patch in memory and verify every CRC it carries.
+
+    With ``legacy`` (the default) a patch from Glyphwerk's writer before #89 is
+    still applied, with a :class:`LegacyBpsWarning`; the CRCs decide, so a
+    damaged standard patch is never mistaken for one. Release checks pass
+    ``legacy=False``: a patch that is shipped must be readable everywhere.
+    """
+    try:
+        return _decode(base, patch, legacy=False)[0]
+    except BpsError as err:
+        if not legacy:
+            raise
+        try:
+            output = _decode(base, patch, legacy=True)[0]
+        except BpsError as old:
+            # Both readings failed (wrong ROM, damaged patch): report the reading the patch is
+            # really written in, so an old patch does not show sizes read in the wrong format.
+            if _well_formed(patch, _read_leb128) and not _well_formed(patch, _read_varint):
+                raise BpsError(f"{old} (patch in the pre-#89 Glyphwerk format)") from None
+            raise err from None
+    warnings.warn(LEGACY_NOTE, LegacyBpsWarning, stacklevel=2)
+    return output
+
+
+def _well_formed(patch: bytes, read) -> bool:
+    """Whether ``patch`` parses in this number format without any ROM: the actions end exactly
+    at the checksums and add up to the target size. In the wrong format that practically never holds."""
+    try:
+        if patch[:4] != MAGIC:
+            return False
+        _, pos = read(patch, 4)
+        target_size, pos = read(patch, pos)
+        metadata_size, pos = read(patch, pos)
+        pos += metadata_size
+        end = len(patch) - 12
+        total = 0
+        while pos < end:
+            raw, pos = read(patch, pos)
+            length = (raw >> 2) + 1
+            if raw & 3 == TARGET_READ:
+                pos += length
+            elif raw & 3 in (SOURCE_COPY, TARGET_COPY):
+                _, pos = read(patch, pos)
+            total += length
+            if total > target_size:
+                return False
+        return pos == end and total == target_size
+    except BpsError:
+        return False
+
+
+def is_legacy_bps(base: bytes, patch: bytes) -> bool:
+    """True when ``patch`` is a complete, CRC-correct patch for ``base`` in the pre-#89 Glyphwerk format."""
+    try:
+        _decode(base, patch, legacy=True)
+    except BpsError:
+        return False
+    return True
+
+
+def convert_legacy_bps(base: bytes, patch: bytes) -> bytes:
+    """Rewrite a pre-#89 Glyphwerk patch as a standard BPS patch: same base, same target, same metadata."""
+    target, metadata = _decode(base, patch, legacy=True)
+    fresh = encode_bps(base, target, metadata=metadata)
+    if _decode(base, fresh, legacy=False)[0] != target:
+        raise BpsError("the rewritten patch does not reproduce the target")
+    return fresh
+
+
+def _decode(base: bytes, patch: bytes, *, legacy: bool) -> tuple[bytes, bytes]:
+    """Output and metadata of ``patch``; ``legacy`` reads the pre-#89 Glyphwerk format."""
+    read = _read_leb128 if legacy else _read_varint
     if len(patch) < 4 + 12 + 4 or patch[:4] != MAGIC:
         raise BpsError("not a BPS patch")
-    source_size, pos = _read_varint(patch, 4)
-    target_size, pos = _read_varint(patch, pos)
-    metadata_size, pos = _read_varint(patch, pos)
+    source_size, pos = read(patch, 4)
+    target_size, pos = read(patch, pos)
+    metadata_size, pos = read(patch, pos)
+    metadata = patch[pos : pos + metadata_size]
     pos += metadata_size
     if source_size != len(base):
         raise BpsError(f"source size mismatch: patch wants {source_size}, got {len(base)}")
@@ -212,7 +316,7 @@ def decode_bps(base: bytes, patch: bytes) -> bytes:
     target_offset = 0
     body_end = len(patch) - 12
     while pos < body_end:
-        raw, pos = _read_varint(patch, pos)
+        raw, pos = read(patch, pos)
         length = (raw >> 2) + 1
         mode = raw & 3
         if mode == SOURCE_READ:
@@ -228,16 +332,20 @@ def decode_bps(base: bytes, patch: bytes) -> bytes:
             output += chunk
             pos += length
         elif mode == SOURCE_COPY:
-            delta, pos = _read_signed(patch, pos)
+            delta, pos = _read_signed(patch, pos, read)
             source_offset += delta
+            if source_offset < 0:  # a negative slice start would wrap around to the end of the source
+                raise BpsError("SourceCopy before the start of the source")
             chunk = base[source_offset : source_offset + length]
             if len(chunk) != length:
                 raise BpsError("SourceCopy past the end of the source")
             output += chunk
             source_offset += length
         else:
-            delta, pos = _read_signed(patch, pos)
-            target_offset += delta
+            delta, pos = _read_signed(patch, pos, read)
+            # the pre-#89 reader took the offset from the end of the output, not from a running cursor
+            # (its writer never emitted a TargetCopy, so no such patch is known to exist)
+            target_offset = len(output) + delta if legacy else target_offset + delta
             start = target_offset
             if start < 0 or start >= len(output):
                 raise BpsError("TargetCopy before the start of the output")
@@ -258,7 +366,7 @@ def decode_bps(base: bytes, patch: bytes) -> bytes:
         raise BpsError(f"target size mismatch: patch says {target_size}, produced {len(output)}")
     if zlib.crc32(output) & 0xFFFFFFFF != expected_target_crc:
         raise BpsError("target CRC32 does not match the produced ROM")
-    return bytes(output)
+    return bytes(output), metadata
 
 
 # ---------------------------------------------------------------------------

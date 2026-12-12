@@ -42,12 +42,60 @@ export function readVarint(data, pos) {
   }
 }
 
-export function parseBpsHeader(patch) {
+export function readLeb128(data, pos) {
+  // Glyphwerk's writer before #89 used LEB128 (bit 7 means *more* bytes follow).
+  // Only for reading such old patches; nothing writes this format any more.
+  let value = 0;
+  let mul = 1;
+  for (;;) {
+    if (pos >= data.length) throw new Error("truncated BPS varint");
+    const byte = data[pos++];
+    value += (byte & 0x7f) * mul;
+    if (!(byte & 0x80)) return [value, pos];
+    mul *= 128;
+    if (mul > 2 ** 53) throw new Error("BPS varint is too long");
+  }
+}
+
+function wellFormed(patch, read) {
+  // Parses without any ROM: the actions must end exactly at the checksums and
+  // add up to the target size. In the wrong number format that practically never holds.
+  try {
+    if (patch.length < 16 || MAGIC.some((b, i) => patch[i] !== b)) return false;
+    let [, pos] = read(patch, 4);
+    const [targetSize, p2] = read(patch, pos);
+    const [metadataSize, p3] = read(patch, p2);
+    pos = p3 + metadataSize;
+    const end = patch.length - 12;
+    let total = 0;
+    while (pos < end) {
+      const [raw, next] = read(patch, pos);
+      pos = next;
+      const length = Math.floor(raw / 4) + 1;
+      const mode = raw % 4;
+      if (mode === TARGET_READ) pos += length;
+      else if (mode === SOURCE_COPY || mode === TARGET_COPY) pos = read(patch, pos)[1];
+      total += length;
+      if (total > targetSize) return false;
+    }
+    return pos === end && total === targetSize;
+  } catch {
+    return false;
+  }
+}
+
+/** True for a patch written by Glyphwerk before #89: this patcher applies it, other patchers cannot. */
+export function isLegacyBps(patch) {
+  return wellFormed(patch, readLeb128) && !wellFormed(patch, readVarint);
+}
+
+export function parseBpsHeader(patch, { legacy = false } = {}) {
   if (patch.length < 4 || MAGIC.some((b, i) => patch[i] !== b)) throw new Error("not a BPS patch");
+  const read = legacy ? readLeb128 : readVarint;
   let pos = 4;
-  const [sourceSize, p1] = readVarint(patch, pos);
-  const [targetSize, p2] = readVarint(patch, p1);
-  const [metadataSize, p3] = readVarint(patch, p2);
+  const [sourceSize, p1] = read(patch, pos);
+  const [targetSize, p2] = read(patch, p1);
+  const [metadataSize, p3] = read(patch, p2);
   pos = p3 + metadataSize;
   const metadata = new TextDecoder().decode(patch.slice(p3, pos));
   const view = new DataView(patch.buffer, patch.byteOffset, patch.byteLength);
@@ -64,12 +112,27 @@ export function parseBpsHeader(patch) {
 
 /**
  * Apply a BPS patch to the base ROM bytes and verify every checksum.
+ * A patch from Glyphwerk's writer before #89 (LEB128) is applied too; see isLegacyBps.
  * @param {Uint8Array} base
  * @param {Uint8Array} patch
  * @returns {Uint8Array}
  */
 export function applyBps(base, patch) {
-  const header = parseBpsHeader(patch);
+  try {
+    return decode(base, patch, false);
+  } catch (err) {
+    try {
+      return decode(base, patch, true);
+    } catch (old) {
+      if (isLegacyBps(patch)) throw new Error(`${old.message} (alter Glyphwerk-Patch vor #89)`);
+      throw err;
+    }
+  }
+}
+
+function decode(base, patch, legacy) {
+  const read = legacy ? readLeb128 : readVarint;
+  const header = parseBpsHeader(patch, { legacy });
   if (header.sourceSize !== base.length) {
     throw new Error(
       `Falsche Basis-ROM: Patch erwartet ${header.sourceSize} Byte, Datei hat ${base.length} Byte.`,
@@ -90,10 +153,11 @@ export function applyBps(base, patch) {
   const bodyEnd = patch.length - 12;
 
   while (pos < bodyEnd) {
-    const [raw, next] = readVarint(patch, pos);
+    const [raw, next] = read(patch, pos);
     pos = next;
-    const length = (raw >>> 2) + 1;
-    const mode = raw & 3;
+    // arithmetic, not >>> / &: a length above 2^30 would overflow 32-bit operators
+    const length = Math.floor(raw / 4) + 1;
+    const mode = raw % 4;
     if (outPos + length > output.length) throw new Error("Patch schreibt über das Ziel hinaus.");
     if (mode === SOURCE_READ) {
       output.set(base.subarray(outPos, outPos + length), outPos);
@@ -103,18 +167,20 @@ export function applyBps(base, patch) {
       pos += length;
       outPos += length;
     } else if (mode === SOURCE_COPY) {
-      const [rawDelta, after] = readVarint(patch, pos);
+      const [rawDelta, after] = read(patch, pos);
       pos = after;
       sourceOffset += rawDelta & 1 ? -(rawDelta >>> 1) : rawDelta >>> 1;
       if (sourceOffset < 0) throw new Error("SourceCopy vor dem Anfang der Basis-ROM.");
+      if (sourceOffset + length > base.length) throw new Error("SourceCopy hinter das Ende der Basis-ROM.");
       output.set(base.subarray(sourceOffset, sourceOffset + length), outPos);
       sourceOffset += length;
       outPos += length;
     } else {
-      const [rawDelta, after] = readVarint(patch, pos);
+      const [rawDelta, after] = read(patch, pos);
       pos = after;
       const delta = rawDelta & 1 ? -(rawDelta >>> 1) : rawDelta >>> 1;
-      targetOffset += delta;
+      // the pre-#89 reader counted from the end of the output, not from a running cursor
+      targetOffset = legacy ? outPos + delta : targetOffset + delta;
       const start = targetOffset;
       if (start < 0 || start >= outPos) throw new Error("TargetCopy vor dem Anfang der Ausgabe.");
       // The copy may read past the bytes written so far: it repeats the region

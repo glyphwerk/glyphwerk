@@ -16,7 +16,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from glyphwerk.porter.bps import BpsError, decode_bps, encode_bps
+from glyphwerk.porter.bps import LEGACY_NOTE, BpsError, decode_bps, encode_bps, is_legacy_bps
 
 SCHEMA_VERSION = 1
 
@@ -91,7 +91,7 @@ def create_release(
                           ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     patch = encode_bps(base, patched, metadata=metadata)
     # Prove the encoder before offering the file.
-    if decode_bps(base, patch) != patched:
+    if decode_bps(base, patch, legacy=False) != patched:
         raise BpsError("encoder produced a patch that does not reproduce the target")
     patch_name = f"{rid}-{version}.bps"
     (out / patch_name).write_bytes(patch)
@@ -150,11 +150,12 @@ def verify_release(base_rom: str | Path, patch_file: str | Path, *,
     base = Path(base_rom).read_bytes()
     patch = Path(patch_file).read_bytes()
     try:
-        produced = decode_bps(base, patch)
+        # a shipped patch must work in every patcher, so the pre-#89 format is an error here
+        produced = decode_bps(base, patch, legacy=False)
         error = None
     except BpsError as exc:
         produced = b""
-        error = str(exc)
+        error = LEGACY_NOTE if is_legacy_bps(base, patch) else str(exc)
     sha256 = _sha256(produced) if produced else None
     md5 = _md5(produced) if produced else None
     crc32 = _crc32(produced) if produced else None
