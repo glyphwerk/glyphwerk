@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+### Patches from before #89 still apply, and convert to standard BPS
+- Patches written by Glyphwerk between 6 and 12 December 2026 use LEB128 numbers. No other patcher reads them, and since #216 Glyphwerk did not either. `decode_bps` and `glyphwerk bps apply` read them again, with a `LegacyBpsWarning` and a note. The browser patcher applies them too and says so when the patch is opened.
+- `glyphwerk bps convert BASE OLD.bps NEW.bps` (and `convert_legacy_bps`) rewrites such a patch as a standard BPS patch for the same base, target and metadata, and checks the result before writing it. A standard patch is refused.
+- `release verify` and `create_release` stay strict: a shipped patch must work in every patcher, so the old format is an error there, named as such.
+- The old format is recognised without a ROM (`is_legacy_bps`, `isLegacyBps`): the actions must end exactly at the checksums and add up to the target size. When both readings fail (wrong ROM, damaged patch), the error comes from the format the patch is really written in, so it shows real sizes.
+- `decode_bps` refuses a `SourceCopy` before the start of the source; Python slicing used to wrap around to the end. The browser patcher refuses one past the end.
+
 ### BPS patches in the reference format (#89)
-- `encode_bps` and `decode_bps` use the BPS number encoding of the reference (the last byte carries bit 7, one is subtracted after every byte) instead of LEB128, and sign-magnitude relative offsets instead of zigzag. A patch produced by Glyphwerk is no longer Glyphwerk-only: standard patchers can read it, and Glyphwerk can read patches from Floating IPS and other writers.
+- `encode_bps` and `decode_bps` use the BPS number encoding of the reference (the last byte carries bit 7, one is subtracted after every byte) instead of LEB128; relative offsets stay sign and magnitude. A patch produced by Glyphwerk is no longer Glyphwerk-only: standard patchers can read it, and Glyphwerk can read patches from Floating IPS and other writers.
 - `SourceCopy` and `TargetCopy` move running cursors as the format specifies. Two moved blocks used to point at the wrong place; a hand-built reference patch with four `SourceCopy` actions and a `TargetCopy` test pin the semantics, and golden byte strings from a Flips header (`00 7f 7e 8e` = 33554432) pin the encoding.
 - `decode_bps` lets a `TargetCopy` repeat a run past the bytes written so far, as the reference RLE does; the browser patcher got the same bound.
 - `tests/fixtures/bps/flips_linear.bps.bin` is a patch written by Floating IPS v198 (`--bps-linear`, libbps) from the two synthetic fixture files; Glyphwerk did not write it. `decode_bps` and `web/patcher.js` reproduce `target.bin` from it, and `node web/patcher.test.mjs` pins fixed byte vectors. The `.bin` suffix keeps `.gitignore` and `glyphwerk secret-scan` strict: no `.bps` file enters the repository.

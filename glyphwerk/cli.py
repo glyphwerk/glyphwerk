@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import sys
+import warnings
 from dataclasses import asdict
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from glyphwerk.gates.native_print import check_native_prints
 from glyphwerk.gates.rom_header import check_rom_header_pointers
 from glyphwerk.gates.secret_scan import scan_directory
 from glyphwerk.gates.strcpy_safety import check_strcpy_safety
-from glyphwerk.porter.bps import apply_bps, create_bps
+from glyphwerk.porter.bps import LegacyBpsWarning, apply_bps, convert_legacy_bps, create_bps, is_legacy_bps
 from glyphwerk.porter.dex_wrap import wrap_balanced
 from glyphwerk.profile import load_profile
 from glyphwerk.rom.operations import apply_operations, interior_references, offset, sha256
@@ -148,8 +149,20 @@ def _cmd_gate(args: argparse.Namespace) -> int:
 def _cmd_bps(args: argparse.Namespace) -> int:
     if args.action == "create":
         create_bps(args.base, args.second, args.out, flips_bin=args.flips_bin)
+    elif args.action == "convert":
+        base, patch = Path(args.base).read_bytes(), Path(args.second).read_bytes()
+        if not is_legacy_bps(base, patch):
+            print("error: not a pre-#89 Glyphwerk patch for this base ROM (a standard patch needs no conversion)",
+                  file=sys.stderr)
+            return 1
+        _out(args.out).write_bytes(convert_legacy_bps(base, patch))
     else:
-        apply_bps(args.base, args.second, args.out, flips_bin=args.flips_bin)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", LegacyBpsWarning)
+            apply_bps(args.base, args.second, args.out, flips_bin=args.flips_bin)
+        for w in caught:
+            if issubclass(w.category, LegacyBpsWarning):
+                print(f"note: {w.message}", file=sys.stderr)
     print(f"OK: {args.out}")
     return 0
 
@@ -1394,11 +1407,12 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--strcpy-addr", type=lambda s: int(s, 0), default=None)
     pg.set_defaults(func=_cmd_gate)
 
-    pb = sub.add_parser("bps", help="Create or apply a BPS patch (pure Python, optional Flips)")
-    pb.add_argument("action", choices=["create", "apply"])
+    pb = sub.add_parser("bps", help="Create, apply or convert a BPS patch (pure Python, optional Flips)")
+    pb.add_argument("action", choices=["create", "apply", "convert"],
+                    help="convert: rewrite a patch from Glyphwerk before #89 (LEB128) as a standard BPS patch")
     pb.add_argument("base")
-    pb.add_argument("second", help="patched ROM (create) or .bps patch (apply)")
-    pb.add_argument("out")
+    pb.add_argument("second", help="patched ROM (create) or .bps patch (apply, convert)")
+    pb.add_argument("out", help="patch (create, convert) or patched ROM (apply)")
     pb.add_argument("--flips-bin", default=None)
     pb.set_defaults(func=_cmd_bps)
 

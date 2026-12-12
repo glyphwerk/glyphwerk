@@ -6,7 +6,7 @@
 // used before, uses bit 7 the other way round and cannot read a real patch.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { applyBps, crc32, parseBpsHeader, readVarint } from "./patcher.js";
+import { applyBps, crc32, isLegacyBps, parseBpsHeader, readVarint } from "./patcher.js";
 
 const VECTORS = [
   [[0x80], 0],
@@ -83,4 +83,42 @@ assert.throws(() => applyBps(source, patch.slice(0, patch.length - 1)));
 const fixture = (name) => new Uint8Array(fs.readFileSync(new URL(`../tests/fixtures/bps/${name}`, import.meta.url)));
 assert.deepEqual(applyBps(fixture("base.bin"), fixture("flips_linear.bps.bin")), fixture("target.bin"));
 
-process.stdout.write(`ok ${VECTORS.length} vectors, roundtrip and flips interop\n`);
+// Patches from Glyphwerk's writer before #89 (LEB128 numbers) exist in the wild:
+// they still apply here, and isLegacyBps tells them apart without any ROM.
+function leb(value) {
+  const out = [];
+  for (;;) {
+    const byte = value & 0x7f;
+    value = Math.floor(value / 128);
+    if (value === 0) {
+      out.push(byte);
+      return out;
+    }
+    out.push(byte | 0x80);
+  }
+}
+const BASE = Uint8Array.from({ length: 512 }, (_, i) => i & 0xff);
+const LIT = new TextEncoder().encode("Glyphwerk".repeat(20)); // 180 bytes: a two-byte action header
+const TARGET = Uint8Array.from([...BASE.slice(0, 100), ...LIT, ...BASE.slice(400, 450), ...BASE.slice(0, 20), ...BASE.slice(350)]);
+const META = new TextEncoder().encode('{"name":"Probe"}');
+const oldBody = [
+  ...leb(((100 - 1) << 2) | 0), // SourceRead 100
+  ...leb(((LIT.length - 1) << 2) | 1), ...LIT, // TargetRead
+  ...leb(((50 - 1) << 2) | 2), ...leb(400 << 1), // SourceCopy 50 from +400
+  ...leb(((20 - 1) << 2) | 2), ...leb((450 << 1) | 1), // SourceCopy 20 from -450
+  ...leb(((162 - 1) << 2) | 0), // SourceRead 162
+];
+const oldHead = [0x42, 0x50, 0x53, 0x31, ...leb(BASE.length), ...leb(TARGET.length), ...leb(META.length), ...META, ...oldBody,
+  ...le32(crc32(BASE)), ...le32(crc32(TARGET))];
+const legacy = Uint8Array.from([...oldHead, ...le32(crc32(Uint8Array.from(oldHead)))]);
+assert.equal(isLegacyBps(legacy), true);
+assert.equal(isLegacyBps(patch), false);
+assert.equal(isLegacyBps(fixture("flips_linear.bps.bin")), false);
+assert.equal(parseBpsHeader(legacy, { legacy: true }).metadata, '{"name":"Probe"}');
+assert.deepEqual(applyBps(BASE, legacy), TARGET);
+const otherRom = BASE.slice();
+otherRom[511] ^= 1;
+assert.throws(() => applyBps(otherRom, legacy), /CRC32.*vor #89/);
+assert.throws(() => applyBps(BASE.slice(0, 100), legacy), /Falsche Basis-ROM: Patch erwartet 512 Byte.*vor #89/);
+
+process.stdout.write(`ok ${VECTORS.length} vectors, roundtrip, flips interop and pre-#89 patches\n`);
