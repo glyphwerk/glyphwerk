@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `gfx screen`: the review fixes from #141
+- `harvest` takes the job's `field` (its background index) and refuses a letter cell that holds a third colour, by letter and position, instead of turning the gloss or mid tone into a hole. Callers that only measure art pass no field and keep working.
+- The wide sentence period advances by its painted width plus the letter gap, so a line that ends past its box is caught; the last dot of an ellipsis stays a narrow dot, as in `replay`.
+- The tile block is padded only up to the highest tile the tilemap shows, so an unchanged screen no longer grows when it is recompressed.
+- Tests: a third colour inside a letter, harvest without a field, the wide period's width, a flipped cell written back unflipped, an unchanged screen written in place.
+
 ### Bot: the bag pockets and the wallet (#130)
 - `glyphwerk.bot.bag` reads the Items, key-items and Poké Ball pockets plus the wallet out of an EWRAM dump: each pocket is a run of `u16 item id / u16 quantity` slots ending at a zero id, reached through the `SaveBlock1` pointer rather than a fixed address, and every check that fails is reported instead of read as garbage. The offsets were measured on Radical Red 4.1 and each one checked against the bag screen: Items at `0x165F4` (buying twelve Potions for 900 turned `(115, 1)` into `(115, 1), (13, 12)` while the screen showed Big Nugget then Potion x12, and money went 4232 → 4157 → 3332), key items at `0x16CFC` (Teachy TV, Berry Pouch, Exp. Share, Stat Scanner), Poké Balls at `0x16E28` (Poké Ball x2), money at `0x290`. The module no longer calls `0x298` the Items pocket: that slot held one Potion and stayed `(13, 1)` through the whole purchase, so it is the PC box, and reading it would have told the bot it owned an item it could not use in battle. Only the TM/HM and Berry pockets stay unread until their offsets are measured.
 - Every reader takes `offset`, `slots` and `encryption_key`, so a hack with a moved or encrypted save is read without patching the module: `VANILLA_FIRERED` carries the plain FireRed offsets from `pret/pokefirered` `include/global.h` (marked as decompilation, not measured here), and `src/item.c` / `src/money.c` XOR the quantity and the wallet, which a test covers. A wallet above 999,999 is reported with the missing key named instead of returned as a fortune.

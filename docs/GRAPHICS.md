@@ -209,8 +209,14 @@ including the relocation of the badge sheet that the script used to compute.
 A whole background is two LZ77 streams: one tile block and one 32x32 tilemap.
 `python -m glyphwerk.gfx.screen` (not a `glyphwerk gfx` action yet) decodes both, measures
 each line against its English text, replays the harvested alphabet, and
-recomposes only the cells whose 8x8 pattern changed. The job pins the decoded
-256x256 image by SHA-256, so a different English screen is refused instead of
+recomposes only the cells whose 8x8 pattern changed:
+
+```bash
+PYTHONPATH=. python -m glyphwerk.gfx.screen --rom base.gba --job screens/jobs.json \
+  --out-rom out.gba --report reports/screens.json
+```
+
+The job pins the decoded 256x256 image by SHA-256, so a different English screen is refused instead of
 repainted blindly.
 
 A stream that grows only moves when the job sets `relocate: true` **and** lists
