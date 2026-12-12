@@ -1,7 +1,8 @@
 # Review workshop without installation
 
 `web/review/` is the community side of review: a static page, ten cards, two
-verdicts (`Passt` / `Ändern`), no account, no download, no Python.
+verdicts (`Passt` / `Ändern`), no account and no Python installation for reviewers. The reviewer
+exports decisions by **downloading** a JSON file; there is no automatic upload.
 
 The local workshop (`glyphwerk l10n review`) is the opposite: it runs on the
 reviewer's machine and can show live checks. It is the better tool for a team.
@@ -130,3 +131,52 @@ pytest tests/test_review_cards.py        # ordering, skip, limit, no aliasing
 ```
 
 Both use synthetic strings only.
+
+## Task #156: repeatable synthetic Atlas → Studio → quick review smoke test
+
+The hosted-workshop first task must use **only generated demo data**. The
+following commands describe the public CLI path through the existing components;
+never add the generated SQLite database, cards or translations to Git.
+
+```sh
+# From the repository checkout (use disposable synthetic files):
+glyphwerk atlas demo demo.db --texts 300 --seed 1
+glyphwerk atlas query demo.db --stats
+glyphwerk atlas check demo.db
+
+glyphwerk studio open demo.db --rom-label 'DEMO 1.0' --user demo-reviewer
+# Visit the loopback Studio URL; stop the process before continuing.
+
+glyphwerk studio export demo.db catalog --rom-label 'DEMO 1.0' \
+  --user demo-reviewer --scope translated --exports exports
+# Use the catalog_...json path printed by the previous command:
+mkdir -p /tmp/quick-review
+glyphwerk l10n review-pack --catalog exports/catalog_translated_001.json \
+  --out /tmp/quick-review/cards.json --limit 10
+cp web/review/{index.html,review.js} /tmp/quick-review/
+python -m http.server 8768 --bind 127.0.0.1 --directory /tmp/quick-review
+# Visit http://127.0.0.1:8768/ to review ten generated cards.
+```
+
+The review pack intentionally omits `--rom`: the demo creates a synthetic
+hash registration, **not** a game ROM file. The quick review page therefore
+warns that ROM provenance is unknown. That is correct for this test.
+
+CI exercises this entire path automatically in `tests/test_hosted_task1.py`,
+including a live local Studio HTTP response, JSON card count and hash,
+and a local HTTP server for the static page. To run focused checks:
+
+```sh
+pytest -q tests/test_hosted_task1.py tests/test_atlas_demo.py tests/test_studio.py tests/test_review_cards.py
+node web/review/review.test.mjs
+ruff check glyphwerk tests examples
+```
+
+Current quick-review limitations, addressed by later hosted-workshop tasks:
+- Cards from `l10n review-pack` do not yet include context, vote weights,
+  or per-card `machine` markers; **#170 (task 15)** covers the browser card
+  and AI/progress improvements. The tests do **not** treat a verdict as approval.
+- Browser decisions are downloaded to the reviewer; they are not imported into
+  Studio automatically. Guarded exchange and human acceptance are **task 14**.
+- Demo files must stay private to the temporary local run; only synthetic
+  fixtures belong in this public repository.
