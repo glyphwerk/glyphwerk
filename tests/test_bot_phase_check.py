@@ -1,4 +1,4 @@
-"""Synthetic tests for glyphwerk.bot.phase_check (Ember-Gold E14)."""
+"""Synthetic tests for glyphwerk.bot.phase_check."""
 from __future__ import annotations
 
 import json
@@ -19,7 +19,7 @@ from glyphwerk.bot.phase_check import main as phase_cli_main
 
 
 def test_healthy_progression_is_green(tmp_path: Path) -> None:
-    jsonl = tmp_path / "kette.jsonl"
+    jsonl = tmp_path / "runs.jsonl"
     rows = [
         {"run_id": "r1", "story_value": 10, "story_after": 10, "map_key": "3.1", "x": 4, "y": 5, "action_kind": "npc", "action_id": "npc_1", "outcome": "partial", "new_texts": 3, "frames": 600},
         {"run_id": "r1", "story_value": 10, "story_after": 11, "map_key": "3.1", "x": 4, "y": 6, "action_kind": "warp", "action_id": "door_0", "outcome": "progress", "new_texts": 1, "frames": 300},
@@ -98,3 +98,58 @@ def test_bot_journal_sqlite_adapter_and_cli(tmp_path: Path, capsys: pytest.Captu
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["verdict"] == "GREEN"
+
+
+def test_invalid_integer_fields_raise_ledger_error() -> None:
+    with pytest.raises(LedgerError, match="Invalid integer value in story_value"):
+        check_phases([{"run_id": "r1", "story_value": "not_an_int"}])
+
+    with pytest.raises(LedgerError, match="Invalid integer value in frames"):
+        check_phases([{"run_id": "r1", "story_value": 1, "frames": True}])
+
+
+def test_cli_returns_exit_2_on_ledger_error_and_supports_warn_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text('{"run_id": "r1", "story_value": 1, "dialogue": "leak"}\n', encoding="utf-8")
+    rc = phase_cli_main([str(bad)])
+    assert rc == 2
+    assert "Forbidden raw payload keys" in capsys.readouterr().err
+
+    warn_file = tmp_path / "warn.jsonl"
+    warn_file.write_text(
+        "\n".join(
+            [
+                '{"run_id":"ref1","phase_before":5,"phase_after":5,"map_key":"2.0","x":1,"y":1,"action_id":"a0","outcome":"stall","new_texts":0,"frames":60}',
+                '{"run_id":"ref1","phase_before":5,"phase_after":5,"map_key":"2.0","x":1,"y":2,"action_id":"a1","outcome":"stall","new_texts":0,"frames":60}',
+                '{"run_id":"ref1","phase_before":5,"phase_after":6,"map_key":"2.0","x":1,"y":3,"action_id":"a2","outcome":"progress","new_texts":2,"frames":120}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rc_warn = phase_cli_main([str(warn_file), "--stall-threshold", "5", "--warn-stall-threshold", "2", "--format", "json"])
+    assert rc_warn == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["verdict"] == "YELLOW"
+    assert out["phases"][0]["frames"] == 240
+    assert out["phases"][0]["max_consecutive_stalls"] == 2
+
+
+def test_journal_loader_enforces_token_hygiene(tmp_path: Path) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "unsafe.db"
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            "CREATE TABLE bot_journal (id INTEGER PRIMARY KEY, profile_id TEXT, run_id TEXT, "
+            "progress_before INTEGER, progress_after INTEGER, map_key TEXT, x INTEGER, y INTEGER, "
+            "action_kind TEXT, action_id TEXT, outcome TEXT, new_texts INTEGER, duration_ms INTEGER)"
+        )
+        conn.execute(
+            "INSERT INTO bot_journal VALUES (1, 'p', 'run_bad', 1, 1, '1.0', 0, 0, 'npc', 'unsafe spaces!', 'stall', 0, 10)"
+        )
+        conn.commit()
+    with pytest.raises(LedgerError, match="Unsafe or invalid technical identifier"):
+        load_ledger_from_journal(db_path)

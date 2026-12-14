@@ -1,6 +1,6 @@
-"""Deterministic playtest phase analyzer and stall detector (Ember-Gold E14).
+"""Deterministic playtest phase analyzer and stall detector.
 
-Ingests JSONL playtest streams (``kette.jsonl`` / ``meilensteine.jsonl``) or
+Ingests JSONL playtest streams (for example ``runs.jsonl`` / ``milestones.jsonl``) or
 :class:`~glyphwerk.bot.journal.BotJournal` SQLite databases, groups runtime
 steps by story phase (``story_value`` / ``progress_before``), detects stalls,
 regressions, runtime errors, and unreached expected phases, and produces a
@@ -88,6 +88,17 @@ def _check_safe_token(val: object, field: str, *, allow_empty: bool = False) -> 
     return s
 
 
+def _parse_int(val: object, field: str, default: int = 0) -> int:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        raise LedgerError(f"Invalid integer value in {field}: {val!r}")
+    try:
+        return int(val)  # type: ignore[arg-type]
+    except (ValueError, TypeError) as exc:
+        raise LedgerError(f"Invalid integer value in {field}: {val!r}") from exc
+
+
 def normalize_ledger_row(row: Mapping[str, object]) -> LedgerStep:
     """Validate and normalize one JSONL / journal playtest step."""
     leaked = _FORBIDDEN_KEYS.intersection(row.keys())
@@ -101,26 +112,28 @@ def normalize_ledger_row(row: Mapping[str, object]) -> LedgerStep:
     outcome = _check_safe_token(row.get("outcome", "partial"), "outcome")
 
     if "phase_before" in row or "progress_before" in row:
-        p_before = int(row.get("phase_before", row.get("progress_before", 0)))  # type: ignore[arg-type]
-        p_after = int(row.get("phase_after", row.get("progress_after", p_before)))  # type: ignore[arg-type]
+        raw_before = row.get("phase_before", row.get("progress_before", 0))
+        p_before = _parse_int(raw_before, "phase_before", 0)
+        raw_after = row.get("phase_after", row.get("progress_after", p_before))
+        p_after = _parse_int(raw_after, "phase_after", p_before)
     else:
-        sv = int(row.get("story_value", 0))  # type: ignore[arg-type]
+        sv = _parse_int(row.get("story_value", 0), "story_value", 0)
         p_before = sv
-        p_after = int(row.get("story_after", sv))  # type: ignore[arg-type]
+        p_after = _parse_int(row.get("story_after", sv), "story_after", sv)
 
     return LedgerStep(
         run_id=run_id,
         phase_before=p_before,
         phase_after=p_after,
         map_key=map_key,
-        x=int(row.get("x", 0)),  # type: ignore[arg-type]
-        y=int(row.get("y", 0)),  # type: ignore[arg-type]
+        x=_parse_int(row.get("x", 0), "x", 0),
+        y=_parse_int(row.get("y", 0), "y", 0),
         action_kind=action_kind,
         action_id=action_id,
         outcome=outcome,
-        new_texts=max(0, int(row.get("new_texts", 0))),  # type: ignore[arg-type]
-        frames=max(0, int(row.get("frames", 0))),  # type: ignore[arg-type]
-        duration_ms=max(0, int(row.get("duration_ms", 0))),  # type: ignore[arg-type]
+        new_texts=max(0, _parse_int(row.get("new_texts", 0), "new_texts", 0)),
+        frames=max(0, _parse_int(row.get("frames", 0), "frames", 0)),
+        duration_ms=max(0, _parse_int(row.get("duration_ms", 0), "duration_ms", 0)),
     )
 
 
@@ -159,19 +172,21 @@ def load_ledger_from_journal(db_path: str | Path, *, profile_id: str | None = No
     with closing(sqlite3.connect(str(db_path))) as conn:
         rows = conn.execute(query, params).fetchall()
     return [
-        LedgerStep(
-            run_id=str(r[0]),
-            phase_before=int(r[1]),
-            phase_after=int(r[2]),
-            map_key=str(r[3]),
-            x=int(r[4]),
-            y=int(r[5]),
-            action_kind=str(r[6]),
-            action_id=str(r[7]),
-            outcome=str(r[8]),
-            new_texts=int(r[9]),
-            frames=0,
-            duration_ms=int(r[10]),
+        normalize_ledger_row(
+            {
+                "run_id": r[0],
+                "progress_before": r[1],
+                "progress_after": r[2],
+                "map_key": r[3],
+                "x": r[4],
+                "y": r[5],
+                "action_kind": r[6],
+                "action_id": r[7],
+                "outcome": r[8],
+                "new_texts": r[9],
+                "frames": 0,
+                "duration_ms": r[10],
+            }
         )
         for r in rows
     ]
@@ -376,19 +391,29 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m glyphwerk.bot.phase_check")
     parser.add_argument("inputs", nargs="+", type=Path, help="JSONL ledger file(s) or SQLite BotJournal (.db)")
     parser.add_argument("--stall-threshold", type=int, default=8)
+    parser.add_argument("--warn-stall-threshold", type=int, default=4)
     parser.add_argument("--expected-phases", default="", help="Comma-separated expected integer phases")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     args = parser.parse_args(argv)
 
     all_steps: list[LedgerStep] = []
-    for p in args.inputs:
-        if p.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
-            all_steps.extend(load_ledger_from_journal(p))
-        else:
-            all_steps.extend(load_ledger_jsonl(p))
+    try:
+        for p in args.inputs:
+            if p.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
+                all_steps.extend(load_ledger_from_journal(p))
+            else:
+                all_steps.extend(load_ledger_jsonl(p))
+        exp = [int(x.strip()) for x in args.expected_phases.split(",") if x.strip()] or None
+        rep = check_phases(
+            all_steps,
+            stall_threshold=args.stall_threshold,
+            warn_stall_threshold=args.warn_stall_threshold,
+            expected_phases=exp,
+        )
+    except (LedgerError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
-    exp = [int(x.strip()) for x in args.expected_phases.split(",") if x.strip()] or None
-    rep = check_phases(all_steps, stall_threshold=args.stall_threshold, expected_phases=exp)
     if args.format == "json":
         print(json.dumps(report_to_dict(rep), indent=2))
     else:
