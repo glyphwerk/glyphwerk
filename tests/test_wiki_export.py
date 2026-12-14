@@ -1,4 +1,4 @@
-"""Synthetic tests for glyphwerk.wiki static Markdown/JSON exporter (Ember-Gold E28)."""
+"""Synthetic tests for glyphwerk.wiki static Markdown/JSON exporter."""
 from __future__ import annotations
 
 import json
@@ -100,3 +100,58 @@ def test_wiki_cli_entrypoint(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     report = json.loads(capsys.readouterr().out)
     assert report["total_texts"] == 10
     assert (out_dir / "index.md").exists()
+
+
+def test_wiki_escapes_table_cells_and_overwrites_stale_glossary(tmp_path: Path) -> None:
+    db_path = tmp_path / "escape.db"
+    build_demo_atlas(db_path, texts=5, seed=2)
+    conn = connect(db_path)
+    try:
+        import_jsonl(
+            conn,
+            "demo-quest-de",
+            [
+                json.dumps(
+                    {
+                        "table": "map",
+                        "rom": DEMO_ROM_LABEL,
+                        "map_key": "9.1",
+                        "bank": 9,
+                        "number": 1,
+                        "name": "Port | North\nDock",
+                        "width": 16,
+                        "height": 12,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "table": "flagvar",
+                        "rom": DEMO_ROM_LABEL,
+                        "kind": "flag",
+                        "number": 0x0200,
+                        "name": "FLAG_A|B",
+                        "note": "Line1\nLine2 | Note",
+                    }
+                ),
+            ],
+            source_name="escape test",
+        )
+    finally:
+        conn.close()
+
+    out_dir = tmp_path / "out"
+    # First run WITH glossary
+    export_wiki(db_path, out_dir, glossary={"terms": [{"source": "A | B", "target": "X | Y", "kind": "term"}]})
+    gl1 = (out_dir / "glossary.md").read_text(encoding="utf-8")
+    assert r"A \| B" in gl1 and r"X \| Y" in gl1
+
+    # Second run WITHOUT glossary must overwrite stale glossary.md deterministically
+    res2 = export_wiki(db_path, out_dir)
+    assert res2.glossary_terms_count == 0
+    gl2 = (out_dir / "glossary.md").read_text(encoding="utf-8")
+    assert gl2 == "# Canonical Name Directory (0 terms)\n\nBack to [Wiki Home](index.md).\n\nNo glossary supplied.\n"
+
+    maps_md = (out_dir / "maps.md").read_text(encoding="utf-8")
+    assert r"| `9.1` | Port \| North Dock | 16x12 | 0 | 0 | 0 | 0 |" in maps_md
+    fv_md = (out_dir / "flags_and_vars.md").read_text(encoding="utf-8")
+    assert r"| flag | `0x0200` | FLAG_A\|B | 0 | Line1 Line2 \| Note |" in fv_md

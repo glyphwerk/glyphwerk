@@ -1,4 +1,4 @@
-"""Deterministic static Markdown & JSON Wiki exporter from Atlas (Ember-Gold E28).
+"""Deterministic static Markdown & JSON Wiki exporter from Atlas.
 
 Reads an Atlas SQLite database in read-only mode (plus an optional glossary JSON)
 and emits a static multi-page Markdown wiki alongside a machine-readable
@@ -33,6 +33,13 @@ class WikiExportResult:
     maps_count: int
     speakers_count: int
     glossary_terms_count: int
+
+
+def _md_cell(value: object) -> str:
+    """Escape pipes and newlines so arbitrary metadata never breaks Markdown tables."""
+    text = str(value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+    return text.replace("|", "\\|")
 
 
 def _select_rom(conn: sqlite3.Connection, rom_label: str | None) -> tuple[int, str, str, str, str, str]:
@@ -269,7 +276,7 @@ def export_wiki(
         ec = event_counts_by_map.get(int(mid), {})
         size_str = f"{mw}x{mh}" if (mw and mh) else "-"
         map_lines.append(
-            f"| `{mkey}` | {mname} | {size_str} | {ec.get('person', 0)} | "
+            f"| `{_md_cell(mkey)}` | {_md_cell(mname)} | {size_str} | {ec.get('person', 0)} | "
             f"{ec.get('sign', 0)} | {ec.get('trigger', 0)} | {ec.get('warp', 0)} |"
         )
         maps_json.append(
@@ -296,7 +303,10 @@ def export_wiki(
     for spk, gender, tones_csv, places_csv, lcnt in speaker_rows:
         tones_sorted = ", ".join(sorted(set(str(tones_csv or "").split(","))))
         places_sorted = ", ".join(sorted(set(str(places_csv or "").split(","))))
-        spk_lines.append(f"| {spk} | {gender} | {tones_sorted} | {places_sorted} | {int(lcnt)} |")
+        spk_lines.append(
+            f"| {_md_cell(spk)} | {_md_cell(gender)} | {_md_cell(tones_sorted)} | "
+            f"{_md_cell(places_sorted)} | {int(lcnt)} |"
+        )
         speakers_json.append(
             {
                 "speaker": str(spk),
@@ -320,7 +330,9 @@ def export_wiki(
     flagvars_json: list[dict[str, object]] = []
     for fkind, fnum, fname, fnote, frefs in flagvar_rows:
         hex_id = f"0x{int(fnum):04X}"
-        fv_lines.append(f"| {fkind} | `{hex_id}` | {fname} | {int(frefs)} | {fnote} |")
+        fv_lines.append(
+            f"| {_md_cell(fkind)} | `{hex_id}` | {_md_cell(fname)} | {int(frefs)} | {_md_cell(fnote)} |"
+        )
         flagvars_json.append(
             {
                 "kind": str(fkind),
@@ -333,7 +345,7 @@ def export_wiki(
         )
     write_page("flags_and_vars.md", "\n".join(fv_lines) + "\n")
 
-    # Page 5 (optional): glossary.md
+    # Page 5: glossary.md (always written deterministically, overwriting any stale file when no glossary is given)
     glossary_json: list[dict[str, object]] = []
     if terms:
         sorted_terms = sorted(terms, key=lambda t: (str(t.get("kind", "term")), str(t["source"]).lower()))
@@ -348,7 +360,9 @@ def export_wiki(
         for t in sorted_terms:
             tkind = str(t.get("kind", "term"))
             cats = ", ".join(t.get("categories", [])) or "-"
-            gl_lines.append(f"| {tkind} | {t['source']} | {t['target']} | {cats} |")
+            gl_lines.append(
+                f"| {_md_cell(tkind)} | {_md_cell(t['source'])} | {_md_cell(t['target'])} | {_md_cell(cats)} |"
+            )
             glossary_json.append(
                 {
                     "kind": tkind,
@@ -358,6 +372,11 @@ def export_wiki(
                 }
             )
         write_page("glossary.md", "\n".join(gl_lines) + "\n")
+    else:
+        write_page(
+            "glossary.md",
+            "# Canonical Name Directory (0 terms)\n\nBack to [Wiki Home](index.md).\n\nNo glossary supplied.\n",
+        )
 
     # Page 6: coverage.md
     cov_lines = [
@@ -384,7 +403,7 @@ def export_wiki(
     )
     categories_json: list[dict[str, object]] = []
     for cat, ctot, cloc, capp in cat_rows:
-        cov_lines.append(f"| `{cat}` | {int(ctot)} | {int(cloc or 0)} | {int(capp or 0)} |")
+        cov_lines.append(f"| `{_md_cell(cat)}` | {int(ctot)} | {int(cloc or 0)} | {int(capp or 0)} |")
         categories_json.append(
             {
                 "category": str(cat),
@@ -405,7 +424,7 @@ def export_wiki(
             ]
         )
         for rkind, rlbl, rstart, rseen in run_rows:
-            cov_lines.append(f"| `{rkind}` | {rlbl} | {rstart} | {int(rseen)} |")
+            cov_lines.append(f"| `{_md_cell(rkind)}` | {_md_cell(rlbl)} | {_md_cell(rstart)} | {int(rseen)} |")
 
     write_page("coverage.md", "\n".join(cov_lines) + "\n")
 
