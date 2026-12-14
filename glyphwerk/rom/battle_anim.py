@@ -1,4 +1,4 @@
-"""Gen-3 battle animation bytecode parser, timeline analyzer, linter & compiler (Ember-Gold E9).
+"""Gen-3 battle animation bytecode parser, timeline analyzer, linter & compiler.
 
 Clean-room MIT implementation for disassembling, inspecting, linting, editing,
 and compiling GBA Gen-3 battle animation scripts without any game-specific
@@ -33,6 +33,10 @@ class AnimSpec:
     terminates: bool = False
 
 
+# Format facts of the Gen-3 engine, compiled from public command references; no code copied.
+# Note on omitted opcodes: 0x18 (changebg), 0x20 (playsewithpan_alt), and 0x21 (setbldcnt_alt)
+# vary across Gen-3 engine revisions and are intentionally omitted here; the disassembler
+# preserves unknown opcodes losslessly as ``raw`` bytes.
 ANIM_SPECS: tuple[AnimSpec, ...] = (
     AnimSpec(0x00, "loadspritegfx", ("u16",)),
     AnimSpec(0x01, "unloadspritegfx", ("u16",)),
@@ -109,7 +113,7 @@ class TimelineEvent:
 @dataclass(frozen=True)
 class AnimFinding:
     severity: str  # "RED" | "YELLOW"
-    code: str  # "leaked_sprite_gfx" | "uncleared_monbg" | "missing_terminator"
+    code: str  # "leaked_sprite_gfx" | "uncleared_monbg" | "missing_terminator" | "cycle"
     message: str
 
 
@@ -402,55 +406,69 @@ def analyze_battle_anim(program: BattleAnimProgram) -> BattleAnimTimeline:
     active_monbg: set[int] = set()
     sounds: list[int] = []
     frame = 0
-    terminated = False
+    active_stack: list[str] = []
+    reported_cycles: set[str] = set()
 
-    def walk(label: str, depth: int = 0) -> None:
-        nonlocal frame, terminated
-        if depth > 16 or label not in bmap:
-            return
-        blk = bmap[label]
-        for cmd in blk.commands:
-            if cmd.name == "delay" and cmd.args:
-                d = int(cmd.args[0])
-                events.append(TimelineEvent(frame, label, "delay", f"+{d} frames"))
-                frame += d
-            elif cmd.name == "loadspritegfx" and cmd.args:
-                tag = int(cmd.args[0])
-                active_gfx.add(tag)
-                if tag not in all_gfx:
-                    all_gfx.append(tag)
-                events.append(TimelineEvent(frame, label, "loadspritegfx", f"tag=0x{tag:04X}"))
-            elif cmd.name == "unloadspritegfx" and cmd.args:
-                tag = int(cmd.args[0])
-                active_gfx.discard(tag)
-                events.append(TimelineEvent(frame, label, "unloadspritegfx", f"tag=0x{tag:04X}"))
-            elif cmd.name in ("playse", "playsewithpan", "panse", "loopsewithpan", "waitplaysewithpan") and cmd.args:
-                se = int(cmd.args[0])
-                sounds.append(se)
-                events.append(TimelineEvent(frame, label, cmd.name, f"se=0x{se:04X}"))
-            elif cmd.name == "monbg" and cmd.args:
-                b = int(cmd.args[0])
-                active_monbg.add(b)
-                events.append(TimelineEvent(frame, label, "monbg", f"battler={b}"))
-            elif cmd.name == "clearmonbg" and cmd.args:
-                b = int(cmd.args[0])
-                active_monbg.discard(b)
-                events.append(TimelineEvent(frame, label, "clearmonbg", f"battler={b}"))
-            elif cmd.name in ("createsprite", "createvisualtask", "waitforvisualfinish"):
-                events.append(TimelineEvent(frame, label, cmd.name, f"args={list(cmd.var_args)}"))
-            elif cmd.name == "call" and cmd.args and isinstance(cmd.args[0], str):
-                walk(cmd.args[0], depth + 1)
-            elif cmd.name == "goto" and cmd.args and isinstance(cmd.args[0], str):
-                walk(cmd.args[0], depth + 1)
-                return
-            elif cmd.name == "end":
-                terminated = True
-                events.append(TimelineEvent(frame, label, "end", "stop"))
-                return
-            elif cmd.name == "return":
-                return
+    def walk(label: str, depth: int = 0) -> bool:
+        nonlocal frame
+        if label not in bmap:
+            return False
+        if label in active_stack:
+            if label not in reported_cycles:
+                reported_cycles.add(label)
+                cycle_path = " -> ".join([*active_stack, label])
+                findings.append(AnimFinding("RED", "cycle", f"Cycle detected in battle animation: {cycle_path}"))
+            return False
+        if depth > 16:
+            return False
 
-    walk(program.entry_label)
+        active_stack.append(label)
+        try:
+            blk = bmap[label]
+            for cmd in blk.commands:
+                if cmd.name == "delay" and cmd.args:
+                    d = int(cmd.args[0])
+                    events.append(TimelineEvent(frame, label, "delay", f"+{d} frames"))
+                    frame += d
+                elif cmd.name == "loadspritegfx" and cmd.args:
+                    tag = int(cmd.args[0])
+                    active_gfx.add(tag)
+                    if tag not in all_gfx:
+                        all_gfx.append(tag)
+                    events.append(TimelineEvent(frame, label, "loadspritegfx", f"tag=0x{tag:04X}"))
+                elif cmd.name == "unloadspritegfx" and cmd.args:
+                    tag = int(cmd.args[0])
+                    active_gfx.discard(tag)
+                    events.append(TimelineEvent(frame, label, "unloadspritegfx", f"tag=0x{tag:04X}"))
+                elif cmd.name in ("playse", "playsewithpan", "panse", "loopsewithpan", "waitplaysewithpan") and cmd.args:
+                    se = int(cmd.args[0])
+                    sounds.append(se)
+                    events.append(TimelineEvent(frame, label, cmd.name, f"se=0x{se:04X}"))
+                elif cmd.name == "monbg" and cmd.args:
+                    b = int(cmd.args[0])
+                    active_monbg.add(b)
+                    events.append(TimelineEvent(frame, label, "monbg", f"battler={b}"))
+                elif cmd.name == "clearmonbg" and cmd.args:
+                    b = int(cmd.args[0])
+                    active_monbg.discard(b)
+                    events.append(TimelineEvent(frame, label, "clearmonbg", f"battler={b}"))
+                elif cmd.name in ("createsprite", "createvisualtask", "waitforvisualfinish"):
+                    events.append(TimelineEvent(frame, label, cmd.name, f"args={list(cmd.var_args)}"))
+                elif cmd.name == "call" and cmd.args and isinstance(cmd.args[0], str):
+                    # Subroutine return does not terminate the caller path.
+                    walk(cmd.args[0], depth + 1)
+                elif cmd.name == "goto" and cmd.args and isinstance(cmd.args[0], str):
+                    return walk(cmd.args[0], depth + 1)
+                elif cmd.name == "end":
+                    events.append(TimelineEvent(frame, label, "end", "stop"))
+                    return True
+                elif cmd.name == "return":
+                    return False
+            return False
+        finally:
+            active_stack.pop()
+
+    terminated = walk(program.entry_label)
 
     for tag in sorted(active_gfx):
         findings.append(
