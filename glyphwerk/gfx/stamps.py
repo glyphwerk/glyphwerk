@@ -1,8 +1,13 @@
-"""Gen-3 metatile structure learner and map stamp engine (Ember-Gold E3).
+"""Gen-3 metatile structure learner and map stamp engine.
 
 Clean-room MIT implementation for discovering recurring foreground structures
 (houses, trees, landmarks) across 2D Gen-3 16-bit metatile map layouts and
 stamping them cleanly onto target map grids with transparent ground masks.
+
+Ground detection (``infer_ground_metatiles`` and ``learn_stamps_from_grids``)
+checks only the 10-bit ``metatile_id`` (``word & METATILE_MASK``), whereas
+``find_stamp_matches`` compares full 16-bit blockwords (including collision and
+elevation bits) so elevation/collision variants are kept distinct.
 
 Gen-3 16-bit map blockword bit layout:
   - bits  0..9  (0x03FF): metatile_id (0..1023)
@@ -243,7 +248,10 @@ def learn_stamps_from_grids(
 
 
 def find_stamp_matches(grid: MapGrid, stamp: MapStamp) -> list[tuple[int, int]]:
-    """Return every top-left ``(x, y)`` where ``stamp`` matches ``grid`` on all non-masked cells."""
+    """Return every top-left ``(x, y)`` where ``stamp`` matches ``grid`` on all non-masked cells.
+
+    Comparison is performed on full 16-bit blockwords (metatile ID, collision, and elevation).
+    """
     matches: list[tuple[int, int]] = []
     if stamp.width > grid.width or stamp.height > grid.height:
         return matches
@@ -270,8 +278,16 @@ def apply_stamp(
     y: int,
     *,
     respect_mask: bool = True,
+    fill_word: int = 0x0000,
 ) -> MapGrid:
-    """Return a new :class:`MapGrid` with ``stamp`` placed at top-left ``(x, y)``."""
+    """Return a new :class:`MapGrid` with ``stamp`` placed at top-left ``(x, y)``.
+
+    When ``respect_mask`` is True (default), ``None`` cells leave the underlying
+    target map untouched. When ``respect_mask`` is False, ``None`` cells are
+    overwritten with ``fill_word`` (validated as a 16-bit blockword).
+    """
+    if not (0 <= fill_word <= 0xFFFF):
+        raise ValueError(f"fill_word out of u16 range: {fill_word}")
     if x < 0 or y < 0 or x + stamp.width > grid.width or y + stamp.height > grid.height:
         raise ValueError(
             f"Stamp {stamp.stamp_id} ({stamp.width}x{stamp.height}) at ({x},{y}) "
@@ -281,9 +297,11 @@ def apply_stamp(
     for sy in range(stamp.height):
         for sx in range(stamp.width):
             val = stamp.cells[sy * stamp.width + sx]
-            if val is None and respect_mask:
-                continue
-            if val is not None:
+            if val is None:
+                if respect_mask:
+                    continue
+                out[(y + sy) * grid.width + (x + sx)] = fill_word
+            else:
                 out[(y + sy) * grid.width + (x + sx)] = val
     return MapGrid(name=grid.name, width=grid.width, height=grid.height, words=tuple(out))
 

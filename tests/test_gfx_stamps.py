@@ -1,4 +1,4 @@
-"""Synthetic tests for glyphwerk.gfx.stamps (Ember-Gold E3)."""
+"""Synthetic tests for glyphwerk.gfx.stamps."""
 from __future__ import annotations
 
 import json
@@ -97,6 +97,11 @@ def test_learn_houses_and_apply_masked_stamp(tmp_path: Path, capsys: pytest.Capt
     assert stamped.at(3, 3) == DOOR
     assert find_stamp_matches(stamped, house_stamp) == [(2, 2)]
 
+    # With respect_mask=False, masked cells are overwritten with fill_word
+    stamped_unmasked = apply_stamp(target, house_stamp, 2, 2, respect_mask=False, fill_word=GRASS)
+    assert stamped_unmasked.at(2, 2) == GRASS
+    assert stamped_unmasked.at(3, 2) == ROOF_L
+
     # Out-of-bounds stamp raises ValueError
     with pytest.raises(ValueError, match="exceeds map bounds"):
         apply_stamp(target, house_stamp, 7, 5)
@@ -110,3 +115,25 @@ def test_learn_houses_and_apply_masked_stamp(tmp_path: Path, capsys: pytest.Capt
     assert stamps_cli_main([str(lib_path)]) == 0
     cli_out = json.loads(capsys.readouterr().out)
     assert cli_out["count"] == 1
+
+
+def test_handwritten_reference_blockword_bytes() -> None:
+    """Verify Gen-3 little-endian 16-bit blockword bit layout against handwritten reference bytes.
+
+    Word 0: metatile=0x001, collision=0, elevation=3 -> 0x3001 -> LE bytes 01 30
+    Word 1: metatile=0x100, collision=1, elevation=0 -> 0x0500 -> LE bytes 00 05
+    Word 2: metatile=0x100, collision=1, elevation=4 -> 0x4500 -> LE bytes 00 45
+    Word 3: metatile=0x2AB, collision=2, elevation=9 -> 0x9AAB -> LE bytes AB 9A
+    """
+    ref_bytes = bytes.fromhex("01 30 00 05 00 45 AB 9A")
+    grid = MapGrid.from_bytes("ref_map", 2, 2, ref_bytes)
+    assert grid.words == (0x3001, 0x0500, 0x4500, 0x9AAB)
+    b0 = unpack_blockword(grid.at(0, 0))
+    b1 = unpack_blockword(grid.at(1, 0))
+    b2 = unpack_blockword(grid.at(0, 1))
+    b3 = unpack_blockword(grid.at(1, 1))
+    assert (b0.metatile_id, b0.collision, b0.elevation) == (0x001, 0, 3)
+    assert (b1.metatile_id, b1.collision, b1.elevation) == (0x100, 1, 0)
+    assert (b2.metatile_id, b2.collision, b2.elevation) == (0x100, 1, 4)
+    assert (b3.metatile_id, b3.collision, b3.elevation) == (0x2AB, 2, 9)
+    assert grid.to_bytes() == ref_bytes
