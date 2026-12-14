@@ -82,12 +82,16 @@ MOVEMENT_BYTE_TO_NAME: dict[int, str] = {
 }
 MOVEMENT_NAME_TO_BYTE: dict[str, int] = {v: k for k, v in MOVEMENT_BYTE_TO_NAME.items()}
 
+# Format facts of the Gen-3 engine, compiled from public command references; no code copied.
+# Trainer battle opcode (0x5C) has variable trailing pointers selected by sub-kind.
+TRAINER_BATTLE_OPCODE = 0x5C
+
 # Trainer battle sub-kinds (opcode 0x5C): trailing pointer layout after (kind:u8, id:u16, local_id:u16).
 TRAINER_BATTLE_LAYOUTS: dict[int, tuple[str, ...]] = {
     0x00: ("tptr", "tptr"),
     0x01: ("tptr", "tptr", "sptr"),
     0x02: ("tptr", "tptr", "sptr"),
-    0x03: ("tptr"),  # single defeat text in rematch/simple variants -> normalized below
+    0x03: ("tptr",),
     0x04: ("tptr", "tptr", "tptr"),
     0x05: ("tptr", "tptr"),
     0x06: ("tptr", "tptr", "tptr", "sptr"),
@@ -95,9 +99,9 @@ TRAINER_BATTLE_LAYOUTS: dict[int, tuple[str, ...]] = {
     0x08: ("tptr", "tptr", "tptr", "sptr"),
     0x09: ("tptr", "tptr"),
 }
-# Fix tuple singleton for kind 0x03:
-TRAINER_BATTLE_LAYOUTS[0x03] = ("tptr",)
 
+# Fixed-layout standard Gen-3 event script opcodes (variable-length 0x5C trainerbattle
+# is handled via TRAINER_BATTLE_OPCODE / TRAINER_BATTLE_LAYOUTS above).
 STANDARD_OPCODES: tuple[OpcodeSpec, ...] = (
     OpcodeSpec(0x00, "nop"),
     OpcodeSpec(0x01, "nop1"),

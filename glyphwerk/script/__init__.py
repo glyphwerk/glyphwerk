@@ -1,4 +1,4 @@
-"""Story & Event Script high-level DSL (E27) and Branching Chat View (E5)."""
+"""Story & Event Script high-level DSL and Branching Chat View."""
 from glyphwerk.script.chat import (
     ChatEdge,
     ChatGraph,

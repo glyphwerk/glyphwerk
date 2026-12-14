@@ -1,4 +1,4 @@
-"""Synthetic unit and round-trip tests for glyphwerk.script (E27 + E5)."""
+"""Synthetic unit and round-trip tests for glyphwerk.script."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -204,3 +204,48 @@ def test_multichoice_and_battle_chat_edit(tmp_path: Path, capsys: pytest.Capture
     b2 = next(n for n in graph2.nodes if n.kind == "battle")
     assert b2.text == "Stop right there!"
     assert b2.defeat_text == "Impressive win!"
+
+
+def test_handwritten_reference_opcodes() -> None:
+    # Verify exact Gen-3 event script bytecode against handwritten reference bytes at base 0x000100:
+    # @entry (0x0100):
+    #   lock                     -> 6A
+    #   checkflag 0x0100         -> 2B 00 01
+    #   if_goto == (@done=0x11A) -> 06 01 1A 01 00 08
+    #   giveitem 0x000D, 1, 0    -> 1A 00 80 0D 00  1A 01 80 01 00  09 00
+    #   end                      -> 02
+    # @done (0x011A, 26 bytes after 0x0100):
+    #   loadpointer 0, 0x08000123 -> 0F 00 23 01 00 08
+    #   callstd 2 (npc)          -> 09 02
+    #   end                      -> 02
+    # PCS string "Hi" at 0x0123:  C2 DD FF
+    dsl = """\
+@entry:
+  lock
+  if flag(0x0100) == 1 goto @done
+  giveitem 0x000D, 1, obtain_item
+  end
+
+@done:
+  say "Hi" (kind=npc)
+  end
+"""
+    comp = compile_script(dsl, base_offset=0x000100)
+    expected_code = bytes.fromhex(
+        "6A "
+        "2B 00 01 "
+        "06 01 17 01 00 08 "
+        "1A 00 80 0D 00 "
+        "1A 01 80 01 00 "
+        "09 00 "
+        "02 "
+        "0F 00 20 01 00 08 "
+        "09 02 "
+        "02"
+    )
+    assert comp.block_offsets["@entry"] == 0x0100
+    assert comp.block_offsets["@done"] == 0x0117
+    assert comp.payload[: len(expected_code)] == expected_code
+
+    dec = decompile_script(b"\x00" * 0x100 + comp.payload, 0x0100)
+    assert 'say "Hi" (kind=npc)' in format_script(dec)

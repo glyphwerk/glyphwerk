@@ -1,4 +1,4 @@
-"""High-level GBA Gen-3 Story/Event Script decompiler & compiler (Ember-Gold E27).
+"""High-level GBA Gen-3 Story/Event Script decompiler & compiler.
 
 Clean-room MIT implementation converting between raw Gen-3 XSE script bytecode
 and a human-readable, diff-friendly high-level script DSL:
@@ -30,6 +30,7 @@ from glyphwerk.script.opcodes import (
     PARAM_BYTE_WIDTH,
     ROM_BASE,
     TRAINER_BATTLE_LAYOUTS,
+    TRAINER_BATTLE_OPCODE,
     OpcodeSpec,
     build_opcode_tables,
     bus_to_offset,
@@ -153,7 +154,7 @@ def _decode_one_instruction(
     if pos >= len(rom):
         raise ScriptError(f"Script offset out of range: 0x{pos:07X}")
     code = rom[pos]
-    if code == 0x5C:
+    if code == TRAINER_BATTLE_OPCODE:
         if pos + 6 > len(rom):
             raise ScriptError(f"Truncated trainerbattle at 0x{pos:07X}")
         bkind = rom[pos + 1]
@@ -774,9 +775,8 @@ def compile_script(
         for st in block.statements:
             if isinstance(st, SayStmt):
                 register_text(st.text, check_box=(st.message_kind != "sign"))
-                cursor += 9 if st.message_kind == "prepare" else 8  # preparemsg(5)+waitmsg(1)+waitkeypress(1)? 7!
-                if st.message_kind == "prepare":
-                    cursor -= 2  # 5 + 1 + 1 = 7 bytes
+                # preparemsg(5) + waitmsg(1) + waitkeypress(1) = 7; loadpointer(6) + callstd(2) = 8
+                cursor += 7 if st.message_kind == "prepare" else 8
             elif isinstance(st, BufferTextStmt):
                 register_text(st.text, check_box=False)
                 cursor += 6

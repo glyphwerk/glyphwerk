@@ -1,4 +1,4 @@
-"""Branching chat-thread projection and editor for event scripts (Ember-Gold E5).
+"""Branching chat-thread projection and editor for event scripts.
 
 Projects a :class:`~glyphwerk.script.lang.ScriptProgram` into a clean, branching
 conversation graph (:class:`ChatGraph`) suitable for a Studio chat view or
