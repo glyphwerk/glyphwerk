@@ -155,4 +155,4 @@ glyphwerk secret-scan .
 - **Fabian**: the first review workshop, the project website and the wiki
 
 ## License
-MIT — see [LICENSE](LICENSE) and [LEGAL_NOTICE.md](LEGAL_NOTICE.md).
+MIT, see [LICENSE](LICENSE) and [LEGAL_NOTICE.md](LEGAL_NOTICE.md).
