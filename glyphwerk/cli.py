@@ -1835,7 +1835,7 @@ def _cmd_workflow(args: argparse.Namespace) -> int:
             event = json.loads(sys.stdin.read() or "{}")
             answer = workflow.hook_response(event, rules)
             if answer:
-                print(json.dumps(answer, ensure_ascii=False))
+                print(json.dumps(answer))  # ASCII escapes: safe on any console encoding (Windows cp1252)
             return 0
         if args.for_action or args.text:
             rules = workflow.select(rules, action=args.for_action, text=args.text)
