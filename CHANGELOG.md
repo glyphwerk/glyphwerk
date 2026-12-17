@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Working rules as data
+- `glyphwerk workflow rules|check|hook` and `glyphwerk.workflow`: rules carry `when` (actions, keywords, tool + command pattern), `unless` and `enforce` (`block`, `check`, `remind`). Packs layer (default, team, project); `supersedes` retires old rules. The hook answers Claude Code `UserPromptSubmit` and `PreToolUse` events by denying or adding context, never by granting. Default pack `glyphwerk/workflow_rules.json` with 15 rules from a finished translation. See `docs/AI_WORKFLOW.md`.
+
 ### Decomp hacks and the team workflow as skills
 - `glyphwerk decomp extract` reads the text of a pokeemerald/pokefirered-style source tree (`.string` blocks in `*.inc`/`*.s`, `_()` and `COMPOUND_STRING()` in C) into a normal catalog, so checks, AI drafts, PO/XLIFF and review work unchanged. `glyphwerk decomp apply` writes approved targets back, keeps line endings and refuses any entry whose source text changed since extraction (`drift`, exit 1). AI drafts are only written with `--include-ai`. See `docs/DECOMP.md`.
 - New agent skills: `glyphwerk-decomp`, `glyphwerk-lead` (several agents, one human owner) and `glyphwerk-release` (byte acceptance, title version, before/after images, readback). `skills/AGENTS.md` carries the same rules for Codex, Gemini CLI and others.
@@ -44,7 +47,7 @@
 
 ### Measure and fit a baked line without hand-tuned parameters
 - `glyphwerk.gfx.stripfont.inspect_strip` measures a baked label from pixels alone: first and last inked column, ink runs, letter gap, word gaps, pitch, glyph box, shades and ink pixel count. `glyphwerk gfx stripfont-metrics` prints the numbers plus `word_space` (first word gap minus the letter gap), the value a recipe needs as `space`.
-- `ink` (CLI `--ink 15,9,13`) names the palette indices that draw, so a sheet with a painted field behind the letters measures instead of collapsing into one run. On the 616x8 copyright ribbon that reads start 17, letter gap 1 and word space 3 — exactly the `START`/`SPACE` the hand-written recipe carried; without it the same strip is one run and the shade census ties.
+- `ink` (CLI `--ink 15,9,13`) names the palette indices that draw, so a sheet with a painted field behind the letters measures instead of collapsing into one run. On the 616x8 copyright ribbon that reads start 17, letter gap 1 and word space 3, exactly the `START`/`SPACE` the hand-written recipe carried; without it the same strip is one run and the shade census ties.
 - `glyphwerk.gfx.stripfont.fit` tries the three layout models in order (one run per letter, proportional with searched word space and single-character insets, monospaced grid) and returns the first one that reproduces every pixel with one consistent art per letter. `glyphwerk gfx stripfont-fit` names the model, the space, the insets and every refusal; a failure lists what each model objected to instead of only the last.
 - `blank` (CLI `--blank 1`) names the one palette index that is a painted field, so `--ink` can stay "everything else that draws". A harvested font then fills empty cells with the field (`StripFont.fill`) instead of the background, which is what repainting a ribbon needs; naming neither still measures one run, naming the background or an ink index is refused.
 - `normalise` (CLI `--normalise 13:15`) folds palette aliases that mean one colour. A single dim white pixel otherwise reads as a second style and makes `build_font`/`fit` refuse; the whole German copyright sentence now fits that way.

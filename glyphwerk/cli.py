@@ -1813,7 +1813,41 @@ def build_parser() -> argparse.ArgumentParser:
     pdp.add_argument("--dry-run", action="store_true", help="report only, change no file")
     pdc.set_defaults(func=_cmd_decomp)
 
+    pwf = sub.add_parser("workflow", help="Working rules as data: list, check files, answer agent hooks "
+                                          "(docs/AI_WORKFLOW.md)")
+    pwf.add_argument("action", choices=["rules", "check", "hook"])
+    pwf.add_argument("files", nargs="*", help="check: files to test against check rules")
+    pwf.add_argument("--pack", action="append", help="rule pack JSON; repeat to layer (default: glyphwerk-default)")
+    pwf.add_argument("--for", dest="for_action", help="rules/check: only rules for this action (publish, merge, ...)")
+    pwf.add_argument("--text", help="rules: only rules whose keywords occur in this text")
+    pwf.add_argument("--json", action="store_true", help="rules: print JSON instead of a brief")
+    pwf.set_defaults(func=_cmd_workflow)
+
     return p
+
+
+def _cmd_workflow(args: argparse.Namespace) -> int:
+    from glyphwerk import workflow
+
+    try:
+        rules = workflow.load(args.pack)
+        if args.action == "hook":
+            event = json.loads(sys.stdin.read() or "{}")
+            answer = workflow.hook_response(event, rules)
+            if answer:
+                print(json.dumps(answer, ensure_ascii=False))
+            return 0
+        if args.for_action or args.text:
+            rules = workflow.select(rules, action=args.for_action, text=args.text)
+        if args.action == "rules":
+            print(json.dumps(rules, ensure_ascii=False, indent=1) if args.json else workflow.brief(rules))
+            return 0
+        findings = workflow.check_files(rules, args.files)
+        print(json.dumps({"ok": not findings, "findings": findings}, ensure_ascii=False, indent=1))
+        return 0 if not findings else 1
+    except (OSError, ValueError) as exc:
+        print(f"[workflow] {exc}", file=sys.stderr)
+        return 2
 
 
 def _cmd_decomp(args: argparse.Namespace) -> int:

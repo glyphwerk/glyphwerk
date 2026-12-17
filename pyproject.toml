@@ -39,7 +39,7 @@ where = ["."]
 include = ["glyphwerk*"]
 
 [tool.setuptools.package-data]
-"glyphwerk" = ["categories_gen3.json"]
+"glyphwerk" = ["categories_gen3.json", "workflow_rules.json"]
 "glyphwerk.codec" = ["font_widths_bpre.json"]
 "glyphwerk.bot" = ["explorer.lua"]
 
