@@ -23,12 +23,16 @@ Glyphwerk packages the **codec, profile-driven relocator, version-porting matche
 
 ## In production
 
-Glyphwerk grew out of the German fan translation of Pokémon Unbound. It is the public, ROM-free version of the safety rules that project's own build applies: in-place-first relocation, table-base and graphics guards, the binary gates and the width linter. Both final releases of 8 December 2026 were built and checked that way:
+Glyphwerk grew out of the German fan translation of Pokémon Unbound. It is the public, ROM-free version of the safety rules that project's own build applies: in-place-first relocation, table-base and graphics guards, the binary gates and the width linter. The current final releases were built and checked that way:
 
-- [v2.1.0](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/port-v2.1.0) for Unbound 2.1.1.1 (current Unbound version)
-- [v1.1.0](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/v1.1.0) for Unbound 1.0.1
+- [v2.1.2](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/port-v2.1.2) for Unbound 2.1.1.1 (current Unbound version)
+- [v1.1.2](https://github.com/pokemon-unbound-de/pokemon-unbound-de/releases/tag/v1.1.2) for Unbound 1.0.1
 
-The translation ships patches only, never ROMs.
+The project is AI-assisted: text was translated and checked with machine help, every release is verified by machine in the real game, and the maintainer played the game extensively and reviewed almost all texts and screenshots personally. Parts were tested and proofread by the community.
+
+- **Two lines ported side by side** from one canon, for Unbound 2.1.1.1 and 1.0.1.
+- **Every script text shown in the real text box:** for the 16 December releases, 8,644 script texts (line 2.x) and 7,798 (line 1.x) were displayed one by one in the game's own message window, with the real font and line breaks. The 17 December fix update was accepted byte by byte against that state.
+- **Patches only,** never ROMs.
 
 **Community:** [Glyphwerk International](https://discord.gg/f57UWx5xPc) is the Discord for more ROM hack translations in every language. Next project there: a German translation of Pokémon Radical Red.
 
@@ -151,4 +155,4 @@ glyphwerk secret-scan .
 - **Fabian**: the first review workshop, the project website and the wiki
 
 ## License
-MIT — see [LICENSE](LICENSE) and [LEGAL_NOTICE.md](LEGAL_NOTICE.md).
+MIT, see [LICENSE](LICENSE) and [LEGAL_NOTICE.md](LEGAL_NOTICE.md).
