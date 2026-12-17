@@ -32,6 +32,13 @@ make                                                                  # the hack
 - **Width and lines** are checked by `l10n check` with the profile's font, exactly as for binary hacks. Decomp entries carry `"placement": "relocate"`: the build system places text, so there is no in-place byte budget.
 - Game text stays in your checkout. Never commit the extracted catalog to a public repository unless the hack's authors allow it.
 
+## Measured on pokeemerald
+
+Tested on a shallow clone of `pret/pokeemerald` (December 2026):
+
+- `decomp extract` found 17,233 texts (7,952 in assembler `.string` blocks, 9,281 in C) in 13 seconds, with no duplicate ids.
+- `decomp apply` with five changed entries (a berry name, two multi-line signs, two battle messages with placeholders) changed exactly those five source lines. Control codes, `{B_BUFF1}`-style placeholders and the `$` terminator stayed intact; a multi-line block was written back line by line.
+
 ## Limits today
 
 - Text built at run time from several pieces is extracted piece by piece; the context field is empty. Add context in review.
