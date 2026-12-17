@@ -1797,7 +1797,48 @@ def build_parser() -> argparse.ArgumentParser:
     psr.add_argument("--project")
     pst.set_defaults(func=_cmd_studio)
 
+    pdc = sub.add_parser("decomp", help="Decomp source trees: extract text into a catalog, write targets back "
+                                        "(docs/DECOMP.md)")
+    pdc_sub = pdc.add_subparsers(dest="action", required=True)
+    pdx = pdc_sub.add_parser("extract", help="Read .string blocks and _(\"...\") text into a catalog")
+    pdx.add_argument("root", help="decomp checkout (pokeemerald/pokefirered style)")
+    pdx.add_argument("--out", required=True, help="catalog JSON to write (never overwritten)")
+    pdx.add_argument("--language", default="de", help="target language code (default de)")
+    pdx.add_argument("--source-language", default="en")
+    pdx.add_argument("--window", help="profile window for assembler text, e.g. msgbox_standard")
+    pdp = pdc_sub.add_parser("apply", help="Write catalog targets back into the tree; fail-closed on changed source")
+    pdp.add_argument("root")
+    pdp.add_argument("--catalog", required=True)
+    pdp.add_argument("--include-ai", action="store_true", help="also write AI drafts that no person approved")
+    pdp.add_argument("--dry-run", action="store_true", help="report only, change no file")
+    pdc.set_defaults(func=_cmd_decomp)
+
     return p
+
+
+def _cmd_decomp(args: argparse.Namespace) -> int:
+    from glyphwerk import decomp
+    from glyphwerk.l10n import load_catalog
+
+    try:
+        if args.action == "extract":
+            out = Path(args.out)
+            if out.exists():
+                print(f"[decomp] {out} exists, not overwritten", file=sys.stderr)
+                return 2
+            catalog = decomp.extract(args.root, language=args.language, source_language=args.source_language,
+                                     window=args.window)
+            out.write_text(json.dumps(catalog, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            kinds = {k: sum(e["origin"]["kind"] == k for e in catalog["entries"]) for k in ("asm", "c")}
+            print(f"[decomp] {len(catalog['entries'])} texts ({kinds['asm']} assembler, {kinds['c']} C) -> {out}")
+            return 0
+        report = decomp.apply(args.root, load_catalog(args.catalog), include_ai=args.include_ai,
+                              dry_run=args.dry_run)
+        print(json.dumps(report, ensure_ascii=False, indent=1))
+        return 0 if report["ok"] else 1
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        print(f"[decomp] {exc}", file=sys.stderr)
+        return 2
 
 
 def main(argv: list[str] | None = None) -> int:

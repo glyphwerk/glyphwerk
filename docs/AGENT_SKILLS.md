@@ -8,6 +8,11 @@ Teams that work with AI agents get the Glyphwerk workflows as ready-made instruc
 | [`glyphwerk-check-fix`](../skills/glyphwerk-check-fix/SKILL.md) | Runs `l10n check` and fixes each finding code (font, control codes, width, lines, bytes, glossary, display forms, style). |
 | [`glyphwerk-glossary`](../skills/glyphwerk-glossary/SKILL.md) | Builds the term base from the PokeAPI CSV export, reviews project renames, enforces it everywhere. |
 | [`glyphwerk-review`](../skills/glyphwerk-review/SKILL.md) | Reports progress, pre-sorts AI drafts, proposes more natural wording, starts the review workshop for a named person. |
+| [`glyphwerk-decomp`](../skills/glyphwerk-decomp/SKILL.md) | Translates a decomp hack: extracts source text into a catalog, checks and drafts it, writes approved targets back fail-closed, builds with the hack's own `make`. |
+| [`glyphwerk-lead`](../skills/glyphwerk-lead/SKILL.md) | Leads several agents for one human owner: decisions file, budget, kickoffs, backups, gates before anything public, honest reports. |
+| [`glyphwerk-release`](../skills/glyphwerk-release/SKILL.md) | Accepts a build byte by byte against the last release, checks the title version and every after-image, publishes and reads back every file, archives older releases. |
+
+The last two describe the working rules that took the German Pokémon Unbound translation to its final release; they fit any team that works with AI agents and one person who decides.
 
 ## Install
 

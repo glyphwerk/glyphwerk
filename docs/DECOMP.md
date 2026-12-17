@@ -1,0 +1,39 @@
+# Decomp projects
+
+Many newer Gen-3 hacks are built from a decompilation (pokeemerald, pokefirered and their forks). Their text does not sit in a finished ROM but in source files, and the project's own `make` builds the ROM. Glyphwerk reads that text into a normal catalog, so every later step is the same as for a binary hack: checks, AI drafts, PO/XLIFF exchange, review workshop. Approved translations are written back into the source files; then you build as usual.
+
+## What is read
+
+| Where | Form | Catalog id |
+|---|---|---|
+| `*.inc`, `*.s` | a label line, then one or more `.string "..."` lines | `path:Label` |
+| `*.c`, `*.h` | `_("...")` or `COMPOUND_STRING("...")`, also `_("a" "b")` | `path:VariableName`, else `path:L<line>` |
+
+Folders `build`, `tools`, `.git` and `node_modules` are skipped. A trailing `$` (end of string) is stored as terminator and not shown to translators. Text keeps the decomp notation, which is also Glyphwerk's codec notation: `\n` new line, `\l` scroll, `\p` new page, `{PLAYER}` and other placeholders.
+
+## Steps
+
+```bash
+glyphwerk decomp extract path/to/hack --out catalog.json --language de --window msgbox_standard
+glyphwerk l10n check --catalog catalog.json --profile PROFILE --glossary terms.json
+glyphwerk ai suggest --config ai.json --catalog catalog.json --profile PROFILE --glossary terms.json --limit 50 --dry-run
+glyphwerk l10n export --catalog catalog.json --out de.po           # or review in the workshop
+glyphwerk decomp apply path/to/hack --catalog catalog.json --dry-run
+glyphwerk decomp apply path/to/hack --catalog catalog.json
+make                                                                  # the hack's own build
+```
+
+`extract` never overwrites an existing catalog. `apply` writes only entries with a `target` that differs from `source`. AI drafts (`"review": "ai"`) are skipped unless you pass `--include-ai`. File line endings (LF or CRLF) are kept.
+
+## Safety
+
+- **Fail-closed:** before writing, `apply` reads the text at the recorded place again. If it no longer equals the catalog's `source` (someone changed the file, or the line moved), the entry is reported under `drift` and nothing is written for it. Exit code 1. Re-extract and merge instead of guessing.
+- **No real line breaks** in a target: use `\n`, `\l`, `\p`. A target with a raw line break is refused.
+- **Width and lines** are checked by `l10n check` with the profile's font, exactly as for binary hacks. Decomp entries carry `"placement": "relocate"`: the build system places text, so there is no in-place byte budget.
+- Game text stays in your checkout. Never commit the extracted catalog to a public repository unless the hack's authors allow it.
+
+## Limits today
+
+- Text built at run time from several pieces is extracted piece by piece; the context field is empty. Add context in review.
+- Macros other than `_()` and `COMPOUND_STRING()` are not read yet. Open an issue with the macro name.
+- Graphics with baked-in text (title screens, signs) need the graphics tools (`docs/GRAPHICS.md`).
