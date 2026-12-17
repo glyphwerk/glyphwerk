@@ -78,7 +78,7 @@ def test_cli_rules_check_and_hook(tmp_path, capsys, monkeypatch):
     assert "accept-against-last-release" in capsys.readouterr().out
     post = tmp_path / "news.md"
     post.write_text("Neu \u2013 jetzt.\n", encoding="utf-8")
-    assert main(["workflow", "check", "--for", "publish", str(post)]) == 1
+    assert main(["workflow", "check", "--for", "publish", "--files", str(post)]) == 1
     assert json.loads(capsys.readouterr().out)["findings"][0]["rule"] == "public-text-clean"
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(
         {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rm -rf out"}})))
