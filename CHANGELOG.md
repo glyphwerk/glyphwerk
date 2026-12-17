@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Decomp hacks and the team workflow as skills
+- `glyphwerk decomp extract` reads the text of a pokeemerald/pokefirered-style source tree (`.string` blocks in `*.inc`/`*.s`, `_()` and `COMPOUND_STRING()` in C) into a normal catalog, so checks, AI drafts, PO/XLIFF and review work unchanged. `glyphwerk decomp apply` writes approved targets back, keeps line endings and refuses any entry whose source text changed since extraction (`drift`, exit 1). AI drafts are only written with `--include-ai`. See `docs/DECOMP.md`.
+- New agent skills: `glyphwerk-decomp`, `glyphwerk-lead` (several agents, one human owner) and `glyphwerk-release` (byte acceptance, title version, before/after images, readback). `skills/AGENTS.md` carries the same rules for Codex, Gemini CLI and others.
+
 ### Patches from before #89 still apply, and convert to standard BPS
 - Patches written by Glyphwerk between 6 and 12 December 2026 use LEB128 numbers. No other patcher reads them, and since #216 Glyphwerk did not either. `decode_bps` and `glyphwerk bps apply` read them again, with a `LegacyBpsWarning` and a note. The browser patcher applies them too and says so when the patch is opened.
 - `glyphwerk bps convert BASE OLD.bps NEW.bps` (and `convert_legacy_bps`) rewrites such a patch as a standard BPS patch for the same base, target and metadata, and checks the result before writing it. A standard patch is refused.
