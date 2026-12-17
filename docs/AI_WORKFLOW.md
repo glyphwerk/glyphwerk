@@ -35,7 +35,7 @@ Packs layer in order: `glyphwerk-default`, then the team's pack, then the projec
 ```bash
 glyphwerk workflow rules --for release                     # brief of the rules for an action
 glyphwerk workflow rules --text "is it visible on the site?"
-glyphwerk workflow check --for publish news.md README.md   # exit 1 on findings
+glyphwerk workflow check --for publish --files news.md README.md   # exit 1 on findings
 glyphwerk workflow hook --pack glyphwerk-default --pack team_rules.json   # reads a hook event on stdin
 ```
 

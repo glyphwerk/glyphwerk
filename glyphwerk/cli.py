@@ -1816,7 +1816,7 @@ def build_parser() -> argparse.ArgumentParser:
     pwf = sub.add_parser("workflow", help="Working rules as data: list, check files, answer agent hooks "
                                           "(docs/AI_WORKFLOW.md)")
     pwf.add_argument("action", choices=["rules", "check", "hook"])
-    pwf.add_argument("files", nargs="*", help="check: files to test against check rules")
+    pwf.add_argument("--files", nargs="+", default=[], help="check: files to test against check rules")
     pwf.add_argument("--pack", action="append", help="rule pack JSON; repeat to layer (default: glyphwerk-default)")
     pwf.add_argument("--for", dest="for_action", help="rules/check: only rules for this action (publish, merge, ...)")
     pwf.add_argument("--text", help="rules: only rules whose keywords occur in this text")
