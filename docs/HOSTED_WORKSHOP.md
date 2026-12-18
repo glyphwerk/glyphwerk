@@ -48,6 +48,55 @@ glyphwerk atlas check demo.db
 
 The same seed gives the same rows. Use `--texts 20000` for load tests, and a different `--project` and `--target-language` for a second project. The demo never contains a ROM: the ROM row is registered from a short byte string so it has a hash, nothing else.
 
+## Task 1: run the existing components together
+
+Use a fresh temporary directory outside the checkout. Install the package
+with `python -m pip install -e ".[dev]"` and have Node.js available.
+
+```sh
+work=$(mktemp -d)
+glyphwerk atlas demo "$work/demo.db" --texts 300 --seed 1
+glyphwerk atlas query "$work/demo.db" --stats
+glyphwerk atlas check "$work/demo.db"
+glyphwerk studio open "$work/demo.db" --rom-label "DEMO 1.0" --user smoke \
+    --profile profiles/firered_bpre.json --exports "$work/exports"
+```
+
+Open the loopback URL printed by Studio. Inspect the translated and AI views
+and the context warnings; the demo uses the profile's `msgbox_standard` and
+`menu_compact` windows. Stop Studio with Ctrl+C before the next commands.
+The atlas check warns that the pronoun lock was not checked unless an explicit
+project word list is supplied; this is not proof that rule 8 passed.
+
+```sh
+glyphwerk studio export "$work/demo.db" catalog --rom-label "DEMO 1.0" \
+    --user smoke --scope translated --exports "$work/exports"
+glyphwerk l10n review-pack --catalog "$work/exports/catalog_translated_001.json" \
+    --out "$work/cards.json"
+node web/review/build-standalone.mjs "$work/cards.json" "$work/review.html"
+node web/review/review.test.mjs
+pytest tests/test_hosted_workshop_smoke.py -q
+```
+
+Open the generated `review.html` in a browser. It contains the translated
+cards from the same atlas, not the bundled sample. No ROM file is needed;
+the pack deliberately reports unknown ROM provenance rather than inventing
+an origin. Exporting the translated scope omits untranslated rows, so the
+pack's entry count is not the whole atlas's text count.
+
+**Current limitations:** the static page and catalog export do not carry the
+atlas's machine marker through to the cards. The atlas itself retains it.
+The static page is a synthetic inspection only here, not a way to accept or
+approve texts; do not apply its verdicts to an atlas. The marker on cards,
+language, progress, error and storage follow-ups belong to task 15; hosted
+acceptance rules belong to tasks 6 and 7. Nothing in this smoke test edits,
+approves or accepts text. The demo DB, sidecar, exports and generated HTML
+remain outside git. Delete the temporary directory when finished.
+
+The automated test exercises the CLI, actual loopback Studio HTTP endpoints,
+the existing review packer, Node self-test and standalone page generation
+with the same synthetic data. It does not claim to be a browser UI test.
+
 ## Data model
 
 ### In the atlas (schema v0, per project)
