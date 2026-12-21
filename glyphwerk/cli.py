@@ -213,9 +213,14 @@ def _cmd_release(args: argparse.Namespace) -> int:
                                        encoding="utf-8", newline="\n")
         checks = report["checks"]
         for name, check in checks.items():
-            print(f"{'GREEN' if check['ok'] else 'RED'} {name}")
+            label = "SKIPPED" if check.get("skipped") else ("GREEN" if check["ok"] else "RED")
+            print(f"{label} {name}")
         for rng in checks["changes_inside_operations"]["stray_ranges"]:
             print(f"  changed outside operations: {rng['offset']} (+{rng['length']} bytes)")
+        tail = checks["changes_inside_operations"].get("tail")
+        if tail:
+            sign = "+" if tail["kind"] == "added" else "-"
+            print(f"  tail {tail['kind']}: {tail['offset']} ({sign}{tail['length']} bytes)")
         for bad in checks["operations_match"]["bad"]:
             print(f"  operation {bad['offset']}: {', '.join(bad['problems'])}")
         for row in checks["patches"]["patches"]:
@@ -223,7 +228,11 @@ def _cmd_release(args: argparse.Namespace) -> int:
                 print(f"  patch {row['patch']}: error={row['error']} "
                       f"matches_candidate={row['matches_candidate']} "
                       f"wrong_bases_accepted={row['wrong_bases_accepted']}")
-        print(f"[release accept] -> {report['verdict']}")
+        if checks["patches"].get("skipped"):
+            basis = ", ".join(report["verdict_basis"])
+            print(f"[release accept] -> {report['verdict']} (from {basis})")
+        else:
+            print(f"[release accept] -> {report['verdict']}")
         return 0 if report["ok"] else 1
     info = release.patch_header(_single_patch(args))
     print(json.dumps({"ok": True, **info}, ensure_ascii=False))

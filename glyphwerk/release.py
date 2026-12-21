@@ -256,7 +256,8 @@ def accept_release(base_rom: str | Path, candidate_rom: str | Path, ops_file: st
     1. Every byte that differs between base and candidate lies inside an operation.
     2. Every operation's ``expected_hex`` equals the base and its ``replace_hex`` the candidate.
     3. Every patch applied to the base with :mod:`glyphwerk.porter.bps` gives exactly the candidate,
-       and every wrong base is rejected by every patch.
+       and every wrong base is rejected by every patch. When no patch is given, this check is
+       reported as ``skipped`` and the verdict is formed explicitly from checks 1 and 2.
     """
     from glyphwerk.rom.operations import offset as parse_offset
     from glyphwerk.rom.operations import sha256 as digest
@@ -288,13 +289,21 @@ def accept_release(base_rom: str | Path, candidate_rom: str | Path, ops_file: st
         stray.extend(i for i in range(start, min(start + 0x10000, common))
                      if base[i] != candidate[i] and not covered[i])
     runs = _ranges(stray)
+    tail = None
+    if len(base) != len(candidate):
+        tail = {
+            "kind": "added" if len(candidate) > len(base) else "removed",
+            "offset": f"0x{common:X}",
+            "length": abs(len(candidate) - len(base)),
+        }
     outside = {
-        "ok": not stray and len(base) == len(candidate),
+        "ok": not stray and tail is None,
         "base_size": len(base),
         "candidate_size": len(candidate),
         "stray_bytes": len(stray),
         "stray_ranges": [{"offset": f"0x{a:X}", "length": b - a} for a, b in runs[:max_report]],
         "stray_ranges_truncated": len(runs) > max_report,
+        "tail": tail,
     }
 
     # check 2: expected bytes match the base, replacement matches the candidate
@@ -340,8 +349,12 @@ def accept_release(base_rom: str | Path, candidate_rom: str | Path, ops_file: st
             row["wrong_bases_accepted"].append(wrong_name)
         row["ok"] = row["matches_candidate"] and not row["wrong_bases_accepted"]
         patch_rows.append(row)
+    patches_skipped = not patch_rows
+    patches_ok = None if patches_skipped else all(row["ok"] for row in patch_rows)
     patches_check = {
-        "ok": all(row["ok"] for row in patch_rows),
+        "ok": patches_ok,
+        "status": "skipped" if patches_skipped else ("passed" if patches_ok else "failed"),
+        "skipped": patches_skipped,
         "candidate_sha256": _sha256(candidate),
         "wrong_bases": len(wrong_data),
         "patches": patch_rows,
@@ -349,5 +362,9 @@ def accept_release(base_rom: str | Path, candidate_rom: str | Path, ops_file: st
 
     checks = {"changes_inside_operations": outside, "operations_match": operations_check,
               "patches": patches_check}
-    green = all(check["ok"] for check in checks.values())
-    return {"verdict": "GREEN" if green else "RED", "ok": green, "checks": checks}
+    verdict_basis = ["changes_inside_operations", "operations_match"]
+    if not patches_skipped:
+        verdict_basis.append("patches")
+    green = all(bool(checks[name]["ok"]) for name in verdict_basis)
+    return {"verdict": "GREEN" if green else "RED", "ok": green,
+            "verdict_basis": verdict_basis, "checks": checks}

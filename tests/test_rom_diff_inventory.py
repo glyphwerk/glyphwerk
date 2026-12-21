@@ -130,6 +130,68 @@ def test_negative_merge_distance_is_refused():
         diff_inventory(b"\x00", b"\x01", merge_distance=-1)
 
 
+def test_adjacent_string_changes_split_at_terminator():
+    first_old = text_bytes("HELLO ONE")
+    second_old = text_bytes("WORLD TWO")
+    first_new = text_bytes("HELLO SIX")
+    second_new = text_bytes("WORLD TEN")
+    assert len(first_old) == len(first_new) and len(second_old) == len(second_new)
+
+    old = bytearray(0x400)
+    old[TEXT_AT - 1] = 0xFF
+    old[TEXT_AT:TEXT_AT + len(first_old)] = first_old
+    second_at = TEXT_AT + len(first_old)
+    old[second_at:second_at + len(second_old)] = second_old
+
+    new = bytearray(old)
+    new[TEXT_AT:TEXT_AT + len(first_new)] = first_new
+    new[second_at:second_at + len(second_new)] = second_new
+
+    inventory = diff_inventory(bytes(old), bytes(new))
+    assert inventory["summary"]["regions"] == 2
+    assert inventory["summary"]["text"] == 2
+    assert inventory["summary"]["data"] == 0
+    row1, row2 = inventory["regions"]
+    assert (row1["kind"], row1["offset"], row1["old_text"], row1["new_text"]) == (
+        "TEXT", f"0x{TEXT_AT:X}", "HELLO ONE", "HELLO SIX"
+    )
+    assert (row2["kind"], row2["offset"], row2["old_text"], row2["new_text"]) == (
+        "TEXT", f"0x{second_at:X}", "WORLD TWO", "WORLD TEN"
+    )
+
+
+def test_merged_text_and_data_separated_by_terminator():
+    old = bytearray(0x400)
+    old[TEXT_AT - 1] = 0xFF
+    raw_old = text_bytes("ALPHA ONE")
+    raw_new = text_bytes("ALPHA TWO")
+    old[TEXT_AT:TEXT_AT + len(raw_old)] = raw_old
+    data_pos = TEXT_AT + len(raw_old) + 4
+    old[data_pos:data_pos + 2] = b"\x00\x00"
+    old[data_pos - 1] = 0xFF
+
+    new = bytearray(old)
+    new[TEXT_AT:TEXT_AT + len(raw_new)] = raw_new
+    new[data_pos:data_pos + 2] = b"\x12\x34"
+
+    inventory = diff_inventory(bytes(old), bytes(new))
+    assert [row["kind"] for row in inventory["regions"]] == ["TEXT", "DATA"]
+    assert inventory["regions"][0]["old_text"] == "ALPHA ONE"
+    assert inventory["regions"][0]["new_text"] == "ALPHA TWO"
+    assert inventory["regions"][1]["offset"] == f"0x{data_pos:X}"
+
+
+def test_binary_data_with_internal_terminator_stays_one_region():
+    old = make_rom()
+    old[DATA_AT + 10] = 0xFF
+    new = bytearray(old)
+    new[DATA_AT] = 0x11
+    new[DATA_AT + 20] = 0x22
+    inventory = diff_inventory(bytes(old), bytes(new))
+    assert inventory["summary"] == {"regions": 1, "text": 0, "data": 1, "changed_bytes": 2}
+    assert inventory["regions"][0]["length"] == 21
+
+
 def test_cli_writes_json_and_markdown(tmp_path, capsys):
     old = make_rom()
     new = with_text(old, "HELLO WORLD, TEACHER")
