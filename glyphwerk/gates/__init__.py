@@ -1,5 +1,12 @@
 """Binary, textual, terminology, and repository-hygiene quality gates."""
 
+from glyphwerk.gates.consistency import (
+    ConsistencyFinding,
+    ConsistencyReport,
+    ConsistencyVariant,
+    check_consistency,
+    check_rom_consistency,
+)
 from glyphwerk.gates.gfx_pointers import GfxPointerFinding, check_gfx_pointers
 from glyphwerk.gates.rom_header import check_rom_header_pointers
 from glyphwerk.gates.secret_scan import SecretFinding, scan_directory
@@ -8,6 +15,11 @@ from glyphwerk.gates.terminology import TermFinding, check_terminology
 from glyphwerk.gates.text_diff import TextFinding, check_text_entry
 
 __all__ = [
+    "ConsistencyFinding",
+    "ConsistencyReport",
+    "ConsistencyVariant",
+    "check_consistency",
+    "check_rom_consistency",
     "GfxPointerFinding",
     "check_gfx_pointers",
     "StrcpyFinding",
