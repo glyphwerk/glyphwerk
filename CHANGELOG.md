@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Release acceptance
+- `glyphwerk release accept` (and `release.accept_release`) accepts or rejects a release candidate: every changed byte lies inside an operation (stray offsets are reported), every operation's expected bytes match the base and its replacement the candidate, and every patch applied with the built-in BPS reader gives exactly the candidate while wrong bases are rejected. GREEN/RED, exit code 0/1, optional JSON report. `release verify` and `info` still take one `--patch`. See `docs/GUARDED_RELEASE.md`.
+
 ### Working rules as data
 - `glyphwerk workflow rules|check|hook` and `glyphwerk.workflow`: rules carry `when` (actions, keywords, tool + command pattern), `unless` and `enforce` (`block`, `check`, `remind`). Packs layer (default, team, project); `supersedes` retires old rules. The hook answers Claude Code `UserPromptSubmit` and `PreToolUse` events by denying or adding context, never by granting. Default pack `glyphwerk/workflow_rules.json` with 15 rules from a finished translation. See `docs/AI_WORKFLOW.md`.
 

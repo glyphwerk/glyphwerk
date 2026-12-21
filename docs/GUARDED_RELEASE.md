@@ -23,6 +23,18 @@ After the edit at `0x300`, the script would print a cut tail of the new text. Th
 
 `glyphwerk l10n build` runs the same audit for every changed string (see `docs/LOCALIZATION_PIPELINE.md`): pass `--pointer-review review.json` with the same `references` format. Only `data` passes there, because an interior word is never the start of a replacement.
 
+## Release acceptance
+
+`glyphwerk release accept --base base.gba --candidate candidate.gba --ops edits.json --patch release.bps --wrong-base other.gba --json accept.json`
+
+Run it before publishing. It answers GREEN or RED (exit code 0 or 1) from three checks:
+
+1. **Changes inside operations.** Base and candidate are compared byte by byte; every difference must lie inside an operation of the `--ops` file (same format as `glyphwerk operations`). Differences outside are listed with their offsets and lengths, and a size difference is RED. This catches a build step that touched bytes it was not meant to touch.
+2. **Operations match.** Each operation's `expected_hex` must equal the base at its offset and its `replace_hex` the candidate. If the file carries `input_sha256` / `output_sha256`, they must match base and candidate too.
+3. **Patches.** Every `--patch` (repeatable) is applied to the base with the built-in BPS reader, in strict mode like `release verify`. The result must be exactly the candidate. Every `--wrong-base` (repeatable) must be rejected by every patch; a patch that applies to a wrong base is RED.
+
+`--json` writes the full report: the verdict and one object per check. Use synthetic or private ROMs; the command only reads files.
+
 ## Native print gate
 
 `glyphwerk native-print --rom candidate.gba --profile profiles/firered_bpre.json --plan print-plan.json --receipt print-results.json --evidence-dir captures`
