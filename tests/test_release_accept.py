@@ -102,3 +102,59 @@ def test_cli_exit_codes_and_json(tmp_path: Path) -> None:
     run = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, check=False)
     assert run.returncode == 1
     assert "RED" in run.stdout
+
+
+def test_no_patch_marks_check_three_skipped_with_explicit_verdict_basis(tmp_path: Path) -> None:
+    p = _setup(tmp_path, GOOD)
+    report = accept_release(p["base.gba"], p["cand.gba"], p["ops.json"])
+    assert report["verdict"] == "GREEN"
+    assert report["ok"] is True
+    assert report["verdict_basis"] == ["changes_inside_operations", "operations_match"]
+    patches = report["checks"]["patches"]
+    assert patches["skipped"] is True
+    assert patches["status"] == "skipped"
+    assert patches["ok"] is None
+
+    cmd = [sys.executable, "-m", "glyphwerk.cli", "release", "accept", "--base", str(p["base.gba"]),
+           "--candidate", str(p["cand.gba"]), "--ops", str(p["ops.json"])]
+    run = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, check=False)
+    assert run.returncode == 0, run.stderr
+    assert "SKIPPED patches" in run.stdout
+    assert "from changes_inside_operations, operations_match" in run.stdout
+
+    # Failing check 1 still yields RED when patches are skipped.
+    stray = bytearray(GOOD)
+    stray[3000] ^= 0xFF
+    p["cand.gba"].write_bytes(bytes(stray))
+    red = accept_release(p["base.gba"], p["cand.gba"], p["ops.json"])
+    assert red["verdict"] == "RED"
+    assert red["verdict_basis"] == ["changes_inside_operations", "operations_match"]
+    assert red["checks"]["patches"]["skipped"] is True
+
+
+def test_length_mismatch_reports_added_and_removed_tail(tmp_path: Path) -> None:
+    grown = GOOD + b"\xAA" * 16
+    p = _setup(tmp_path, grown, ops_from=GOOD)
+    report = _accept(p)
+    assert report["verdict"] == "RED"
+    outside = report["checks"]["changes_inside_operations"]
+    assert outside["ok"] is False
+    assert outside["tail"] == {"kind": "added", "offset": f"0x{len(BASE):X}", "length": 16}
+
+    cmd = [sys.executable, "-m", "glyphwerk.cli", "release", "accept", "--base", str(p["base.gba"]),
+           "--candidate", str(p["cand.gba"]), "--ops", str(p["ops.json"]), "--patch", str(p["ok.bps"])]
+    run = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, check=False)
+    assert run.returncode == 1
+    assert f"tail added: 0x{len(BASE):X} (+16 bytes)" in run.stdout
+
+    shorter = GOOD[:-12]
+    short_dir = tmp_path / "short"
+    short_dir.mkdir()
+    p_short = _setup(short_dir, shorter, ops_from=GOOD)
+    short_report = _accept(p_short)
+    assert short_report["verdict"] == "RED"
+    assert short_report["checks"]["changes_inside_operations"]["tail"] == {
+        "kind": "removed",
+        "offset": f"0x{len(shorter):X}",
+        "length": 12,
+    }

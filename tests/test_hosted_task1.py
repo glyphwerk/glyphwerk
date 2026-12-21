@@ -10,6 +10,7 @@ import json
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -23,9 +24,9 @@ DEMO_ROM = "DEMO 1.0"
 
 
 def _cli(*args: str) -> str:
-    """Use the installed command and test the public CLI contract."""
+    """Run the CLI module with the active Python interpreter."""
     result = subprocess.run(
-        ["glyphwerk", *args], cwd=ROOT, capture_output=True, text=True,
+        [sys.executable, "-m", "glyphwerk", *args], cwd=ROOT, capture_output=True, text=True,
         check=False, timeout=60,
     )
     assert result.returncode == 0, (
@@ -69,7 +70,7 @@ def test_synthetic_atlas_studio_and_review_page_round_trip(tmp_path: Path) -> No
     # Actually open Studio's HTTP service on a temporary loopback port.
     port = _free_local_port()
     process = subprocess.Popen(
-        ["glyphwerk", "studio", "open", str(db), "--rom-label", DEMO_ROM,
+        [sys.executable, "-m", "glyphwerk", "studio", "open", str(db), "--rom-label", DEMO_ROM,
          "--user", "demo-reviewer", "--port", str(port)],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )

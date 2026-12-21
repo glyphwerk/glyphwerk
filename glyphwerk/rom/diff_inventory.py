@@ -139,6 +139,35 @@ def operation_ranges(spec: Mapping) -> list[tuple[int, int]]:
     return sorted(ranges)
 
 
+def _split_at_terminator(group: list[tuple[int, int]], rom: bytes) -> list[list[tuple[int, int]]]:
+    """Split a group of changed runs wherever the unchanged gap between them holds a 0xFF terminator."""
+    parts: list[list[tuple[int, int]]] = [[group[0]]]
+    for run in group[1:]:
+        gap_start = parts[-1][-1][1]
+        if TERMINATOR in rom[gap_start:run[0]]:
+            parts.append([run])
+        else:
+            parts[-1].append(run)
+    return parts
+
+
+def _append_text(regions: list[Region], text: tuple[int, int, str, str], group: list[tuple[int, int]]) -> None:
+    first, stop, old_text, new_text = text
+    if regions and regions[-1].kind == "TEXT" and regions[-1].offset == first:
+        regions[-1].runs.extend(group)  # a second change inside the same string
+        regions[-1].changed_bytes = sum(b - a for a, b in regions[-1].runs)
+        return
+    regions.append(Region(first, stop - first, "TEXT", sum(b - a for a, b in group),
+                          old_text=old_text, new_text=new_text, runs=list(group)))
+
+
+def _append_data(regions: list[Region], old: bytes, new: bytes, group: list[tuple[int, int]]) -> None:
+    start, end = group[0][0], group[-1][1]
+    regions.append(Region(start, end - start, "DATA", sum(b - a for a, b in group),
+                          old_hex=_hex_preview(old[start:end]), new_hex=_hex_preview(new[start:end]),
+                          runs=list(group)))
+
+
 def diff_inventory(
     old: bytes,
     new: bytes,
@@ -148,28 +177,36 @@ def diff_inventory(
 ) -> dict:
     """List every changed region between ``old`` and ``new``.
 
-    Changed bytes separated by at most ``merge_distance`` unchanged bytes form one region. A region is
-    TEXT when it lies inside one 0xFF-terminated string that decodes cleanly with the PCS codec in both
-    ROMs; otherwise it is DATA. Bytes past the end of the shorter ROM form one trailing DATA region."""
+    Changed bytes separated by at most ``merge_distance`` unchanged bytes form one region. When a merged
+    region spans one or more ``0xFF`` terminators, it is split at those terminators before classifying so
+    adjacent string changes stay individual TEXT regions. A region is TEXT when it lies inside one
+    0xFF-terminated string that decodes cleanly with the PCS codec in both ROMs; otherwise it is DATA.
+    Bytes past the end of the shorter ROM form one trailing DATA region."""
     if merge_distance < 0:
         raise ValueError("merge_distance must be >= 0")
     ranges = operation_ranges(operations) if operations is not None else None
     regions: list[Region] = []
     for group in group_runs(changed_runs(old, new), merge_distance):
-        start, end = group[0][0], group[-1][1]
-        text = _text_pair(old, new, start, end)
+        text = _text_pair(old, new, group[0][0], group[-1][1])
         if text is not None:
-            first, stop, old_text, new_text = text
-            if regions and regions[-1].kind == "TEXT" and regions[-1].offset == first:
-                regions[-1].runs.extend(group)  # a second change inside the same string
-                regions[-1].changed_bytes = sum(b - a for a, b in regions[-1].runs)
-                continue
-            regions.append(Region(first, stop - first, "TEXT", sum(b - a for a, b in group),
-                                  old_text=old_text, new_text=new_text, runs=list(group)))
-        else:
-            regions.append(Region(start, end - start, "DATA", sum(b - a for a, b in group),
-                                  old_hex=_hex_preview(old[start:end]), new_hex=_hex_preview(new[start:end]),
-                                  runs=list(group)))
+            _append_text(regions, text, group)
+            continue
+        parts = _split_at_terminator(group, old)
+        if len(parts) == 1:
+            _append_data(regions, old, new, group)
+            continue
+        pending_data: list[tuple[int, int]] = []
+        for part in parts:
+            part_text = _text_pair(old, new, part[0][0], part[-1][1])
+            if part_text is not None:
+                if pending_data:
+                    _append_data(regions, old, new, pending_data)
+                    pending_data = []
+                _append_text(regions, part_text, part)
+            else:
+                pending_data.extend(part)
+        if pending_data:
+            _append_data(regions, old, new, pending_data)
     if len(old) != len(new):
         common = min(len(old), len(new))
         longer = old if len(old) > len(new) else new
