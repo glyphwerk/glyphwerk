@@ -141,6 +141,7 @@ glyphwerk secret-scan .
 - [Case study: a 32 MB FireRed hack translated with Glyphwerk](docs/CASE_STUDY_RADICAL_RED.md)
 - [Progress report: how far the Radical Red translation is, and what the hack taught Glyphwerk](docs/REPORT_RADICAL_RED_2026-12.md)
 - [Guarded release and native print checks](docs/GUARDED_RELEASE.md)
+- [ROM diff inventory: every changed region between two builds, text vs data](docs/ROM_DIFF_INVENTORY.md)
 - [Planning game and language profiles](docs/LANGUAGE_PROFILES.md)
 - [Engineering Lessons Learned (DE/EN)](docs/ERKENNTNISSE.md)
 - [Bot Harness Guide](docs/BOT_HARNESS.md) · [Web patcher: BPS releases in the browser](docs/WEB_PATCHER.md)

@@ -230,6 +230,26 @@ def _cmd_release(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_rom(args: argparse.Namespace) -> int:
+    from glyphwerk.rom.diff_inventory import diff_inventory, render_markdown
+
+    old = Path(args.old).read_bytes()
+    new = Path(args.new).read_bytes()
+    spec = _read_json(args.ops) if args.ops else None
+    inventory = diff_inventory(old, new, merge_distance=args.merge_distance, operations=spec)
+    markdown = render_markdown(inventory)
+    if args.json:
+        _out(args.json).write_text(json.dumps(inventory, ensure_ascii=False, indent=2) + "\n",
+                                   encoding="utf-8", newline="\n")
+    if args.md:
+        _out(args.md).write_text(markdown, encoding="utf-8", newline="\n")
+    if args.json or args.md:
+        print(json.dumps({"ok": True, **inventory["summary"]}))
+    else:
+        print(markdown, end="")
+    return 0
+
+
 def _cmd_secret_scan(args: argparse.Namespace) -> int:
     findings = scan_directory(args.path, extra_banned_substrings=args.ban or ())
     for f in findings:
@@ -1845,6 +1865,17 @@ def build_parser() -> argparse.ArgumentParser:
     pdp.add_argument("--dry-run", action="store_true", help="report only, change no file")
     pdc.set_defaults(func=_cmd_decomp)
 
+    prom = sub.add_parser("rom", help="ROM comparison tools (docs/ROM_DIFF_INVENTORY.md)")
+    prom.add_argument("action", choices=["diff-inventory"])
+    prom.add_argument("old", help="diff-inventory: the earlier ROM build")
+    prom.add_argument("new", help="diff-inventory: the later ROM build")
+    prom.add_argument("--merge-distance", type=int, default=32,
+                      help="diff-inventory: merge changes at most this many unchanged bytes apart (default: 32)")
+    prom.add_argument("--ops", help="diff-inventory: operations file; marks which regions it covers")
+    prom.add_argument("--json", help="diff-inventory: write the inventory as JSON")
+    prom.add_argument("--md", help="diff-inventory: write the inventory as a Markdown table")
+    prom.set_defaults(func=_cmd_rom)
+
     pwf = sub.add_parser("workflow", help="Working rules as data: list, check files, answer agent hooks "
                                           "(docs/AI_WORKFLOW.md)")
     pwf.add_argument("action", choices=["rules", "check", "hook"])
@@ -1962,7 +1993,7 @@ def main(argv: list[str] | None = None) -> int:
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"release {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot",
-                    "language", "release"}:
+                    "language", "release", "rom"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:
