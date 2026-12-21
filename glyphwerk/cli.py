@@ -167,6 +167,12 @@ def _cmd_bps(args: argparse.Namespace) -> int:
     return 0
 
 
+def _single_patch(args: argparse.Namespace) -> str:
+    if len(args.patch) != 1:
+        raise ValueError(f"release {args.action} takes exactly one --patch")
+    return args.patch[0]
+
+
 def _cmd_release(args: argparse.Namespace) -> int:
     from glyphwerk import release
 
@@ -196,10 +202,30 @@ def _cmd_release(args: argparse.Namespace) -> int:
             if slot < 0:
                 raise ValueError(f"release {args.id!r} is not in {args.index}")
             expected = index["releases"][slot]["patched"]["sha256"]
-        result = release.verify_release(args.base, args.patch, expected_sha256=expected)
+        result = release.verify_release(args.base, _single_patch(args), expected_sha256=expected)
         print(json.dumps(result, ensure_ascii=False))
         return 0 if result["ok"] else 1
-    info = release.patch_header(args.patch)
+    if args.action == "accept":
+        report = release.accept_release(args.base, args.candidate, args.ops,
+                                        patches=args.patch, wrong_bases=args.wrong_base)
+        if args.json:
+            _out(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                                       encoding="utf-8", newline="\n")
+        checks = report["checks"]
+        for name, check in checks.items():
+            print(f"{'GREEN' if check['ok'] else 'RED'} {name}")
+        for rng in checks["changes_inside_operations"]["stray_ranges"]:
+            print(f"  changed outside operations: {rng['offset']} (+{rng['length']} bytes)")
+        for bad in checks["operations_match"]["bad"]:
+            print(f"  operation {bad['offset']}: {', '.join(bad['problems'])}")
+        for row in checks["patches"]["patches"]:
+            if not row["ok"]:
+                print(f"  patch {row['patch']}: error={row['error']} "
+                      f"matches_candidate={row['matches_candidate']} "
+                      f"wrong_bases_accepted={row['wrong_bases_accepted']}")
+        print(f"[release accept] -> {report['verdict']}")
+        return 0 if report["ok"] else 1
+    info = release.patch_header(_single_patch(args))
     print(json.dumps({"ok": True, **info}, ensure_ascii=False))
     return 0
 
@@ -1417,8 +1443,13 @@ def build_parser() -> argparse.ArgumentParser:
     pb.set_defaults(func=_cmd_bps)
 
     prel = sub.add_parser("release", help="Package a translation as a BPS patch and a patcher index")
-    prel.add_argument("action", choices=["create", "verify", "info"])
-    prel.add_argument("--base", help="create/verify: base ROM the player owns")
+    prel.add_argument("action", choices=["create", "verify", "info", "accept"])
+    prel.add_argument("--base", help="create/verify/accept: base ROM the player owns")
+    prel.add_argument("--candidate", help="accept: release candidate ROM")
+    prel.add_argument("--ops", help="accept: operations file (the `operations` format)")
+    prel.add_argument("--wrong-base", action="append", default=[],
+                      help="accept: a ROM every patch must reject (repeatable)")
+    prel.add_argument("--json", help="accept: write the JSON report here")
     prel.add_argument("--patched", help="create: translated ROM to diff against the base")
     prel.add_argument("--out-dir", help="create: directory for the patch and index.json")
     prel.add_argument("--id", help="create/verify: stable release id, e.g. radicalred_v41_de")
@@ -1431,7 +1462,8 @@ def build_parser() -> argparse.ArgumentParser:
     prel.add_argument("--release-url", help="create: optional release page URL for the fragment")
     prel.add_argument("--notes", help="create: short release notes")
     prel.add_argument("--released", help="create: optional release date, YYYY-MM-DD")
-    prel.add_argument("--patch", help="verify/info: .bps file")
+    prel.add_argument("--patch", action="append", default=[],
+                      help="verify/info/accept: .bps file (accept: repeatable)")
     prel.add_argument("--index", help="verify: index.json to read the expected hash from")
     prel.add_argument("--expect-sha256", help="verify: expected SHA-256 of the patched ROM")
     prel.set_defaults(func=_cmd_release)
@@ -1925,7 +1957,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"gfx {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd == "release":
         needed = {"create": ["base", "patched", "out_dir", "id", "name"],
-                  "verify": ["base", "patch"], "info": ["patch"]}[args.action]
+                  "verify": ["base", "patch"], "info": ["patch"],
+                  "accept": ["base", "candidate", "ops"]}[args.action]
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"release {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot",

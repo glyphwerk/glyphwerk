@@ -234,3 +234,120 @@ def patch_header(patch_file: str | Path) -> dict:
         "target_crc32": f"{target_crc:08x}",
         "patch_crc32": f"{patch_crc:08x}",
     }
+
+
+def _ranges(offsets: list[int]) -> list[tuple[int, int]]:
+    """Collapse sorted offsets into ``(start, end)`` runs, ``end`` exclusive."""
+    runs: list[list[int]] = []
+    for at in offsets:
+        if runs and at == runs[-1][1]:
+            runs[-1][1] = at + 1
+        else:
+            runs.append([at, at + 1])
+    return [(start, end) for start, end in runs]
+
+
+def accept_release(base_rom: str | Path, candidate_rom: str | Path, ops_file: str | Path, *,
+                   patches: list[str | Path] | None = None,
+                   wrong_bases: list[str | Path] | None = None,
+                   max_report: int = 50) -> dict:
+    """Accept or reject a release candidate (GREEN / RED).
+
+    1. Every byte that differs between base and candidate lies inside an operation.
+    2. Every operation's ``expected_hex`` equals the base and its ``replace_hex`` the candidate.
+    3. Every patch applied to the base with :mod:`glyphwerk.porter.bps` gives exactly the candidate,
+       and every wrong base is rejected by every patch.
+    """
+    from glyphwerk.rom.operations import offset as parse_offset
+    from glyphwerk.rom.operations import sha256 as digest
+
+    base = Path(base_rom).read_bytes()
+    candidate = Path(candidate_rom).read_bytes()
+    spec = json.loads(Path(ops_file).read_text(encoding="utf-8"))
+    rows = spec.get("ops") if isinstance(spec, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("ops file must contain a non-empty 'ops' list")
+    operations = []
+    for row in rows:
+        at = parse_offset(row["offset"])
+        operations.append((at, bytes.fromhex(row["expected_hex"]), bytes.fromhex(row["replace_hex"])))
+    operations.sort(key=lambda op: op[0])
+
+    # check 1: every changed byte lies inside an operation
+    covered = bytearray(max(len(base), len(candidate)))
+    for at, expected, replacement in operations:
+        end = at + max(len(expected), len(replacement))
+        if at < 0 or end > len(covered):
+            continue
+        covered[at:end] = b"\x01" * (end - at)
+    stray: list[int] = []
+    common = min(len(base), len(candidate))
+    for start in range(0, common, 0x10000):
+        if base[start:start + 0x10000] == candidate[start:start + 0x10000]:
+            continue
+        stray.extend(i for i in range(start, min(start + 0x10000, common))
+                     if base[i] != candidate[i] and not covered[i])
+    runs = _ranges(stray)
+    outside = {
+        "ok": not stray and len(base) == len(candidate),
+        "base_size": len(base),
+        "candidate_size": len(candidate),
+        "stray_bytes": len(stray),
+        "stray_ranges": [{"offset": f"0x{a:X}", "length": b - a} for a, b in runs[:max_report]],
+        "stray_ranges_truncated": len(runs) > max_report,
+    }
+
+    # check 2: expected bytes match the base, replacement matches the candidate
+    bad_ops = []
+    for at, expected, replacement in operations:
+        problems = []
+        if len(expected) != len(replacement):
+            problems.append("length")
+        if base[at:at + len(expected)] != expected:
+            problems.append("expected_vs_base")
+        if candidate[at:at + len(replacement)] != replacement:
+            problems.append("replacement_vs_candidate")
+        if problems:
+            bad_ops.append({"offset": f"0x{at:X}", "problems": problems})
+    pinned = {field: spec[field] == digest(data)
+              for field, data in (("input_sha256", base), ("output_sha256", candidate)) if field in spec}
+    operations_check = {
+        "ok": not bad_ops and all(pinned.values()),
+        "operations": len(operations),
+        "bad": bad_ops[:max_report],
+        "bad_count": len(bad_ops),
+        "pinned_hashes": pinned,
+    }
+
+    # check 3: patches give exactly the candidate; wrong bases are rejected
+    wrong_data = [(Path(p).name, Path(p).read_bytes()) for p in (wrong_bases or [])]
+    patch_rows = []
+    for patch_path in patches or []:
+        patch = Path(patch_path).read_bytes()
+        row: dict = {"patch": Path(patch_path).name, "error": None, "output_sha256": None,
+                     "matches_candidate": False, "wrong_bases_accepted": []}
+        try:
+            produced = decode_bps(base, patch, legacy=False)
+            row["output_sha256"] = _sha256(produced)
+            row["matches_candidate"] = produced == candidate
+        except BpsError as exc:
+            row["error"] = LEGACY_NOTE if is_legacy_bps(base, patch) else str(exc)
+        for wrong_name, wrong in wrong_data:
+            try:
+                decode_bps(wrong, patch, legacy=False)
+            except BpsError:
+                continue
+            row["wrong_bases_accepted"].append(wrong_name)
+        row["ok"] = row["matches_candidate"] and not row["wrong_bases_accepted"]
+        patch_rows.append(row)
+    patches_check = {
+        "ok": all(row["ok"] for row in patch_rows),
+        "candidate_sha256": _sha256(candidate),
+        "wrong_bases": len(wrong_data),
+        "patches": patch_rows,
+    }
+
+    checks = {"changes_inside_operations": outside, "operations_match": operations_check,
+              "patches": patches_check}
+    green = all(check["ok"] for check in checks.values())
+    return {"verdict": "GREEN" if green else "RED", "ok": green, "checks": checks}
