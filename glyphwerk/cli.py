@@ -250,6 +250,54 @@ def _cmd_rom(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_consistency(args: argparse.Namespace) -> int:
+    from glyphwerk.gates.consistency import check_consistency, check_rom_consistency, format_report
+
+    if bool(args.rom) == bool(args.catalog):
+        raise ValueError("consistency needs exactly one of --rom or --catalog")
+    target_profile = language.load_language_profile(args.language_profile)
+    source_profile = language.load_language_profile(args.source_profile) if args.source_profile else None
+    if args.rom:
+        kinds = (
+            tuple(part.strip() for part in args.pointer_kinds.split(",") if part.strip())
+            if args.pointer_kinds
+            else None
+        )
+        report = check_rom_consistency(
+            Path(args.rom).read_bytes(),
+            target_profile,
+            source_profile=source_profile,
+            min_length=args.min_length,
+            max_examples=args.max_examples,
+            min_letters=args.min_letters,
+            min_core_share=args.min_core_share / 100.0,
+            max_bytes=args.max_bytes,
+            min_offset=args.min_offset,
+            max_offset=args.max_offset,
+            pointer_kinds=kinds,
+            allow_inner=args.allow_inner,
+        )
+    else:
+        catalog = l10n.load_catalog(args.catalog)
+        items = [
+            (str(entry.get("id", f"entry.{i}")), entry.get("target", ""))
+            for i, entry in enumerate(catalog.get("entries", []))
+            if entry.get("target")
+        ]
+        report = check_consistency(
+            items,
+            target_profile,
+            source_profile=source_profile,
+            min_length=args.min_length,
+            max_examples=args.max_examples,
+        )
+    if args.format == "text":
+        print(format_report(report))
+    else:
+        print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_secret_scan(args: argparse.Namespace) -> int:
     findings = scan_directory(args.path, extra_banned_substrings=args.ban or ())
     for f in findings:
@@ -1453,6 +1501,31 @@ def build_parser() -> argparse.ArgumentParser:
     pg.add_argument("--strcpy-addr", type=lambda s: int(s, 0), default=None)
     pg.set_defaults(func=_cmd_gate)
 
+    pcon = sub.add_parser(
+        "consistency",
+        help="Warn-only gate: find mixed spellings (hyphen, space, joined) across live texts",
+    )
+    pcon.add_argument("--rom", help="ROM to scan via pointer-referenced live PCS texts")
+    pcon.add_argument("--catalog", help="translation catalog JSON (checks non-empty targets)")
+    pcon.add_argument("--language-profile", required=True, help="target language profile JSON")
+    pcon.add_argument("--source-profile", help="optional source language profile JSON for leftover-text hints")
+    pcon.add_argument("--format", choices=["json", "text"], default="json", help="output format (default: json)")
+    pcon.add_argument("--min-length", type=int, default=2, help="minimum collapsed word length (default: 2)")
+    pcon.add_argument("--max-examples", type=int, default=5, help="maximum examples per variant (default: 5)")
+    pcon.add_argument("--min-letters", type=int, default=2, help="ROM extract: minimum letters per string (default: 2)")
+    pcon.add_argument("--min-core-share", type=float, default=70.0,
+                      help="ROM extract: minimum percent of core text bytes (default: 70)")
+    pcon.add_argument("--max-bytes", type=int, default=512,
+                      help="ROM extract: maximum bytes per string including terminator (default: 512)")
+    pcon.add_argument("--min-offset", type=lambda s: int(s, 0), default=0,
+                      help="ROM extract: only pointer targets at or above this ROM offset")
+    pcon.add_argument("--max-offset", type=lambda s: int(s, 0), default=None,
+                      help="ROM extract: only pointer targets below this ROM offset")
+    pcon.add_argument("--pointer-kinds", help="ROM extract: comma-separated subset of: " + ", ".join(extract.POINTER_KINDS))
+    pcon.add_argument("--allow-inner", action="store_true",
+                      help="ROM extract: also keep targets that start inside another string")
+    pcon.set_defaults(func=_cmd_consistency)
+
     pb = sub.add_parser("bps", help="Create, apply or convert a BPS patch (pure Python, optional Flips)")
     pb.add_argument("action", choices=["create", "apply", "convert"],
                     help="convert: rewrite a patch from Glyphwerk before #89 (LEB128) as a standard BPS patch")
@@ -1993,7 +2066,7 @@ def main(argv: list[str] | None = None) -> int:
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"release {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot",
-                    "language", "release", "rom"}:
+                    "language", "release", "rom", "consistency"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError) as exc:

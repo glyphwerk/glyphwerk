@@ -38,6 +38,7 @@ class LanguageProfile:
     alphabet: str = ""
     repertoire: str = ""
     baseline_source_characters: str = ""
+    common_words: tuple[str, ...] = ()
     character_table: str | None = None
     encoding: dict[str, Any] = field(default_factory=dict)
     font: dict[str, Any] = field(default_factory=dict)
@@ -75,6 +76,12 @@ class LanguageProfile:
         probes = data.get("first_probe", [])
         if not isinstance(probes, list) or any(not isinstance(text, str) or not text for text in probes):
             raise ValueError("first_probe must be a list of non-empty strings")
+        raw_common = data.get("common_words", [])
+        if not isinstance(raw_common, list) or any(
+            not isinstance(word, str) or not word.strip() for word in raw_common
+        ):
+            raise ValueError("common_words must be a list of non-empty strings")
+        common_words = tuple(dict.fromkeys(word.strip().casefold() for word in raw_common))
         encoding = data.get("encoding", {})
         font = data.get("font", {})
         if not isinstance(encoding, dict) or not isinstance(font, dict):
@@ -97,6 +104,7 @@ class LanguageProfile:
             alphabet=alphabet,
             repertoire=repertoire,
             baseline_source_characters=baseline,
+            common_words=common_words,
             character_table=table,
             encoding=dict(encoding),
             font=dict(font),
@@ -108,6 +116,61 @@ class LanguageProfile:
     @property
     def allowed_characters(self) -> set[str]:
         return set(self.alphabet) | set(self.repertoire) | set(self.baseline_source_characters)
+
+    @property
+    def letters(self) -> frozenset[str]:
+        """Alphabetic characters defined by this profile's alphabet."""
+        return frozenset(char for char in self.alphabet if char.isalpha())
+
+    def foreign_letters(self, text: str) -> frozenset[str]:
+        """Return alphabetic characters in ``text`` outside this profile's alphabet."""
+        known = self.letters
+        if not known:
+            return frozenset()
+        return frozenset(char for char in text if char.isalpha() and char not in known)
+
+
+def source_text_reasons(
+    text: str,
+    profile: LanguageProfile,
+    *,
+    source_profile: LanguageProfile | None = None,
+) -> tuple[str, ...]:
+    """Heuristic reasons why ``text`` may contain leftover source-language text.
+
+    Uses only the target and optional source ``LanguageProfile`` definitions
+    (alphabet letters and optional ``common_words``) without hardcoded
+    character sets or word lists.
+    """
+    reasons: list[str] = []
+    outside = profile.foreign_letters(text)
+    if source_profile is not None and source_profile.letters:
+        source_only = sorted(outside & source_profile.letters)
+        if source_only:
+            reasons.append("foreign_letters:" + "".join(source_only))
+    elif outside:
+        reasons.append("foreign_letters:" + "".join(sorted(outside)))
+
+    if source_profile is not None and source_profile.common_words:
+        token_letters = source_profile.letters or profile.letters
+        if token_letters:
+            char_class = "".join(re.escape(ch) for ch in sorted(token_letters))
+            tokens = {match.group(0).casefold() for match in re.finditer(rf"[{char_class}]+", text)}
+            source_markers = set(source_profile.common_words) - set(profile.common_words)
+            hits = sorted(tokens & source_markers)
+            if hits:
+                reasons.append("source_words:" + ",".join(hits))
+    return tuple(reasons)
+
+
+def looks_like_source_text(
+    text: str,
+    profile: LanguageProfile,
+    *,
+    source_profile: LanguageProfile | None = None,
+) -> bool:
+    """True when the profile-based heuristic flags ``text`` as likely source text."""
+    return bool(source_text_reasons(text, profile, source_profile=source_profile))
 
 
 def load_language_profile(path: str | Path) -> LanguageProfile:
