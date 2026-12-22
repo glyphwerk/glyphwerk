@@ -8,6 +8,7 @@ from glyphwerk.gates.consistency import (
     check_rom_consistency,
 )
 from glyphwerk.gates.gfx_pointers import GfxPointerFinding, check_gfx_pointers
+from glyphwerk.gates.real_width import RealWidthFinding, RealWidthReport, check_real_width
 from glyphwerk.gates.rom_header import check_rom_header_pointers
 from glyphwerk.gates.secret_scan import SecretFinding, scan_directory
 from glyphwerk.gates.strcpy_safety import StrcpyFinding, check_strcpy_safety
@@ -22,6 +23,9 @@ __all__ = [
     "check_rom_consistency",
     "GfxPointerFinding",
     "check_gfx_pointers",
+    "RealWidthFinding",
+    "RealWidthReport",
+    "check_real_width",
     "StrcpyFinding",
     "check_strcpy_safety",
     "check_rom_header_pointers",

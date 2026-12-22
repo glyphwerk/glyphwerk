@@ -11,6 +11,8 @@ from glyphwerk.script.opcodes import CALLSTD_KIND_TO_CODE, OPCODES_BY_NAME
 
 
 def _parse_int(val: Any) -> int:
+    if isinstance(val, bool):
+        raise ValueError(f"Expected integer or hex string, got {val!r}")
     if isinstance(val, int):
         return val
     if isinstance(val, str):
@@ -204,6 +206,129 @@ def _tour_spec(raw: Any, rom_max_size: int) -> TourSpec:
 
 
 @dataclass(frozen=True)
+class BufferOpcodesSpec:
+    """Script opcodes used to locate dialog calls and buffered names."""
+
+    buffer_item: int = 0x80
+    buffer_string: int = 0x85
+    load_pointer: int = 0x0F
+    callstd: int = 0x09
+    lookback_bytes: int = 96
+
+
+@dataclass(frozen=True)
+class RealWidthSpec:
+    """Optional configuration for the real-width dialog gate."""
+
+    window: str | None = None
+    item_table_offset: int | None = None
+    item_entry_size: int = 44
+    item_name_offset: int = 0
+    item_name_max_len: int = 14
+    item_count: int | None = None
+    item_name_pointer: bool | str = "auto"
+    buffer_opcodes: BufferOpcodesSpec = field(default_factory=BufferOpcodesSpec)
+
+
+def _parse_opcode(raw: Any, where: str) -> int:
+    value = _parse_int(raw)
+    if not 0 <= value <= 0xFF:
+        raise ValueError(f"{where} must be a byte value in 0..255")
+    return value
+
+
+def _parse_real_width(
+    raw: Any,
+    *,
+    rom_max_size: int,
+    windows: dict[str, WindowSpec],
+) -> RealWidthSpec | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("real_width must be an object")
+    allowed = {
+        "window",
+        "item_table_offset",
+        "item_entry_size",
+        "item_name_offset",
+        "item_name_max_len",
+        "item_count",
+        "item_name_pointer",
+        "buffer_opcodes",
+    }
+    unknown = set(raw) - allowed
+    if unknown:
+        raise ValueError(f"real_width: unknown fields {sorted(unknown)}")
+
+    window = raw.get("window")
+    if window is not None:
+        if not isinstance(window, str) or not window:
+            raise ValueError("real_width.window must be a non-empty string")
+        if window not in windows:
+            raise ValueError(f"real_width.window: unknown window {window!r}")
+
+    item_table_offset: int | None = None
+    if raw.get("item_table_offset") is not None:
+        item_table_offset = _parse_int(raw["item_table_offset"])
+        if not 0 <= item_table_offset < rom_max_size:
+            raise ValueError(
+                f"real_width.item_table_offset {item_table_offset:#x} must be in 0..{rom_max_size:#x}"
+            )
+
+    item_entry_size = _non_negative(raw.get("item_entry_size", 44), "real_width.item_entry_size", minimum=1)
+    item_name_offset = _non_negative(raw.get("item_name_offset", 0), "real_width.item_name_offset")
+    if item_name_offset >= item_entry_size:
+        raise ValueError("real_width.item_name_offset must be smaller than item_entry_size")
+    item_name_max_len = _non_negative(
+        raw.get("item_name_max_len", 14),
+        "real_width.item_name_max_len",
+        minimum=1,
+    )
+
+    item_count: int | None = None
+    if raw.get("item_count") is not None:
+        item_count = _non_negative(raw["item_count"], "real_width.item_count", minimum=1)
+
+    item_name_pointer = raw.get("item_name_pointer", "auto")
+    if not (isinstance(item_name_pointer, bool) or item_name_pointer == "auto"):
+        raise ValueError("real_width.item_name_pointer must be true, false, or 'auto'")
+
+    op_raw = raw.get("buffer_opcodes")
+    if op_raw is None:
+        opcodes = BufferOpcodesSpec()
+    else:
+        if not isinstance(op_raw, dict):
+            raise ValueError("real_width.buffer_opcodes must be an object")
+        op_allowed = {"buffer_item", "buffer_string", "load_pointer", "callstd", "lookback_bytes"}
+        op_unknown = set(op_raw) - op_allowed
+        if op_unknown:
+            raise ValueError(f"real_width.buffer_opcodes: unknown fields {sorted(op_unknown)}")
+        opcodes = BufferOpcodesSpec(
+            buffer_item=_parse_opcode(op_raw.get("buffer_item", 0x80), "real_width.buffer_opcodes.buffer_item"),
+            buffer_string=_parse_opcode(op_raw.get("buffer_string", 0x85), "real_width.buffer_opcodes.buffer_string"),
+            load_pointer=_parse_opcode(op_raw.get("load_pointer", 0x0F), "real_width.buffer_opcodes.load_pointer"),
+            callstd=_parse_opcode(op_raw.get("callstd", 0x09), "real_width.buffer_opcodes.callstd"),
+            lookback_bytes=_non_negative(
+                op_raw.get("lookback_bytes", 96),
+                "real_width.buffer_opcodes.lookback_bytes",
+                minimum=1,
+            ),
+        )
+
+    return RealWidthSpec(
+        window=window,
+        item_table_offset=item_table_offset,
+        item_entry_size=item_entry_size,
+        item_name_offset=item_name_offset,
+        item_name_max_len=item_name_max_len,
+        item_count=item_count,
+        item_name_pointer=item_name_pointer,
+        buffer_opcodes=opcodes,
+    )
+
+
+@dataclass(frozen=True)
 class GameProfile:
     profile_id: str
     title: str
@@ -226,6 +351,7 @@ class GameProfile:
     character_table: str = "gen3_pcs_western"
     pointer_kinds: tuple[str, ...] = ("aligned_4b", "xse_script", "thumb_literal")
     rom_game_code: str | None = None
+    real_width: RealWidthSpec | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GameProfile:
@@ -299,6 +425,7 @@ class GameProfile:
             character_table=data.get("character_table", "gen3_pcs_western"),
             pointer_kinds=tuple(kinds),
             rom_game_code=game_code,
+            real_width=_parse_real_width(data.get("real_width"), rom_max_size=rom_max_size, windows=windows),
         )
 
     def require_verified_rom(self, rom: bytes) -> None:
