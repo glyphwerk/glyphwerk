@@ -334,6 +334,32 @@ def _cmd_tour(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_real_width(args: argparse.Namespace) -> int:
+    from glyphwerk.gates.real_width import check_real_width
+
+    prof = load_profile(args.profile)
+    fonts = FontWidths.load(args.font_widths) if args.font_widths else None
+    base_rom = Path(args.base_rom).read_bytes() if args.base_rom else None
+    report = check_real_width(
+        Path(args.rom).read_bytes(),
+        prof,
+        window=args.window,
+        max_px=args.max_px,
+        item_table_offset=args.item_table,
+        item_entry_size=args.item_entry_size,
+        item_name_offset=args.item_name_offset,
+        item_name_max_len=args.item_name_max_len,
+        item_count=args.item_count,
+        fonts=fonts,
+        base_rom=base_rom,
+    )
+    if args.format == "json":
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.format_report())
+    return 0 if report.ok else 1
+
+
 def _cmd_secret_scan(args: argparse.Namespace) -> int:
     findings = scan_directory(args.path, extra_banned_substrings=args.ban or ())
     for f in findings:
@@ -1562,6 +1588,27 @@ def build_parser() -> argparse.ArgumentParser:
                       help="ROM extract: also keep targets that start inside another string")
     pcon.set_defaults(func=_cmd_consistency)
 
+    prw = sub.add_parser(
+        "real-width",
+        help="Hard gate: measure dialog line widths with resolved buffer item/string names",
+    )
+    prw.add_argument("rom", help="ROM file to inspect")
+    prw.add_argument("--profile", required=True, help="game profile JSON")
+    prw.add_argument("--window", default=None, help="window name from profile.windows")
+    prw.add_argument("--max-px", type=int, default=None, help="override maximum line width in pixels")
+    prw.add_argument("--item-table", type=lambda s: int(s, 0), default=None,
+                     help="override item table ROM offset (hex or decimal)")
+    prw.add_argument("--item-entry-size", type=int, default=None, help="override item table entry size in bytes")
+    prw.add_argument("--item-name-offset", type=int, default=None,
+                     help="override byte offset of name or name pointer inside each item entry")
+    prw.add_argument("--item-name-max-len", type=int, default=None,
+                     help="override max inline item name length in bytes")
+    prw.add_argument("--item-count", type=int, default=None, help="override item table entry count")
+    prw.add_argument("--font-widths", default=None, help="custom font widths JSON file")
+    prw.add_argument("--base-rom", default=None, help="optional base ROM; check only changed dialogs")
+    prw.add_argument("--format", choices=["text", "json"], default="text", help="output format (default: text)")
+    prw.set_defaults(func=_cmd_real_width)
+
     pb = sub.add_parser("bps", help="Create, apply or convert a BPS patch (pure Python, optional Flips)")
     pb.add_argument("action", choices=["create", "apply", "convert"],
                     help="convert: rewrite a patch from Glyphwerk before #89 (LEB128) as a standard BPS patch")
@@ -2126,7 +2173,7 @@ def main(argv: list[str] | None = None) -> int:
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"release {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot",
-                    "language", "release", "rom", "consistency", "tour"}:
+                    "language", "release", "rom", "consistency", "tour", "real-width"}:
         try:
             return int(args.func(args))
         except (ValueError, KeyError, TypeError, OSError, MemoryError) as exc:

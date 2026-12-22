@@ -25,6 +25,7 @@ All ROM-specific offsets live in JSON profiles under `profiles/`. Never hardcode
 | `windows` | `object` | No | Named UI box specs: `{"max_line_px": int, "max_lines": int, "reserve_px": int, "placeholders": string}`. `reserve_px` (default 0) keeps pixels free in every line; `placeholders` names a set from `placeholders`. See [window reserves](#window-reserves-and-worst-case-placeholders). |
 | `buffer_max_px` | `object` | No | Worst-case pixel expansion per buffer ID (`"FD01"`, `"FD06"`, `"default"`). |
 | `placeholders` | `object` | No | Named sets of placeholder sizes per window type: `{"set": {"FD0F": {"max_chars": 10, "prefix_px": 30}}}`. Inside a window that uses the set, these sizes replace `buffer_max_px`. |
+| `real_width` | `object` | No | Optional settings for `glyphwerk real-width`. See [real-width dialog gate](#real-width-dialog-gate). |
 | `wram_bpre` | `object` | No | WRAM/SaveBlock addresses consumed by `glyphwerk/bot/explorer.lua`. |
 | `tour` | `object` | No | Event script opcodes and window settings for `glyphwerk tour`: `loadpointer_opcode` (default `"0x0F"`), `loadpointer_bank` (default `"0x00"`), `msgbox_opcode` (default `"0x67"`), `callstd_opcode` (default `"0x09"`), `callstd_kind` (default `"0x04"`), `end_opcode` (default `"0x02"`), `window` (default `"msgbox_standard"`), `min_free_space_offset` (default `0`). |
 | `rom_game_code` | `string` | No | 4-character game code from the ROM header at `0xAC` (e.g. `"BPRE"`). |
@@ -57,6 +58,27 @@ Placeholders such as `FDxx` are filled at runtime, and their meaning depends on 
 - Codes that are not in the set fall back to `buffer_max_px`. List every code the window uses if field and battle codes mean different things.
 
 `glyphwerk l10n check`, the review workshop and AI drafts measure every entry of such a window with these sizes, and they compare against `max_line_px - reserve_px`.
+
+## Real-width dialog gate
+
+The optional `real_width` object configures `glyphwerk real-width` without hardcoding project offsets in Python:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `window` | `string \| null` | `null` | Default window name from `windows` (uses `max_line_px - reserve_px`). |
+| `item_table_offset` | `hex/int \| null` | `null` | ROM offset of the item table used to resolve `buffer_item`. |
+| `item_entry_size` | `int` | `44` | Byte stride of each item table entry. |
+| `item_name_offset` | `int` | `0` | Byte offset of the inline name or name pointer within each entry. |
+| `item_name_max_len` | `int` | `14` | Maximum inline name length in bytes (including `0xFF` terminator). |
+| `item_count` | `int \| null` | `null` | Optional upper bound on item IDs (`0 < id < item_count`). |
+| `item_name_pointer` | `bool \| "auto"` | `"auto"` | `true` for pointer-to-PCS names, `false` for inline PCS names, `"auto"` to detect valid ROM pointers first. |
+| `buffer_opcodes.buffer_item` | `hex/int` | `"0x80"` | Opcode byte for buffering an item name (`<op> <slot> <u16 id>`). |
+| `buffer_opcodes.buffer_string` | `hex/int` | `"0x85"` | Opcode byte for buffering a string pointer (`<op> <slot> <u32 ptr>`). |
+| `buffer_opcodes.load_pointer` | `hex/int` | `"0x0F"` | Opcode byte for loading a dialog text pointer (`<op> 0x00 <u32 ptr>`). |
+| `buffer_opcodes.callstd` | `hex/int` | `"0x09"` | Opcode byte expected immediately after a dialog `load_pointer`. |
+| `buffer_opcodes.lookback_bytes` | `int` | `96` | Bytes scanned backward before each pointer slot for buffer writes. |
+
+See [`docs/REAL_WIDTH_GATE.md`](REAL_WIDTH_GATE.md) for usage details.
 
 Machine-specific settings (emulator path, runtime folder, start state, capture size) do not belong in a profile, which is public and describes the game. Pass them as environment variables instead.
 
