@@ -307,6 +307,33 @@ def _cmd_consistency(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_tour(args: argparse.Namespace) -> int:
+    from glyphwerk import tour
+
+    profile = load_profile(args.profile)
+    fonts = FontWidths.load(args.font_widths) if args.font_widths else None
+    common = {
+        "out_dir": str(args.out_dir),
+        "window": args.window,
+        "fonts": fonts,
+        "frames": args.frames,
+        "seconds": args.seconds,
+        "start": args.start,
+        "min_letters": args.min_letters,
+        "max_bytes": args.max_bytes,
+    }
+    if args.action == "build":
+        rom = Path(args.rom).read_bytes()
+        result = tour.build_tour(rom, profile, **common)
+    else:
+        old_rom = Path(args.old).read_bytes()
+        new_rom = Path(args.new).read_bytes()
+        result = tour.delta_tour(old_rom, new_rom, profile, **common)
+    written = tour.write_tour_outputs(result, args.out_dir, out_rom=args.out_rom)
+    print(json.dumps({**result.summary(), "files": written}, ensure_ascii=False))
+    return 0
+
+
 def _cmd_secret_scan(args: argparse.Namespace) -> int:
     findings = scan_directory(args.path, extra_banned_substrings=args.ban or ())
     for f in findings:
@@ -1958,6 +1985,30 @@ def build_parser() -> argparse.ArgumentParser:
     prom.add_argument("--md", help="diff-inventory: write the inventory as a Markdown table")
     prom.set_defaults(func=_cmd_rom)
 
+    ptour = sub.add_parser("tour", help="Show every script text (or only changed texts) in the real text box (docs/TEXT_TOUR.md)")
+    ptour_sub = ptour.add_subparsers(dest="action", required=True)
+    for act, help_txt in (
+        ("build", "Collect all message box script texts and emit a tour script, bot header, and table"),
+        ("delta", "Emit a tour containing only script texts whose bytes differ between two ROM builds"),
+    ):
+        pt = ptour_sub.add_parser(act, help=help_txt)
+        if act == "build":
+            pt.add_argument("rom", help="ROM build to scan")
+        else:
+            pt.add_argument("old", help="Earlier ROM build")
+            pt.add_argument("new", help="Later ROM build")
+        pt.add_argument("--profile", required=True, help="game profile JSON (opcodes, script banks, free space, window)")
+        pt.add_argument("--out-dir", required=True, help="output directory for tour.json, tour.tsv, bot header, and slots/")
+        pt.add_argument("--out-rom", help="optional path for the ROM copy with the tour setup script (default: <out-dir>/tour.gba)")
+        pt.add_argument("--window", help="override the profile window name used for overflow checks")
+        pt.add_argument("--font-widths", help="glyph advances JSON (default: FireRed font widths)")
+        pt.add_argument("--frames", type=int, default=18000, help="frame limit for the bot header")
+        pt.add_argument("--seconds", type=int, default=300, help="wall-clock limit for the bot header")
+        pt.add_argument("--start", help="optional savestate path for BOT_START")
+        pt.add_argument("--min-letters", type=int, default=1, help="minimum letters required for a script text (default: 1)")
+        pt.add_argument("--max-bytes", type=int, default=2048, help="maximum PCS byte length including terminator (default: 2048)")
+    ptour.set_defaults(func=_cmd_tour)
+
     pwf = sub.add_parser("workflow", help="Working rules as data: list, check files, answer agent hooks "
                                           "(docs/AI_WORKFLOW.md)")
     pwf.add_argument("action", choices=["rules", "check", "hook"])
@@ -2075,10 +2126,10 @@ def main(argv: list[str] | None = None) -> int:
         if missing := [name for name in needed if not getattr(args, name)]:
             parser.error(f"release {args.action} needs --{' --'.join(missing).replace('_', '-')}")
     if args.cmd in {"operations", "native-print", "l10n", "ai", "gfx", "extract", "onboard", "bot",
-                    "language", "release", "rom", "consistency"}:
+                    "language", "release", "rom", "consistency", "tour"}:
         try:
             return int(args.func(args))
-        except (ValueError, KeyError, TypeError, OSError) as exc:
+        except (ValueError, KeyError, TypeError, OSError, MemoryError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
     return int(args.func(args))

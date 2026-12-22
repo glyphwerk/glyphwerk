@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from glyphwerk.script.opcodes import CALLSTD_KIND_TO_CODE, OPCODES_BY_NAME
+
 
 def _parse_int(val: Any) -> int:
     if isinstance(val, int):
@@ -112,6 +114,96 @@ def _placeholder_sets(raw: Any) -> dict[str, dict[str, PlaceholderSpec]]:
 
 
 @dataclass(frozen=True)
+class TourSpec:
+    """Profile-driven event script opcodes and window settings for ``glyphwerk tour``."""
+
+    loadpointer_opcode: int = OPCODES_BY_NAME["loadpointer"].code
+    loadpointer_bank: int = 0x00
+    msgbox_opcode: int = OPCODES_BY_NAME["preparemsg"].code
+    callstd_opcode: int = OPCODES_BY_NAME["callstd"].code
+    callstd_kind: int = CALLSTD_KIND_TO_CODE["default"]
+    end_opcode: int = OPCODES_BY_NAME["end"].code
+    window: str = "msgbox_standard"
+    min_free_space_offset: int = 0
+
+
+def _byte_value(val: Any, where: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, str)):
+        raise ValueError(f"{where} must be an integer or hex string in 0x00..0xFF")
+    try:
+        parsed = val if isinstance(val, int) else int(val, 0)
+    except ValueError as exc:
+        raise ValueError(f"{where} is not a valid byte value: {val!r}") from exc
+    if not 0 <= parsed <= 0xFF:
+        raise ValueError(f"{where} must be in 0x00..0xFF, got {parsed:#x}")
+    return parsed
+
+
+def _tour_spec(raw: Any, rom_max_size: int) -> TourSpec:
+    if not isinstance(raw, dict):
+        raise ValueError("tour must be an object")
+    allowed = {
+        "loadpointer_opcode",
+        "loadpointer_bank",
+        "msgbox_opcode",
+        "callstd_opcode",
+        "callstd_kind",
+        "end_opcode",
+        "window",
+        "min_free_space_offset",
+    }
+    unknown = set(raw) - allowed
+    if unknown:
+        raise ValueError(f"tour: unknown fields {sorted(unknown)}")
+    defaults = TourSpec()
+    window = raw.get("window", defaults.window)
+    if not isinstance(window, str) or not window.strip():
+        raise ValueError("tour.window must be a non-empty string")
+    raw_floor = raw.get("min_free_space_offset", defaults.min_free_space_offset)
+    if isinstance(raw_floor, bool) or not isinstance(raw_floor, (int, str)):
+        raise ValueError("tour.min_free_space_offset must be an integer or hex string")
+    floor = _parse_int(raw_floor)
+    if not 0 <= floor < rom_max_size:
+        raise ValueError(
+            f"tour.min_free_space_offset {floor:#x} must satisfy 0 <= offset < {rom_max_size:#x}"
+        )
+    return TourSpec(
+        loadpointer_opcode=(
+            _byte_value(raw["loadpointer_opcode"], "tour.loadpointer_opcode")
+            if "loadpointer_opcode" in raw
+            else defaults.loadpointer_opcode
+        ),
+        loadpointer_bank=(
+            _byte_value(raw["loadpointer_bank"], "tour.loadpointer_bank")
+            if "loadpointer_bank" in raw
+            else defaults.loadpointer_bank
+        ),
+        msgbox_opcode=(
+            _byte_value(raw["msgbox_opcode"], "tour.msgbox_opcode")
+            if "msgbox_opcode" in raw
+            else defaults.msgbox_opcode
+        ),
+        callstd_opcode=(
+            _byte_value(raw["callstd_opcode"], "tour.callstd_opcode")
+            if "callstd_opcode" in raw
+            else defaults.callstd_opcode
+        ),
+        callstd_kind=(
+            _byte_value(raw["callstd_kind"], "tour.callstd_kind")
+            if "callstd_kind" in raw
+            else defaults.callstd_kind
+        ),
+        end_opcode=(
+            _byte_value(raw["end_opcode"], "tour.end_opcode")
+            if "end_opcode" in raw
+            else defaults.end_opcode
+        ),
+        window=window.strip(),
+        min_free_space_offset=floor,
+    )
+
+
+@dataclass(frozen=True)
 class GameProfile:
     profile_id: str
     title: str
@@ -129,6 +221,7 @@ class GameProfile:
     buffer_max_px: dict[str, int] = field(default_factory=lambda: {"FD01": 42, "FD06": 42, "default": 60})
     placeholder_sets: dict[str, dict[str, PlaceholderSpec]] = field(default_factory=dict)
     wram_bpre: dict[str, Any] = field(default_factory=dict)
+    tour: TourSpec = field(default_factory=TourSpec)
     status: str = "verified"
     character_table: str = "gen3_pcs_western"
     pointer_kinds: tuple[str, ...] = ("aligned_4b", "xse_script", "thumb_literal")
@@ -183,6 +276,7 @@ class GameProfile:
             str(k): _non_negative(v, f"buffer_max_px.{k}", minimum=1)
             for k, v in data.get("buffer_max_px", {"default": 60}).items()
         }
+        tour = _tour_spec(data["tour"], rom_max_size) if "tour" in data else TourSpec()
         return cls(
             profile_id=str(data["profile_id"]),
             title=str(data.get("title", data["profile_id"])),
@@ -200,6 +294,7 @@ class GameProfile:
             buffer_max_px=buf_px,
             placeholder_sets=placeholder_sets,
             wram_bpre=dict(data.get("wram_bpre", {})),
+            tour=tour,
             status=status,
             character_table=data.get("character_table", "gen3_pcs_western"),
             pointer_kinds=tuple(kinds),
