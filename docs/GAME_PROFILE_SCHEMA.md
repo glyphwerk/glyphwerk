@@ -26,6 +26,7 @@ All ROM-specific offsets live in JSON profiles under `profiles/`. Never hardcode
 | `buffer_max_px` | `object` | No | Worst-case pixel expansion per buffer ID (`"FD01"`, `"FD06"`, `"default"`). |
 | `placeholders` | `object` | No | Named sets of placeholder sizes per window type: `{"set": {"FD0F": {"max_chars": 10, "prefix_px": 30}}}`. Inside a window that uses the set, these sizes replace `buffer_max_px`. |
 | `wram_bpre` | `object` | No | WRAM/SaveBlock addresses consumed by `glyphwerk/bot/explorer.lua`. |
+| `tour` | `object` | No | Event script opcodes and window settings for `glyphwerk tour`: `loadpointer_opcode` (default `"0x0F"`), `loadpointer_bank` (default `"0x00"`), `msgbox_opcode` (default `"0x67"`), `callstd_opcode` (default `"0x09"`), `callstd_kind` (default `"0x04"`), `end_opcode` (default `"0x02"`), `window` (default `"msgbox_standard"`), `min_free_space_offset` (default `0`). |
 | `rom_game_code` | `string` | No | 4-character game code from the ROM header at `0xAC` (e.g. `"BPRE"`). |
 | `display.width_px`, `display.height_px`, `display.frame_rate_hz` | `int`, `int`, `float` | No | Screen size and refresh rate of the console (GBA: 240 × 160 at 59.7275 Hz). |
 

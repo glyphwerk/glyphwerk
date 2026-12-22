@@ -49,5 +49,14 @@
     "base_flags_size": 288,
     "ext_flags_addr": null,
     "ext_flags_size": 0
+  },
+  "tour": {
+    "loadpointer_opcode": "0x0F",
+    "loadpointer_bank": "0x00",
+    "msgbox_opcode": "0x67",
+    "callstd_opcode": "0x09",
+    "callstd_kind": "0x04",
+    "end_opcode": "0x02",
+    "window": "msgbox_standard"
   }
 }

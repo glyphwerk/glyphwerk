@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Text tour (`tour build`, `tour delta`)
+- `glyphwerk tour build` and `glyphwerk tour delta OLD NEW` (and `glyphwerk.tour`) collect message box script texts using profile-driven opcodes (`GameProfile.tour`), write a linear setup script into verified free space via `PoolAllocator`, and emit the existing `bot` harness header (`header.lua`), `tour_plan.lua`, a `slots/` screenshot directory, and `tour.json` / `tour.tsv` tables (`text_id`, `pointer`, `image`, `overflow`). `tour delta` includes only texts whose bytes changed or were added. See `docs/TEXT_TOUR.md`.
+
 ### Release acceptance
 - `glyphwerk release accept` (and `release.accept_release`) accepts or rejects a release candidate: every changed byte lies inside an operation (stray offsets are reported), every operation's expected bytes match the base and its replacement the candidate, and every patch applied with the built-in BPS reader gives exactly the candidate while wrong bases are rejected. GREEN/RED, exit code 0/1, optional JSON report. `release verify` and `info` still take one `--patch`. See `docs/GUARDED_RELEASE.md`.
 
