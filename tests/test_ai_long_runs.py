@@ -149,3 +149,37 @@ def test_rows_may_echo_the_source_and_one_garbled_answer_is_asked_again(monkeypa
     answers = iter(["Sorry, what?", '[{"id": "e0", "target": "Gut"}]'])
     monkeypatch.setattr(ai, "_post", lambda *a: {"choices": [{"message": {"content": next(answers)}}]})
     assert ai.suggest(catalog(1), GameProfile.from_dict(PROFILE), config()).accepted == ["e0"]
+
+
+def test_fixed_page_is_broken_again_for_its_window():
+    fonts = FontWidths.load()
+    source = "A warm hat that boosts\\nthe power of all of the\\nNormal-type moves."
+    px, lines = flow.box(source, fonts)
+    assert lines == 3 and flow.is_screen(source)
+    fitted = flow.refit("Eine warme Mütze, die Normal-Attacken stärker macht.", fonts, px, lines)
+    assert fitted.count("\\n") == 2 and "\\l" not in fitted
+    assert flow.box(fitted, fonts)[0] <= px
+    assert flow.refit("Eine warme Mütze, " * 9, fonts, px, lines) is None
+    assert flow.refit("Hallo\\n\\nWelt", fonts, 200, 3) == "Hallo\\n\\nWelt"
+
+
+@pytest.mark.parametrize("text", ["One\\nTwo", "One\\nTwo\\lThree", "A\\nB\\nC\\pD", "A  1\\nB  2\\nC  3"])
+def test_scrolling_and_table_texts_are_no_screens(text):
+    assert not flow.is_screen(text)
+
+
+def test_too_long_screen_is_asked_again_for_shorter_wording(monkeypatch):
+    prompts = []
+
+    def post(url, body, *a):
+        prompts.append(body["messages"][1]["content"])
+        items = json.loads(prompts[-1])
+        target = "Viel zu lang für dieses Fenster. " * 6 if len(prompts) == 1 else "Kurz und gut."
+        return {"choices": [{"message": {"content": json.dumps([{"id": i["id"], "target": target} for i in items])}}]}
+
+    monkeypatch.setattr(ai, "_post", post)
+    kat = catalog(1)
+    kat["entries"][0]["source"] = "The first line here\\nand the second one\\nand a third."
+    result = ai.suggest(kat, GameProfile.from_dict(PROFILE), config(), flow_px=206)
+    assert result.accepted == ["e0"] and "shorter wording" in prompts[1]
+    assert result.catalog["entries"][0]["target"] == "Kurz und gut."

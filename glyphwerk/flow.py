@@ -49,5 +49,32 @@ def from_flow(text: str, fonts: FontWidths, max_px: int) -> str:
     return "\\p".join(pages)
 
 
+def is_screen(text: str) -> bool:
+    """True for one page in a window that does not scroll: descriptions, Pokédex entries, info pages."""
+    if "\\l" in text or "\\p" in text or text.count("\\n") < 2:
+        return False
+    return not re.search(r"  |^ |\\n $|\\n [^\\]", text)
+
+
+def box(source: str, fonts: FontWidths) -> tuple[int, int]:
+    """Widest line in pixels and number of lines: the room a fixed page is known to have."""
+    lines = source.split("\\n")
+    return max(_width(line, fonts) for line in lines), len(lines)
+
+
+def refit(text: str, fonts: FontWidths, max_px: int, max_lines: int) -> str | None:
+    """Break a fixed page again for its window, blank lines kept; ``None`` if it needs shorter wording."""
+    if all(_width(line, fonts) <= max_px for line in text.split("\\n")) and text.count("\\n") < max_lines:
+        return text
+    paragraphs = []
+    for paragraph in re.split(r"(?:\\n *){2,}", text.strip()):
+        broken = from_flow(to_flow(paragraph), fonts, max_px).replace("\\l", "\\n")
+        if any(_width(line, fonts) > max_px for line in broken.split("\\n")):
+            return None
+        paragraphs.append(broken)
+    result = "\\n\\n".join(paragraphs)
+    return result if result.count("\\n") < max_lines else None
+
+
 def _width(line: str, fonts: FontWidths) -> int:
     return max(fonts.measure_bytes(encode(line)[0]), default=0)

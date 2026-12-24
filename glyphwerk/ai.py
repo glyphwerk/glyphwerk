@@ -57,7 +57,7 @@ from pathlib import Path
 
 from glyphwerk import l10n
 from glyphwerk.codec.width import FontWidths
-from glyphwerk.flow import PAGE, from_flow, is_fixed, to_flow
+from glyphwerk.flow import PAGE, box, from_flow, is_fixed, is_screen, refit, to_flow
 from glyphwerk.glossary import TermBase
 from glyphwerk.profile import GameProfile
 from glyphwerk.review import StyleRules, style_findings
@@ -587,7 +587,10 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
             glossary: list[dict] | None = None, ids: list[str] | None = None, limit: int | None = None,
             batch_size: int = 20, dry_run: bool = False, budget: Budget | None = None,
             fonts: FontWidths | None = None, parallel: int = 1, style: StyleRules | None = None,
-            brief: str | None = None, flow_px: int | None = None) -> SuggestResult:
+            brief: str | None = None, flow_px: int | None = None,
+            screen_box=None) -> SuggestResult:
+    """Draft the open entries. ``screen_box(source, fonts)`` gives ``(px, lines)`` for pages that do not scroll;
+    without it such a page gets the room its source uses."""
     l10n.validate_catalog(catalog)
     validate_config(config)
     budget = budget or Budget()
@@ -628,6 +631,15 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
                         retry.append(entry)
                         continue
                     draft = from_flow(draft, fonts, flow_px)
+                elif flow_px is not None and is_screen(entry["source"]):
+                    px, rows = (screen_box or box)(entry["source"], fonts)
+                    fitted = refit(draft, fonts, px, rows)
+                    if fitted is None:
+                        feedback[entry["id"]] = [f"too long: the window holds {rows} lines of about {px // 6} characters, "
+                                                 "use shorter wording"]
+                        retry.append(entry)
+                        continue
+                    draft = fitted
                 findings = [f for f in l10n.check_entry({**entry, "target": draft}, profile, fonts, termbase)
                             if f.severity == "error"]
                 if not findings and style is not None and attempt == 0:
