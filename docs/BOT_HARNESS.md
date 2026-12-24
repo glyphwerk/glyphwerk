@@ -208,3 +208,30 @@ player (24,38) map 3.1
 - Object events become blockers in `to_world()`: every object tile gets an
   `npc_flags` entry. Without live flag bits the tile blocks; with `LiveFlags`
   it unblocks once the object's flag is set. A flag id of `0` always blocks.
+
+## Asking the ROM where to go
+
+Many hacks have a mission log with a map marker. The routine behind it already checks every flag, variable and item, so the bot can simply ask it. `RomCall` runs that routine with live RAM and never writes to the game:
+
+```python
+from glyphwerk.bot import RomCall
+
+call = RomCall(rom_bytes, emulator_read_u8)
+out = call.scratch
+result = call.call(MISSION_ROUTINE, out, out + 4, out + 8)  # address from your own profile
+map_section, text_pointer = result.read(out, 1), result.read(out + 8, 4)
+```
+
+The address and the meaning of the arguments differ per hack. Verify them once against the in-game mission log before you rely on them.
+
+## Learning yes/no answers
+
+`ChoiceLearner` decides how to answer a question identified by a technical ID, for example the script address:
+
+```python
+from glyphwerk.bot import ChoiceLearner
+
+learner = ChoiceLearner()
+answer = learner.choose("09E7D751", options=2)  # 0 = yes, 1 = no
+learner.record("09E7D751", answer, new_texts=3, progress=False)
+```

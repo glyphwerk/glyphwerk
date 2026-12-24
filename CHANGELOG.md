@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Bot: ask the ROM, learn the answers
+- `glyphwerk.bot.rom_call.RomCall` runs a short Thumb lookup routine of the ROM against live RAM and keeps every store in a private overlay. A hack's own mission log can tell the bot where the next objective is. Unsupported code raises `RomCallError`.
+- `glyphwerk.bot.choices.ChoiceLearner` learns yes/no and option-list answers: try each one once, keep the one that led to progress, otherwise prefer the one that revealed the most new text. Runs can be merged and stored as JSON.
+
 ### Text tour (`tour build`, `tour delta`)
 - `glyphwerk tour build` and `glyphwerk tour delta OLD NEW` (and `glyphwerk.tour`) collect message box script texts using profile-driven opcodes (`GameProfile.tour`), write a linear setup script into verified free space via `PoolAllocator`, and emit the existing `bot` harness header (`header.lua`), `tour_plan.lua`, a `slots/` screenshot directory, and `tour.json` / `tour.tsv` tables (`text_id`, `pointer`, `image`, `overflow`). `tour delta` includes only texts whose bytes changed or were added. See `docs/TEXT_TOUR.md`.
 

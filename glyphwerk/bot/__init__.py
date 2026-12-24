@@ -21,6 +21,7 @@ from glyphwerk.bot.bot_profile import (
     load_bot_profile,
     parse_bot_profile,
 )
+from glyphwerk.bot.choices import AnswerStats, ChoiceLearner
 from glyphwerk.bot.journal import AttemptRecord, LearningJournal, LoopBlock
 from glyphwerk.bot.navigator import (
     ActionCandidate,
@@ -31,12 +32,14 @@ from glyphwerk.bot.navigator import (
     probe_direction,
     safe_battle_keys,
 )
+from glyphwerk.bot.rom_call import CallResult, RomCall, RomCallError
 from glyphwerk.bot.router import LiveFlags, RouteStep, ScriptWarp, WorldGraph
 from glyphwerk.bot.world import World, load_flag_ids, load_project
 
 __all__ = [
     "ActionCandidate",
     "ActionNavigator",
+    "AnswerStats",
     "AtlasCoverageSink",
     "AtlasRunRecord",
     "AttemptRecord",
@@ -44,6 +47,8 @@ __all__ = [
     "BattleMenuSpec",
     "BattleProbe",
     "BotProfile",
+    "CallResult",
+    "ChoiceLearner",
     "CoverageSighting",
     "JobRecord",
     "JsonlAtlasSink",
@@ -57,6 +62,8 @@ __all__ = [
     "PartyLayoutSpec",
     "QuestLogSpec",
     "QuestTargetSpec",
+    "RomCall",
+    "RomCallError",
     "RouteStep",
     "ScriptWarp",
     "StateBank",
