@@ -8,7 +8,9 @@ Two source forms are read:
 
 - assembler text in ``*.inc`` / ``*.s``: a label line (``Text_Hello::``) followed by one or more
   ``.string "..."`` lines; the lines are joined, a trailing ``$`` (end of string) is kept as terminator;
-- C text: ``_("...")`` and ``COMPOUND_STRING("...")``, including adjacent literals ``_("a" "b")``.
+- C text: ``_("...")`` and ``COMPOUND_STRING("...")``, including adjacent literals ``_("a" "b")``. Comments between
+  the literals are allowed. Text split by ``#if``/``#else``/``#endif`` becomes one entry per piece. A call that mixes
+  literals with another macro is not read; ``extract`` lists it under ``skipped`` so nobody misses it.
 
 Text stays in the decomp notation (``\\n``, ``\\l``, ``\\p``, ``{PLAYER}``), which is also Glyphwerk's codec notation.
 Each entry carries ``origin`` (file, line, kind) so ``apply`` can find it again. ``apply`` is fail-closed: if the
@@ -20,16 +22,27 @@ No game text ships with Glyphwerk; this works on the user's own checkout.
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from collections.abc import Iterable, Iterator
+from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 ASM_SUFFIXES = (".inc", ".s")
 C_SUFFIXES = (".c", ".h")
 SKIP_DIRS = {".git", "build", "tools", "node_modules"}
+TEST_DIR = "test"  # unit-test fixtures at the top of pokeemerald-expansion, not game text
 
 _LABEL = re.compile(r"^([A-Za-z_]\w*)::?\s*(?:@.*)?$")
 _STRING_LINE = re.compile(r'^(\s*)\.string\s+"((?:[^"\\]|\\.)*)"\s*(?:@.*)?$')
-_C_TEXT = re.compile(r'\b(_|COMPOUND_STRING)\(\s*((?:"(?:[^"\\\n]|\\.)*"\s*)+)\)')
-_C_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_C_CALL = re.compile(r"\b(_|COMPOUND_STRING)\(")
+_C_TOKEN = re.compile(r"""
+    (?P<space>\s+)
+  | "(?P<text>(?:[^"\\\n]|\\.)*)"
+  | (?P<comment>//[^\n]*|/\*.*?\*/)
+  | (?P<directive>\#(?:\\\r?\n|[^\n])*)
+  | (?P<open>\()
+  | (?P<close>\))
+  | (?P<other>[A-Za-z_]\w*|.)
+""", re.S | re.X)
 _C_NAME = re.compile(r"(\w+)\s*\[\s*\w*\s*\]\s*=\s*$")
 _BREAK = re.compile(r"(\\[nlp])")
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_.:/-]")
@@ -39,9 +52,15 @@ def _rel(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _source_files(root: Path):
+def _source_files(root: Path, exclude: Iterable[str] = ()):
+    excluded = [tuple(PurePosixPath(item.replace("\\", "/")).parts) for item in exclude]
+    if any(not item or ".." in item or item[0].endswith((":", "/")) for item in excluded):
+        raise ValueError("exclude takes folders or files relative to the source tree")
     for path in sorted(root.rglob("*")):
-        if not path.is_file() or any(part in SKIP_DIRS for part in path.relative_to(root).parts[:-1]):
+        parts = path.relative_to(root).parts
+        if not path.is_file() or any(part in SKIP_DIRS for part in parts[:-1]):
+            continue
+        if any(parts[:len(item)] == item for item in excluded):
             continue
         if path.suffix in ASM_SUFFIXES or path.suffix in C_SUFFIXES:
             yield path
@@ -60,6 +79,12 @@ def _unique(key: str, seen: set[str]) -> str:
     return key
 
 
+def _terminated(text: str) -> bool:
+    """True when the text ends with ``$`` as end-of-string mark, not with an escaped ``\\$``."""
+    body = text[:-1]
+    return text.endswith("$") and (len(body) - len(body.rstrip("\\"))) % 2 == 0
+
+
 def _asm_entries(path: Path, rel: str, seen: set[str]) -> list[dict]:
     entries, label, block, start = [], None, [], 0
     lines = path.read_text(encoding="utf-8", errors="strict").splitlines()
@@ -71,7 +96,7 @@ def _asm_entries(path: Path, rel: str, seen: set[str]) -> list[dict]:
             label = None  # one label names one block; a later unlabeled block gets its line number
             text = "".join(block)
             origin = {"file": rel, "line": start, "kind": "asm"}
-            if text.endswith("$"):
+            if _terminated(text):
                 text, origin["terminator"] = text[:-1], "$"
             key = _unique(f"{rel}:{label_used}" if label_used else f"{rel}:L{start}", seen)
             entries.append({"id": key, "source": text, "target": "", "placement": "relocate", "origin": origin})
@@ -83,6 +108,8 @@ def _asm_entries(path: Path, rel: str, seen: set[str]) -> list[dict]:
             if not block:
                 start = number
             block.append(found.group(2))
+            if _terminated(found.group(2)):
+                flush()  # the next .string starts a new text, even without a blank line
             continue
         flush()
         named = _LABEL.match(line.strip())
@@ -95,31 +122,102 @@ def _line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def _c_entries(path: Path, rel: str, seen: set[str]) -> list[dict]:
+class _Piece(NamedTuple):
+    """Neighbouring string literals of one call: their joined text and where they stand in the file."""
+
+    text: str
+    start: int
+    end: int
+
+
+class _Call(NamedTuple):
+    macro: str
+    start: int
+    pieces: list[_Piece]
+    split: bool  # preprocessor lines between the pieces
+    readable: bool  # False: literals are mixed with something else, for example another macro
+
+
+def _c_calls(content: str) -> Iterator[_Call]:
+    """Every ``_( )`` / ``COMPOUND_STRING( )`` call that contains at least one string literal."""
+    position = 0
+    while found := _C_CALL.search(content, position):
+        pieces: list[_Piece] = []
+        depth, at, split, readable, joined = 1, found.end(), False, True, False
+        branches: list[int] = []  # depth at each open #if; every branch may close the call itself
+        while (depth or branches) and (token := _C_TOKEN.match(content, at)):
+            at = token.end()
+            kind = token.lastgroup
+            if kind == "directive":
+                split, joined = True, False
+                word = token.group()[1:].split()[:1]
+                if word and word[0].startswith("if"):
+                    branches.append(depth)
+                elif word and word[0].startswith("el") and branches:
+                    depth = branches[-1]
+                elif word == ["endif"] and branches:
+                    branches.pop()
+            elif not depth:  # the rest of a branch after its closing parenthesis
+                if kind == "text" or token.group() in ("_", "COMPOUND_STRING"):
+                    readable = False
+            elif kind == "text":
+                if joined:
+                    last = pieces[-1]
+                    pieces[-1] = _Piece(last.text + token.group("text"), last.start, at)
+                else:
+                    pieces.append(_Piece(token.group("text"), token.start(), at))
+                joined = True
+            elif kind == "close":
+                depth -= 1
+            elif kind == "open":
+                depth, readable = depth + 1, False
+            elif kind == "other":
+                readable = False
+                if token.group() in ";{}":
+                    break  # not a call after all; never run on through the file
+        position = max(found.end(), at) if readable and not depth else found.end()
+        if pieces and not depth:
+            yield _Call(found.group(1), found.start(), pieces, split, readable)
+
+
+def _c_entries(path: Path, rel: str, seen: set[str], skipped: list[dict]) -> list[dict]:
     content = path.read_text(encoding="utf-8", errors="strict")
     entries = []
-    for found in _C_TEXT.finditer(content):
-        text = "".join(_C_LITERAL.findall(found.group(2)))
-        line = _line_of(content, found.start())
-        before = content[content.rfind("\n", 0, found.start()) + 1:found.start()]
+    for call in _c_calls(content):
+        line = _line_of(content, call.start)
+        if not call.readable:
+            skipped.append({"file": rel, "line": line, "reason": "text is mixed with another macro"})
+            continue
+        before = content[content.rfind("\n", 0, call.start) + 1:call.start]
         named = _C_NAME.search(before)
-        key = _unique(f"{rel}:{named.group(1)}" if named else f"{rel}:L{line}", seen)
-        entries.append({"id": key, "source": text, "target": "", "placement": "relocate",
-                        "origin": {"file": rel, "line": line, "kind": "c", "macro": found.group(1)}})
+        name = f"{rel}:{named.group(1)}" if named else f"{rel}:L{line}"
+        for number, piece in enumerate(call.pieces, 1):
+            origin = {"file": rel, "line": line, "kind": "c", "macro": call.macro}
+            if call.split:
+                origin.update(line=_line_of(content, piece.start), piece=number)
+            key = _unique(f"{name}:piece{number}" if call.split else name, seen)
+            entries.append({"id": key, "source": piece.text, "target": "", "placement": "relocate",
+                            "origin": origin})
     return entries
 
 
 def extract(root: str | Path, *, language: str = "de", source_language: str = "en",
-            window: str | None = None) -> dict:
-    """Read every text of a decomp tree into a catalog (``schema_version`` 1)."""
+            window: str | None = None, exclude: Iterable[str] = (), include_tests: bool = False) -> dict:
+    """Read every text of a decomp tree into a catalog (``schema_version`` 1).
+
+    ``exclude`` names folders or files relative to ``root``. The top-level ``test`` folder is left out unless
+    ``include_tests`` is set. Calls that cannot be read are listed under ``skipped`` in the catalog.
+    """
     root = Path(root)
     if not root.is_dir():
         raise ValueError(f"Not a directory: {root}")
     seen: set[str] = set()
     entries: list[dict] = []
-    for path in _source_files(root):
+    skipped: list[dict] = []
+    for path in _source_files(root, [*exclude, *([] if include_tests else [TEST_DIR])]):
         rel = _rel(path, root)
-        found = _asm_entries(path, rel, seen) if path.suffix in ASM_SUFFIXES else _c_entries(path, rel, seen)
+        found = (_asm_entries(path, rel, seen) if path.suffix in ASM_SUFFIXES
+                 else _c_entries(path, rel, seen, skipped))
         for entry in found:
             if not entry["source"]:
                 continue
@@ -129,13 +227,15 @@ def extract(root: str | Path, *, language: str = "de", source_language: str = "e
     if not entries:
         raise ValueError(f"No .string or _(\"...\") text found under {root}")
     return {"schema_version": 1, "source_language": source_language, "language": language,
-            "decomp_root": root.name, "entries": entries}
+            "decomp_root": root.name, "skipped": skipped, "entries": entries}
 
 
 def _escape(text: str) -> str:
     if "\n" in text or "\r" in text:
         raise ValueError("target contains a real line break; use \\n, \\l or \\p")
-    return re.sub(r'(?<!\\)"', r'\\"', text)
+    if (len(text) - len(text.rstrip("\\"))) % 2:
+        raise ValueError("target ends with a single backslash, which would swallow the closing quote")
+    return re.sub(r'(\\*)"', lambda m: m.group(0) if len(m.group(1)) % 2 else m.group(1) + '\\"', text)
 
 
 def _chunks(text: str) -> list[str]:
@@ -152,8 +252,10 @@ def _apply_asm(lines: list[str], entry: dict, target: str) -> bool:
     origin = entry["origin"]
     first = origin["line"] - 1
     end = first
-    while end < len(lines) and _STRING_LINE.match(lines[end]):
+    while end < len(lines) and (found := _STRING_LINE.match(lines[end])):
         end += 1
+        if _terminated(found.group(2)):
+            break
     if end == first:
         return False
     current = "".join(_STRING_LINE.match(lines[k]).group(2) for k in range(first, end))
@@ -168,17 +270,19 @@ def _apply_asm(lines: list[str], entry: dict, target: str) -> bool:
 
 
 def _apply_c(content: str, entry: dict, target: str) -> str | None:
-    want = entry["origin"]["line"]
-    for found in _C_TEXT.finditer(content):
-        line = _line_of(content, found.start())
-        if line < want:
+    want, number = entry["origin"]["line"], entry["origin"].get("piece")
+    for call in _c_calls(content):
+        if not call.readable or call.split != (number is not None):
             continue
-        if line > want:
-            return None
-        if "".join(_C_LITERAL.findall(found.group(2))) != entry["source"]:
+        if number is None:
+            piece, line = call.pieces[0], _line_of(content, call.start)
+        elif number <= len(call.pieces):
+            piece = call.pieces[number - 1]
+            line = _line_of(content, piece.start)
+        else:
             continue
-        macro = entry["origin"].get("macro", found.group(1))
-        return content[:found.start()] + f'{macro}("{_escape(target)}")' + content[found.end():]
+        if line == want and piece.text == entry["source"]:
+            return content[:piece.start] + f'"{_escape(target)}"' + content[piece.end:]
     return None
 
 

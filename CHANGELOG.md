@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Decomp: no silent gaps
+- `decomp extract` now reads `_()` and `COMPOUND_STRING()` calls with comments or `#if` branches between the literals (one entry per branch piece), ends an assembler text at its `$` even without a blank line, and lists calls it cannot read under `skipped` instead of dropping them (#242, #244). The top-level `test` folder is left out by default; `--include-tests` and `--exclude PATH` control that (#243).
+- `decomp apply` escapes a quote after an even number of backslashes and refuses a target that ends with a single backslash; both used to write invalid source (#241). It keeps the spacing and comments around a C text.
+
 ### Bot: ask the ROM, learn the answers
 - `glyphwerk.bot.rom_call.RomCall` runs a short Thumb lookup routine of the ROM against live RAM and keeps every store in a private overlay. A hack's own mission log can tell the bot where the next objective is. Unsupported code raises `RomCallError`.
 - `glyphwerk.bot.choices.ChoiceLearner` learns yes/no and option-list answers: try each one once, keep the one that led to progress, otherwise prefer the one that revealed the most new text. Runs can be merged and stored as JSON.
