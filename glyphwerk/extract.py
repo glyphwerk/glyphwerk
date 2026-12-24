@@ -13,6 +13,7 @@ your own private project repository.
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -212,6 +213,26 @@ def has_clean_start(rom: bytes | bytearray, offset: int) -> bool:
     while position >= 0 and rom[position] == 0x00:
         position -= 1
     return position >= 0 and rom[position] == 0xFF
+
+
+def _is_script(rom: bytes | bytearray, offset: int) -> bool:
+    """True for a script that starts with ``loadpointer``: its bytes decode as letters, but nobody reads them as text."""
+    if rom[offset] != 0x0F or offset + 8 > len(rom) or rom[offset + 1] > 3:
+        return False
+    return ROM_BASE <= struct.unpack_from("<I", rom, offset + 2)[0] < ROM_BASE + len(rom) and _shows_message(rom, offset + 2)
+
+
+def _shows_message(rom: bytes | bytearray, site: int) -> bool:
+    """True when the pointer at ``site`` belongs to ``loadpointer`` and the next command puts it on screen."""
+    if site < 2 or rom[site - 2] != 0x0F or rom[site - 1] > 3 or site + 6 > len(rom):
+        return False
+    return (rom[site + 4] == 0x09 and rom[site + 5] < 0x0A) or rom[site + 4] in (0x66, 0x67)
+
+
+def _starts_like_message(rom: bytes | bytearray, offset: int, text: str) -> bool:
+    """A new sentence, a speaker or a colour code; the rest of a word is a stale pointer, not a message."""
+    inside_word = offset > 0 and 0xBB <= rom[offset - 1] <= 0xEE
+    return bool(re.match(r"[A-Z\[.!?¿¡…]|\\q", text)) and not inside_word
 
 
 def _inside_earlier_string(
@@ -451,7 +472,7 @@ def extract_rom(
     rejected_too_long = 0
     for target in sorted(targets):
         sites = targets[target]
-        if not any(site.kind in selected for site in sites):
+        if not any(site.kind in selected for site in sites) or _is_script(rom, target):
             continue
         parsed, reason = _scan_strict_pcs(
             rom,
@@ -468,12 +489,28 @@ def extract_rom(
         text, byte_length = parsed
         parsed_targets.append((target, text, byte_length, tuple(sites), has_clean_start(rom, target)))
 
+    # A message command that points into a longer string shows the rest as a message of its own.
+    shown = {
+        target: any(_shows_message(rom, site.offset) for site in sites)
+        for target, _text, _length, sites, _clean in parsed_targets
+    }
+    inner_messages = {
+        target for target, text, _length, _sites, clean in parsed_targets
+        if not clean and shown[target] and _starts_like_message(rom, target, text)
+    }
+
     accepted: list[ExtractedString] = []
     rejected_boundary = 0
     inner_starts = 0
     covered: list[tuple[int, int]] = []
     for target, text, byte_length, sites, clean in parsed_targets:
-        if not clean and not allow_inner:
+        if not shown[target] and any(
+            inner in inner_messages and not re.search(rb"[\xbb-\xee]{3}", rom[target:inner])
+            for inner in range(target + 1, min(target + 33, target + byte_length))
+        ):
+            rejected_boundary += 1  # script bytes in front of a message, decoded as a few odd letters
+            continue
+        if not clean and not allow_inner and target not in inner_messages:
             # Hacks keep field prompts right behind the operand of the script
             # command that shows them (0x02 is both an operand and "Á"), so the
             # preceding byte alone cannot tell a message from a fragment. Take
