@@ -105,6 +105,7 @@ def build_rom(
     manifest_sha_check: bool = True,
     pointer_review: Mapping[tuple[int, int], str] | None = None,
     strict_relocations: bool = False,
+    keep_ranges: Iterable[tuple[int, int]] = (),
 ) -> BuildResult:
     """Patch ``rom`` with the translations in ``catalog``.
 
@@ -119,6 +120,9 @@ def build_rom(
     readers (``table``, ``script``, ``literal``) and unreviewed words block it.
     ``strict_relocations`` turns every missing relocation into a problem, which
     release builds should use.
+
+    ``keep_ranges`` are ``[start, end)`` file ranges that never receive relocated
+    text. Blank tiles are ``0xFF`` too, so a run that looks free can be a picture.
     """
     base = bytes(rom)
     patched = bytearray(base)
@@ -265,7 +269,7 @@ def build_rom(
             )
 
     # 2. One shared relocated stream per grown entry; retarget safe sites only.
-    allocator = PoolAllocator(base, min_run=min_run, reserved_ranges=gfx_locks)
+    allocator = PoolAllocator(base, min_run=min_run, reserved_ranges=[*gfx_locks, *keep_ranges])
     free_at_start = allocator.free_bytes
     pools_at_start = [(start, end) for start, end in allocator.blocks]
     no_space: list[dict] = []

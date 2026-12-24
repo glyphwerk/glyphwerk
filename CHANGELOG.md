@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Build: ranges that stay untouched
+- `glyphwerk l10n build --keep START-END` (and `keep_ranges` in `build_rom`) keeps relocated text out of a file range. Blank tiles are `0xFF` as well; in one hack, text had landed in a help window's picture.
+- `glyphwerk.flow` no longer reads the `\pk` of `\pk\mn` as a page break.
+
 ### AI drafts for whole games
 - `glyphwerk ai suggest --brief FILE` puts a note about the game (cast, tone, form of address) into every prompt.
 - `--flow PX` (and `glyphwerk.flow`) sends running text with `¶` for pages and sets the line breaks afterwards by measured width.

@@ -120,6 +120,7 @@ def test_flow_round_trip_and_fixed_layouts():
     broken = flow.from_flow("Guten Tag, mein Freund! Wie geht es dir denn heute so? ¶ Bis bald.", fonts, 120)
     assert broken.count("\\p") == 1 and "\\n" in broken and "\\l" in broken
     assert flow.to_flow(broken) == "Guten Tag, mein Freund! Wie geht es dir denn heute so? ¶ Bis bald."
+    assert flow.to_flow("Your \\pk\\mn are\\nfine.\\pBye.") == "Your \\pk\\mn are fine. ¶ Bye."
     assert flow.is_fixed("Row 1\\nRow 2\\nRow 3") and flow.is_fixed("  Title") and not flow.is_fixed(text)
 
 
