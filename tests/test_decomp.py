@@ -129,3 +129,125 @@ def test_cli_extract_check_apply(tree, tmp_path, capsys):
     assert main(["decomp", "apply", str(tree), "--catalog", str(out)]) == 0
     assert json.loads(capsys.readouterr().out)["written"] == ["src/menu.c:sText_Yes"]
     assert '_("JA")' in (tree / "src" / "menu.c").read_text(encoding="utf-8")
+
+
+BRANCHES = """const u8 gDex[] = _(
+#if REVISION == 0
+    "Its leaves have the\\n"
+#else
+    "Its leaf has the\\n"
+#endif
+    "power to heal.");
+const u8 gNote[] = COMPOUND_STRING(    //TODO
+    "First line.\\n" /* keep me? */
+    "Second line."); // after
+const u8 gTurns[] = COMPOUND_STRING(
+    "Hurts for\\n"
+    TURNS" turns.");
+#define _(x) (x)
+const u8 gLast[] = _("End");
+"""
+
+
+def test_c_text_with_branches_and_comments(tmp_path):
+    path = tmp_path / "dex.h"
+    path.write_text(BRANCHES, encoding="utf-8")
+    cat = decomp.extract(tmp_path)
+    validate_catalog(cat)
+    entries = by_id(cat)
+    assert {k: e["source"] for k, e in entries.items()} == {
+        "dex.h:gDex:piece1": "Its leaves have the\\n",
+        "dex.h:gDex:piece2": "Its leaf has the\\n",
+        "dex.h:gDex:piece3": "power to heal.",
+        "dex.h:gNote": "First line.\\nSecond line.",
+        "dex.h:gLast": "End",
+    }
+    assert [(s["file"], s["line"]) for s in cat["skipped"]] == [("dex.h", 11)]
+    entries["dex.h:gDex:piece2"]["target"] = "Sein Blatt hat die\\n"
+    entries["dex.h:gDex:piece3"]["target"] = "Kraft zu heilen."
+    entries["dex.h:gNote"]["target"] = "Erste Zeile."
+    entries["dex.h:gLast"]["target"] = "Ende"
+    report = decomp.apply(tmp_path, cat)
+    assert report["ok"] and len(report["written"]) == 4
+    text = path.read_text(encoding="utf-8")
+    assert '    "Its leaves have the\\n"\n#else\n    "Sein Blatt hat die\\n"\n#endif\n    "Kraft zu heilen.");' in text
+    assert 'COMPOUND_STRING(    //TODO\n    "Erste Zeile."); // after' in text
+    assert 'TURNS" turns."' in text and '_("Ende")' in text
+    assert by_id(decomp.extract(tmp_path))["dex.h:gDex:piece2"]["source"] == "Sein Blatt hat die\\n"
+
+
+def test_every_branch_may_close_the_call(tmp_path):
+    path = tmp_path / "items.h"
+    path.write_text(
+        'x = {\n.a = _(\n#if NEW\n  "Sharply raises"),\n#else\n  "Raises"),\n#endif\n.b = _("Next"),\n'
+        '.c = _(\n#if NEW\n  "One"), .d = _("Two"),\n#else\n  "Three"),\n#endif\n};\n', encoding="utf-8")
+    cat = decomp.extract(tmp_path)
+    assert [e["source"] for e in cat["entries"]][:3] == ["Sharply raises", "Raises", "Next"]
+    assert [s["line"] for s in cat["skipped"]] == [9]  # two texts in one branch: reported, not guessed
+    cat["entries"][1]["target"] = "Erhöht"
+    assert decomp.apply(tmp_path, cat)["ok"]
+    assert '#else\n  "Erhöht"),\n#endif' in path.read_text(encoding="utf-8")
+
+
+def test_branch_piece_drifts_when_the_source_changed(tmp_path):
+    path = tmp_path / "dex.h"
+    path.write_text(BRANCHES, encoding="utf-8")
+    cat = decomp.extract(tmp_path)
+    by_id(cat)["dex.h:gDex:piece2"]["target"] = "Neu"
+    path.write_text(BRANCHES.replace("Its leaf", "One leaf"), encoding="utf-8")
+    before = path.read_bytes()
+    assert decomp.apply(tmp_path, cat)["drift"] == ["dex.h:gDex:piece2"]
+    assert path.read_bytes() == before
+
+
+def test_asm_text_ends_at_its_terminator(tmp_path):
+    path = tmp_path / "two.inc"
+    path.write_text('LabelA::\n\t.string "One "\n\t.string "dollar\\\\$"\n\t.string "Second$"\n', encoding="utf-8")
+    assert [e["source"] for e in decomp.extract(tmp_path)["entries"]] == ["One dollar\\\\", "Second"]
+    path.write_text('LabelA::\n\t.string "First$"\n\t.string "Second$"\n', encoding="utf-8")
+    cat = decomp.extract(tmp_path)
+    assert [e["source"] for e in cat["entries"]] == ["First", "Second"]
+    cat["entries"][0]["target"] = "Erster\\nText"
+    cat["entries"][1]["target"] = "Zweiter"
+    assert decomp.apply(tmp_path, cat)["ok"]
+    assert path.read_text(encoding="utf-8") == (
+        'LabelA::\n\t.string "Erster\\n"\n\t.string "Text$"\n\t.string "Zweiter$"\n')
+
+
+@pytest.mark.parametrize("target, written", [
+    (r'a"b', r'a\"b'), (r'a\"b', r'a\"b'), (r'a\\"b', r'a\\\"b'), (r'a\\\"b', r'a\\\"b'), ('"', r'\"')])
+def test_quotes_are_escaped_after_any_number_of_backslashes(tmp_path, target, written):
+    path = tmp_path / "esc.c"
+    path.write_text('const u8 s[] = _("Hello");\n', encoding="utf-8")
+    cat = decomp.extract(tmp_path)
+    cat["entries"][0]["target"] = target
+    decomp.apply(tmp_path, cat)
+    assert path.read_text(encoding="utf-8") == f'const u8 s[] = _("{written}");\n'
+    assert decomp.extract(tmp_path)["entries"][0]["source"] == written
+
+
+def test_single_backslash_at_the_end_is_refused(tree):
+    cat = decomp.extract(tree)
+    by_id(cat)["src/menu.c:sText_Yes"]["target"] = "JA\\"
+    with pytest.raises(ValueError):
+        decomp.apply(tree, cat)
+
+
+def test_test_folder_and_excludes(tree, tmp_path_factory, capsys):
+    (tree / "test").mkdir()
+    (tree / "test" / "battle.c").write_text('const u8 a[] = _("Fixture");\n', encoding="utf-8")
+    (tree / "src" / "test").mkdir()
+    (tree / "src" / "test" / "real.c").write_text('const u8 a[] = _("Real");\n', encoding="utf-8")
+
+    def sources(**options):
+        return {e["source"] for e in decomp.extract(tree, **options)["entries"]}
+
+    assert "Fixture" not in sources() and "Real" in sources()
+    assert "Fixture" in sources(include_tests=True)
+    assert "Real" not in sources(exclude=["src/test"])
+    with pytest.raises(ValueError):
+        decomp.extract(tree, exclude=["../other"])
+    (tree / "src" / "mix.c").write_text('const u8 m[] = _("for " TURNS " turns");\n', encoding="utf-8")
+    out = tmp_path_factory.mktemp("out") / "catalog.json"
+    assert main(["decomp", "extract", str(tree), "--out", str(out), "--exclude", "src/test"]) == 0
+    assert "src/mix.c:1" in capsys.readouterr().err

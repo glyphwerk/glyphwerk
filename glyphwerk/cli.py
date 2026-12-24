@@ -2014,6 +2014,9 @@ def build_parser() -> argparse.ArgumentParser:
     pdx.add_argument("--language", default="de", help="target language code (default de)")
     pdx.add_argument("--source-language", default="en")
     pdx.add_argument("--window", help="profile window for assembler text, e.g. msgbox_standard")
+    pdx.add_argument("--exclude", action="append", default=[], metavar="PATH",
+                     help="folder or file to leave out, relative to root (repeatable)")
+    pdx.add_argument("--include-tests", action="store_true", help="also read the top-level test folder")
     pdp = pdc_sub.add_parser("apply", help="Write catalog targets back into the tree; fail-closed on changed source")
     pdp.add_argument("root")
     pdp.add_argument("--catalog", required=True)
@@ -2104,10 +2107,12 @@ def _cmd_decomp(args: argparse.Namespace) -> int:
                 print(f"[decomp] {out} exists, not overwritten", file=sys.stderr)
                 return 2
             catalog = decomp.extract(args.root, language=args.language, source_language=args.source_language,
-                                     window=args.window)
+                                     window=args.window, exclude=args.exclude, include_tests=args.include_tests)
             out.write_text(json.dumps(catalog, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             kinds = {k: sum(e["origin"]["kind"] == k for e in catalog["entries"]) for k in ("asm", "c")}
             print(f"[decomp] {len(catalog['entries'])} texts ({kinds['asm']} assembler, {kinds['c']} C) -> {out}")
+            for item in catalog["skipped"]:
+                print(f"[decomp] not read: {item['file']}:{item['line']} ({item['reason']})", file=sys.stderr)
             return 0
         report = decomp.apply(args.root, load_catalog(args.catalog), include_ai=args.include_ai,
                               dry_run=args.dry_run)

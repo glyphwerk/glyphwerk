@@ -8,8 +8,9 @@ Many newer Gen-3 hacks are built from a decompilation (pokeemerald, pokefirered 
 |---|---|---|
 | `*.inc`, `*.s` | a label line, then one or more `.string "..."` lines | `path:Label` |
 | `*.c`, `*.h` | `_("...")` or `COMPOUND_STRING("...")`, also `_("a" "b")` | `path:VariableName`, else `path:L<line>` |
+| `*.c`, `*.h` | the same with `#if` / `#else` / `#endif` between the literals | one entry per piece: `path:VariableName:piece1`, `:piece2` |
 
-Folders `build`, `tools`, `.git` and `node_modules` are skipped. A trailing `$` (end of string) is stored as terminator and not shown to translators. Text keeps the decomp notation, which is also Glyphwerk's codec notation: `\n` new line, `\l` scroll, `\p` new page, `{PLAYER}` and other placeholders.
+Folders `build`, `tools`, `.git` and `node_modules` are skipped, and so is the top-level `test` folder (unit-test fixtures; `--include-tests` reads it). `--exclude PATH` leaves out more folders or files. A trailing `$` (end of string) is stored as terminator and not shown to translators. Text keeps the decomp notation, which is also Glyphwerk's codec notation: `\n` new line, `\l` scroll, `\p` new page, `{PLAYER}` and other placeholders.
 
 ## Steps
 
@@ -43,4 +44,7 @@ Tested on a shallow clone of `pret/pokeemerald` (December 2026):
 
 - Text built at run time from several pieces is extracted piece by piece; the context field is empty. Add context in review.
 - Macros other than `_()` and `COMPOUND_STRING()` are not read yet. Open an issue with the macro name.
+- A call that mixes text with another macro, such as `_("for " TURNS " turns")`, is not read. `extract` prints file and line and lists it under `skipped` in the catalog. Translate those by hand.
+- Pieces of a text split by `#if` are parts of one sentence. Read them together in review, and check the line width in the game.
+- Comments between two literals of the same text are lost when that text is translated. Comments before and after it stay.
 - Graphics with baked-in text (title screens, signs) need the graphics tools (`docs/GRAPHICS.md`).
