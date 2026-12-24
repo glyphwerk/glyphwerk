@@ -59,7 +59,7 @@ page, not a fragment inside a longer word) matches the catalog `target` or
 `source`. Placeholders such as `[#FD01]` are wildcards because the runtime
 substitutes the player name before drawing. Short labels (“Ja”, “Nein”) must
 match a whole line. Output includes per-category totals, covered entry IDs,
-missing entry IDs and strings that were seen but are not in the catalog — the
+missing entry IDs and strings that were seen but are not in the catalog: the
 latter are the candidates for extraction gaps or hard-coded menu graphics.
 
 This keeps the claim honest: a page that the buffer only partially held does
@@ -162,7 +162,7 @@ on Radical Red 4.1 (one 1-frame `Up` moved `(24,38)` to `(24,37)`); for a game
 that moves SaveBlock1, pass `player_pointer=None` or its own slot.
 
 Border connections are read from the header's `MapConnections` struct. Full
-FireRed, Emerald and CFRU use the same one — `pret/pokefirered`
+FireRed, Emerald and CFRU use the same one: `pret/pokefirered`
 `include/global.fieldmap.h` declares `s32 count`, a pointer and 12-byte entries
 (`u8 direction`, `u32 offset` at +4, `u8 mapGroup`, `u8 mapNum`), and
 `include/constants/global.h` numbers the directions `SOUTH 1, NORTH 2, WEST 3,
@@ -172,7 +172,7 @@ source, so the reader has one layout and no flag; a hack that changes the
 struct needs its own reader, because a wrong one yields plausible garbage.
 Measured on real Radical Red dumps, map `3.2` reads `D 12 -> 3.20` and
 `R 10 -> 3.21`, matching the two real exits, and `3.20` reads the same seam
-back as `U -12 -> 3.2` next to `D -12 -> 3.1` — equal magnitude, opposite
+back as `U -12 -> 3.2` next to `D -12 -> 3.1`: equal magnitude, opposite
 sign, which is why the router subtracts the offset. `to_world()` records the seams, so merging two
 live maps in one `World` is enough to route across the border; the missing
 destination rows are a `notes` entry, not an error, and a `dive`/`emerge` seam
