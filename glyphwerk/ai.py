@@ -57,6 +57,7 @@ from pathlib import Path
 
 from glyphwerk import l10n
 from glyphwerk.codec.width import FontWidths
+from glyphwerk.flow import PAGE, from_flow, is_fixed, to_flow
 from glyphwerk.glossary import TermBase
 from glyphwerk.profile import GameProfile
 from glyphwerk.review import StyleRules, style_findings
@@ -330,7 +331,11 @@ class Router:
         while True:
             name = self._acquire(tried, system + prompt)
             try:
-                answers = parse_answer(self.caller(self.specs[name], prompt, system=system))
+                text = self.caller(self.specs[name], prompt, system=system)
+                try:
+                    answers = parse_answer(text)
+                except ValueError:  # models garble an answer now and then; ask the same one again, once
+                    answers = parse_answer(self.caller(self.specs[name], prompt, system=system))
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 with self._cond:
                     self._busy[name] -= 1
@@ -473,7 +478,8 @@ def parse_answer(text: str) -> dict[str, str]:
             if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("target"), str)}
 
 
-_ROW = re.compile(r'\{\s*"id"\s*:\s*"(?P<id>[^"\\]+)"\s*,\s*"target"\s*:\s*"(?P<target>.*?)"\s*\}(?=\s*(?:[,\]]|$))', re.S)
+_BREAK_CODE = re.compile(r"\\[nlp]")
+_ROW = re.compile(r'\{\s*"id"\s*:\s*"(?P<id>[^"\\]+)"\s*,(?:(?!"id"\s*:).)*?"target"\s*:\s*"(?P<target>.*?)"\s*\}(?=\s*(?:[,\]]|$))', re.S)
 
 
 def _read_row(match: re.Match) -> dict[str, str] | None:
@@ -503,13 +509,16 @@ def style_prompt(style: StyleRules | None) -> str:
 
 def build_prompt(batch: list[dict], catalog: dict, profile: GameProfile, termbase: TermBase | None,
                  feedback: dict[str, list[str]] | None = None, style: StyleRules | None = None,
-                 brief: str | None = None) -> tuple[str, str]:
+                 brief: str | None = None, flow: bool = False) -> tuple[str, str]:
     language = catalog.get("language", "the target language")
     system = (
         f"You translate video game text from {catalog.get('source_language', 'en')} into {language}. "
         "Keep every control code exactly: {PLAYER}, {BUFFER1}, [#..] and other brace or bracket codes. "
-        "\\n starts a new line, \\l scrolls, \\p starts a new page; you may move line breaks to fit the window. "
-        "Write natural, idiomatic dialogue, not a literal gloss: short sentences, the way people talk. "
+        + (f"Sources are running text and {PAGE} marks a new page: keep every {PAGE} in its place and never write "
+           "\\n, \\l or \\p, line breaks are set later. A source that does contain \\n keeps its breaks. "
+           if flow else
+           "\\n starts a new line, \\l scrolls, \\p starts a new page; you may move line breaks to fit the window. ")
+        +         "Write natural, idiomatic dialogue, not a literal gloss: short sentences, the way people talk. "
         "Use official terms where given."
         + style_prompt(style)
         + (f" About this game: {brief.strip()} " if brief and brief.strip() else " ") +
@@ -517,9 +526,10 @@ def build_prompt(batch: list[dict], catalog: dict, profile: GameProfile, termbas
     )
     items = []
     for entry in batch:
-        item = {"id": entry["id"], "source": entry["source"]}
+        flowing = flow and not is_fixed(entry["source"])
+        item = {"id": entry["id"], "source": to_flow(entry["source"]) if flowing else entry["source"]}
         window = profile.windows.get(entry.get("window", ""))
-        if window:
+        if window and not flowing:
             item["limit"] = f"{window.max_lines} lines per page, {window.limit_px} px per line"
             if window.placeholders:
                 item["limit"] += " with the longest possible names in placeholders"
@@ -553,7 +563,7 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
             glossary: list[dict] | None = None, ids: list[str] | None = None, limit: int | None = None,
             batch_size: int = 20, dry_run: bool = False, budget: Budget | None = None,
             fonts: FontWidths | None = None, parallel: int = 1, style: StyleRules | None = None,
-            brief: str | None = None) -> SuggestResult:
+            brief: str | None = None, flow_px: int | None = None) -> SuggestResult:
     l10n.validate_catalog(catalog)
     validate_config(config)
     budget = budget or Budget()
@@ -566,7 +576,8 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
     todo = [e for e in merged["entries"] if (e["id"] in wanted if wanted else not e.get("target"))][:limit]
     batches = [todo[i:i + batch_size] for i in range(0, len(todo), batch_size)]
     if dry_run:
-        chars = sum(len("".join(build_prompt(b, merged, profile, termbase, style=style, brief=brief)))
+        chars = sum(len("".join(build_prompt(b, merged, profile, termbase, style=style, brief=brief,
+                                                flow=flow_px is not None)))
                     for b in batches)
         return SuggestResult(merged, [], {}, 0, chars, len(batches), router.usage)
     accepted, rejected, provenance = set(), {}, {}
@@ -576,7 +587,8 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
         feedback: dict[str, list[str]] = {}
         pending = batch
         for attempt in range(2):
-            system, prompt = build_prompt(pending, merged, profile, termbase, feedback, style, brief)
+            system, prompt = build_prompt(pending, merged, profile, termbase, feedback, style, brief,
+                                          flow_px is not None)
             provider, answers = router.call(system, prompt)
             retry = []
             for entry in pending:
@@ -585,6 +597,13 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
                     feedback[entry["id"]] = ["missing in answer"]
                     retry.append(entry)
                     continue
+                if flow_px is not None and not is_fixed(entry["source"]):
+                    wanted_pages, pages = entry["source"].count("\\p"), draft.count(PAGE)
+                    if pages != wanted_pages or _BREAK_CODE.search(draft):
+                        feedback[entry["id"]] = [f"layout: {wanted_pages} {PAGE} expected, {pages} found; no \\n, \\l, \\p"]
+                        retry.append(entry)
+                        continue
+                    draft = from_flow(draft, fonts, flow_px)
                 findings = [f for f in l10n.check_entry({**entry, "target": draft}, profile, fonts, termbase)
                             if f.severity == "error"]
                 if not findings and style is not None and attempt == 0:

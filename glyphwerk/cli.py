@@ -870,6 +870,7 @@ def _cmd_ai(args: argparse.Namespace) -> int:
             dry_run=args.dry_run, budget=budget,
             fonts=FontWidths.load(args.font_widths) if args.font_widths else None, parallel=args.parallel,
             style=review.StyleRules.load(args.style) if args.style else None,
+            flow_px=args.flow,
             brief=Path(args.brief).read_text(encoding="utf-8") if args.brief else None,
         )
     except ai.BudgetExceeded as exc:
@@ -1921,6 +1922,8 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--font-widths", help="suggest: glyph advances for the selected game's font")
     pa.add_argument("--parallel", type=int, default=1,
                     help="suggest: batches in flight at once, spread over the role's providers and their instances")
+    pa.add_argument("--flow", type=int, metavar="PX",
+                    help="suggest: send running text without line codes and break the drafts at PX pixels per line")
     pa.add_argument("--brief", help="suggest: text file about the game (cast, tone, form of address) for the prompt")
     pa.add_argument("--style", help="suggest: team style rules JSON; in the prompt, and one redraft on style hints")
     pa.set_defaults(func=_cmd_ai)
