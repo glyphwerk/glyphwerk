@@ -584,6 +584,17 @@ def _cmd_bot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _file_range(value: str) -> tuple[int, int]:
+    """``START-END`` in hex, end exclusive."""
+    try:
+        start, end = (int(part, 16) for part in value.split("-"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected START-END in hex, got {value!r}") from None
+    if not 0 <= start < end:
+        raise argparse.ArgumentTypeError(f"empty range {value!r}")
+    return start, end
+
+
 def _read_json(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -712,6 +723,7 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
             json.loads(Path(args.manifest).read_text(encoding="utf-8")),
             pointer_review=pointer_review,
             strict_relocations=args.strict_relocations,
+            keep_ranges=args.keep,
         )
         report = dict(result.report)
         report["dry_run"] = bool(args.dry_run)
@@ -1748,6 +1760,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--dry-run", action="store_true", help="build: analyse and verify, write no ROM")
     pl.add_argument("--pointer-review", help="build: JSON with reviewed interior references "
                                              "(same format as operations --review); only 'data' passes")
+    pl.add_argument("--keep", action="append", type=_file_range, default=[], metavar="START-END",
+                    help="never place relocated text in this hex file range (repeatable), e.g. 0-800000")
     pl.add_argument("--strict-relocations", action="store_true",
                     help="build: fail when a skipped reader site (header, table base) keeps the source text")
     pl.add_argument("--out", help="export: .po or .xlf/.xliff (XLIFF 2.0) to write; import: merged catalog JSON; "

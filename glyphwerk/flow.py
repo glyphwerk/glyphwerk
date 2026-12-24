@@ -15,6 +15,7 @@ from glyphwerk.codec.width import FontWidths
 
 PAGE = "¶"
 _BREAK = re.compile(r"\\[nl]")
+_PAGE_BREAK = re.compile(r"\\p(?!k\\mn)")  # ``\\pk\\mn`` is the PKMN ligature, not a page
 _BREAKS_ARE_CONTENT = re.compile(r"\\[nlp]\\[nlp]|\\[nlp] |  |^ |^\\[nlp]|\\[nlp]$")
 
 
@@ -22,13 +23,13 @@ def is_fixed(text: str) -> bool:
     """True if the line breaks are part of the content and must not be moved."""
     if _BREAKS_ARE_CONTENT.search(text):
         return True
-    return "\\l" not in text and any(page.count("\\n") > 1 for page in text.split("\\p"))
+    return "\\l" not in text and any(page.count("\\n") > 1 for page in _PAGE_BREAK.split(text))
 
 
 def to_flow(text: str) -> str:
     """Line breaks become spaces, page breaks become ``¶``; a word split at a line end is joined again."""
     text = re.sub(r"(?<=\w-)\\[nl](?=\w)", "", text)
-    return f" {PAGE} ".join(" ".join(_BREAK.sub(" ", page).split()) for page in text.split("\\p"))
+    return f" {PAGE} ".join(" ".join(_BREAK.sub(" ", page).split()) for page in _PAGE_BREAK.split(text))
 
 
 def from_flow(text: str, fonts: FontWidths, max_px: int) -> str:

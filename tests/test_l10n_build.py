@@ -1,9 +1,13 @@
 """Synthetic tests for glyphwerk.l10n_build (no game data, no copyrighted bytes)."""
 from __future__ import annotations
 
+import argparse
 import json
 import struct
 
+import pytest
+
+from glyphwerk.cli import _file_range
 from glyphwerk.codec.pcs import encode
 from glyphwerk.demo_data import ROM_BASE, build_synthetic_rom
 from glyphwerk.l10n_build import build_rom
@@ -90,6 +94,32 @@ def test_grown_entry_relocates_once_and_skips_unsafe_sites(synthetic_rom):
     assert relocation["sites_skipped"] == 3
     assert result.report["counts"]["relocated_sites_skipped"] == 3
     assert f"0x{synthetic_rom.table_literal_site:X}" in result.report["table_base_sites"]
+
+
+def test_kept_range_never_receives_relocated_text(synthetic_rom):
+    cat_entry, man_entry = item(
+        "demo.grow", "Hello [#FD01]!", "Hallo [#FD01], willkommen!", synthetic_rom.dialog_str_offset, [0x5040]
+    )
+    args = (synthetic_rom.rom, catalog(cat_entry), manifest(man_entry))
+    first = int(build_rom(*args).report["relocations"]["demo.grow"]["destination"], 16)
+    end = first
+    while end < len(synthetic_rom.rom) and synthetic_rom.rom[end] == 0xFF:
+        end += 1
+
+    kept = build_rom(*args, keep_ranges=[(first, end)])
+
+    assert kept.rom[first:end] == synthetic_rom.rom[first:end]
+    moved = kept.report["relocations"].get("demo.grow")
+    assert moved is None or not first <= int(moved["destination"], 16) < end
+    everything = build_rom(*args, keep_ranges=[(0, len(synthetic_rom.rom))])
+    assert not everything.ok and everything.report["no_space_entries"]
+
+
+def test_keep_argument_is_a_hex_range():
+    assert _file_range("0-800000") == (0, 0x800000)
+    for bad in ("800000", "10-10", "x-1"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _file_range(bad)
 
 
 def test_grown_entry_without_mutable_site_is_reported_and_not_written(synthetic_rom):
