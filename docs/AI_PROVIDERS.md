@@ -58,6 +58,8 @@ With `--style style.json` the review team's style rules (sentence length, phrase
 
 With `--brief brief.txt` a short note about the game goes into every prompt: who the player is, who the main characters are, how they address each other, how the game sounds. A model that only sees twenty lines cannot know that.
 
+`--flow 208` separates language from layout: the model gets running text with `¶` for a new page, and Glyphwerk breaks the draft into lines of at most 208 pixels with the game's font (use the width of your message box). Models are bad at `\n`, `\l` and `\p` and cannot measure pixels. Texts whose breaks are content, such as lists and full screens, are sent unchanged.
+
 Exit codes: 0 when every draft was accepted, 1 when some were rejected, 3 when the budget or quota stopped the run. Drafts accepted before such a stop are still written to `--out`; run the command again on that file to continue.
 
 ## Several providers, accounts and instances

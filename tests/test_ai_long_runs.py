@@ -5,8 +5,9 @@ import urllib.error
 
 import pytest
 
-from glyphwerk import ai
+from glyphwerk import ai, flow
 from glyphwerk.cli import main
+from glyphwerk.codec.width import FontWidths
 from glyphwerk.profile import GameProfile
 
 PROFILE = {"schema_version": 1, "profile_id": "s", "title": "S", "windows": {}}
@@ -90,3 +91,41 @@ def test_answer_without_rows_is_an_error():
     for text in ("Sorry.", "[nothing here]"):
         with pytest.raises(ValueError):
             ai.parse_answer(text)
+
+
+def test_flow_round_trip_and_fixed_layouts():
+    text = "Hello there, my friend!\\nHow are you\\ltoday?\\pBye."
+    assert flow.to_flow(text) == "Hello there, my friend! How are you today? ¶ Bye."
+    fonts = FontWidths.load()
+    broken = flow.from_flow("Guten Tag, mein Freund! Wie geht es dir denn heute so? ¶ Bis bald.", fonts, 120)
+    assert broken.count("\\p") == 1 and "\\n" in broken and "\\l" in broken
+    assert flow.to_flow(broken) == "Guten Tag, mein Freund! Wie geht es dir denn heute so? ¶ Bis bald."
+    assert flow.is_fixed("Row 1\\nRow 2\\nRow 3") and flow.is_fixed("  Title") and not flow.is_fixed(text)
+
+
+def test_flow_sends_prose_and_sets_breaks(monkeypatch):
+    seen = []
+
+    def post(url, body, *a):
+        items = json.loads(body["messages"][1]["content"])
+        seen.append(items)
+        # the first answer loses the page mark, the second one is right
+        good = "Ein ziemlich langer Satz für das schmale Fenster hier. ¶ Ende."
+        rows = [{"id": i["id"], "target": good if len(seen) > 1 else good.replace(" ¶", "")} for i in items]
+        return {"choices": [{"message": {"content": json.dumps(rows)}}]}
+
+    monkeypatch.setattr(ai, "_post", post)
+    data = catalog(1)
+    data["entries"][0]["source"] = "A long\\nline.\\pThe end."
+    result = ai.suggest(data, GameProfile.from_dict(PROFILE), config(), flow_px=120)
+    assert seen[0][0]["source"] == "A long line. ¶ The end." and "previous_attempt_failed" in seen[1][0]
+    target = result.catalog["entries"][0]["target"]
+    assert "¶" not in target and target.endswith("\\pEnde.") and "\\n" in target
+
+
+def test_rows_may_echo_the_source_and_one_garbled_answer_is_asked_again(monkeypatch):
+    text = '[{"id": "a", "source": "x \\q y", "target": "Eins"}, {"id": "b", "target": "Zwei \\l drei"}]'
+    assert ai.parse_answer(text) == {"a": "Eins", "b": "Zwei \\l drei"}
+    answers = iter(["Sorry, what?", '[{"id": "e0", "target": "Gut"}]'])
+    monkeypatch.setattr(ai, "_post", lambda *a: {"choices": [{"message": {"content": next(answers)}}]})
+    assert ai.suggest(catalog(1), GameProfile.from_dict(PROFILE), config()).accepted == ["e0"]

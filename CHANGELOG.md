@@ -4,6 +4,7 @@
 
 ### AI drafts for whole games
 - `glyphwerk ai suggest --brief FILE` puts a note about the game (cast, tone, form of address) into every prompt.
+- `--flow PX` (and `glyphwerk.flow`) sends running text with `¶` for pages and sets the line breaks afterwards by measured width.
 - `retries` per API provider waits and asks again on 429 and 5xx, following `Retry-After`, instead of giving up on the provider.
 - A model answer with broken JSON (single backslashes before game codes, stray quotes, cut off at the end) is read row by row. Only unreadable rows are asked again.
 - A run stopped by its budget or quota now writes the drafts accepted so far. They used to be lost.
