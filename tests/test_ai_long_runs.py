@@ -52,6 +52,26 @@ def test_retries_wait_for_the_service(monkeypatch):
     assert result.accepted == ["e0"] and waits == [7, 10]
 
 
+@pytest.mark.parametrize("headers, body", [({"retry-after": "52613"}, b""), ({}, b'{"retryDelay": "52613s"}')])
+def test_used_up_daily_limit_hands_over_at_once(monkeypatch, headers, body):
+    asked = []
+
+    def urlopen(request, timeout):
+        sent = json.loads(request.data)
+        asked.append(sent["model"])
+        if sent["model"] == "m":
+            raise urllib.error.HTTPError("u", 429, "quota", headers, io.BytesIO(body))
+        return io.BytesIO(json.dumps(answer(sent)).encode())
+
+    monkeypatch.setattr(ai.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ai.time, "sleep", lambda s: pytest.fail("must not wait"))
+    chain = config(retries=5)
+    chain["providers"]["second"] = {**chain["providers"]["api"], "model": "m2"}
+    chain["roles"]["translate"] = ["api", "second"]
+    result = ai.suggest(catalog(6), GameProfile.from_dict(PROFILE), {**chain, "routing": {"failure_limit": 5}}, batch_size=2)
+    assert len(result.accepted) == 6 and asked == ["m", "m2", "m2", "m2"]
+
+
 def test_no_retry_on_client_errors(monkeypatch):
     def urlopen(request, timeout):
         raise urllib.error.HTTPError("u", 400, "bad", {}, None)

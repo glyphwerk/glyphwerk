@@ -101,6 +101,7 @@ def gguf_check(spec: dict) -> tuple[bool, str]:
 
 
 RETRY_STATUS = (429, 500, 502, 503, 504)
+MAX_WAIT = 120  # seconds; a service that asks for more is done for this run
 
 
 class BudgetExceeded(RuntimeError):
@@ -109,6 +110,10 @@ class BudgetExceeded(RuntimeError):
 
 class NoProviderAvailable(BudgetExceeded):
     """Every provider of the role is skipped (quota, own cap, repeated failures)."""
+
+
+class QuotaExhausted(RuntimeError):
+    """The service refuses for longer than a run should wait, such as a daily limit."""
 
 
 def role_chain(config: dict, role: str) -> list[str]:
@@ -276,6 +281,8 @@ class Router:
     def _reason(self, name: str) -> str | None:
         spec, usage = self.specs[name], self.usage[name]
         if self._streak[name] >= self.failure_limit:
+            if self.usage[name].get("exhausted"):
+                return self.usage[name]["last_error"]
             return f"{self._streak[name]} failures in a row"
         if spec.get("max_calls") is not None and usage["calls"] + self._busy[name] >= spec["max_calls"]:
             return f"own max_calls {spec['max_calls']} reached"
@@ -339,9 +346,11 @@ class Router:
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 with self._cond:
                     self._busy[name] -= 1
-                    self._streak[name] += 1
+                    self._streak[name] = self.failure_limit if isinstance(exc, QuotaExhausted) else self._streak[name] + 1
                     self.usage[name]["failures"] += 1
                     self.usage[name]["last_error"] = str(exc)[:200]
+                    if isinstance(exc, QuotaExhausted):
+                        self.usage[name]["exhausted"] = True
                     self._cond.notify_all()
                 tried.add(name)
                 continue
@@ -445,6 +454,19 @@ def call_provider(spec: dict, prompt: str, *, system: str, timeout: int = 300) -
     return data["choices"][0]["message"]["content"]
 
 
+def _asked_wait(exc: urllib.error.HTTPError) -> int | None:
+    """Seconds the service asks to wait: ``Retry-After`` header, else Google's ``retryDelay`` in the body."""
+    after = (exc.headers.get("retry-after") or "") if exc.headers else ""
+    if after.isdigit():
+        return int(after)
+    try:
+        body = exc.read().decode("utf-8", "replace")
+    except (OSError, AttributeError, KeyError, ValueError):
+        return None
+    delay = re.search(r'"retryDelay":\s*"(\d+)(?:\.\d+)?s"', body)
+    return int(delay.group(1)) if delay else None
+
+
 def _post(url: str, body: dict, headers: dict, timeout: int, retries: int = 0) -> dict:
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
     for attempt in range(retries + 1):
@@ -452,10 +474,12 @@ def _post(url: str, body: dict, headers: dict, timeout: int, retries: int = 0) -
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - URL from the user config
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            wait = _asked_wait(exc)
+            if exc.code == 429 and wait is not None and wait > MAX_WAIT:
+                raise QuotaExhausted(f"quota used up, free again in {wait // 60} min") from exc
             if exc.code not in RETRY_STATUS or attempt == retries:
                 raise
-            after = (exc.headers.get("retry-after") or "") if exc.headers else ""
-            time.sleep(min(int(after) if after.isdigit() else 5 * 2 ** attempt, 120))
+            time.sleep(min(5 * 2 ** attempt if wait is None else wait, MAX_WAIT))
     raise AssertionError("unreachable")
 
 
