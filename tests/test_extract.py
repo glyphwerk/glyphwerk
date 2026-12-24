@@ -327,3 +327,35 @@ def test_binary_noise_is_not_reported_as_too_long():
     result = extract.extract_rom(rom, max_bytes=64)
     assert result.rejected_invalid == 1
     assert result.rejected_too_long == 0
+
+
+def _show(rom: bytearray, site: int, target: int) -> None:
+    """loadpointer 0 <target>, callstd 2: the command pair behind a msgbox."""
+    rom[site : site + 2] = b"\x0F\x00"
+    _put_pointer(rom, site + 2, target)
+    rom[site + 6 : site + 8] = b"\x09\x02"
+
+
+def _sources(rom: bytearray) -> dict[str, str]:
+    return {entry["id"]: entry["source"] for entry in extract.extract_rom(rom).catalog["entries"]}
+
+
+def test_message_command_into_a_longer_string_is_its_own_entry():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _put_string(rom, 0x200, "Look at that! It is over there.")
+    second = 0x200 + len("Look at that! ")
+    _show(rom, 0x400, 0x200)
+    _show(rom, 0x420, second)
+    _show(rom, 0x440, second + 1)  # stale pointer, cuts into the word
+    assert _sources(rom) == {"str.200": "Look at that! It is over there.", f"str.{second:x}": "It is over there."}
+
+
+def test_script_in_front_of_its_message_is_no_text():
+    rom = bytearray(0x1000)
+    rom[0x1FF] = 0xFF
+    _show(rom, 0x200, 0x20A)
+    rom[0x208:0x20A] = b"\x02\x02"
+    _put_string(rom, 0x20A, "Something is on the television.")
+    _put_pointer(rom, 0x400, 0x200)  # the map calls the script, not the text
+    assert _sources(rom) == {"str.20a": "Something is on the television."}
