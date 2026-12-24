@@ -870,9 +870,15 @@ def _cmd_ai(args: argparse.Namespace) -> int:
             dry_run=args.dry_run, budget=budget,
             fonts=FontWidths.load(args.font_widths) if args.font_widths else None, parallel=args.parallel,
             style=review.StyleRules.load(args.style) if args.style else None,
+            brief=Path(args.brief).read_text(encoding="utf-8") if args.brief else None,
         )
     except ai.BudgetExceeded as exc:
-        print(json.dumps({"ok": False, "stopped": str(exc), "calls": budget.calls}), file=sys.stderr)
+        partial = getattr(exc, "partial", None)
+        saved = len(partial.accepted) if partial and not args.dry_run else 0
+        if saved:
+            _out(args.out).write_text(json.dumps(partial.catalog, ensure_ascii=False, indent=2) + "\n",
+                                      encoding="utf-8", newline="\n")
+        print(json.dumps({"ok": False, "stopped": str(exc), "calls": budget.calls, "saved": saved}), file=sys.stderr)
         return 3
     if not args.dry_run:
         _out(args.out).write_text(json.dumps(result.catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
@@ -1915,6 +1921,7 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--font-widths", help="suggest: glyph advances for the selected game's font")
     pa.add_argument("--parallel", type=int, default=1,
                     help="suggest: batches in flight at once, spread over the role's providers and their instances")
+    pa.add_argument("--brief", help="suggest: text file about the game (cast, tone, form of address) for the prompt")
     pa.add_argument("--style", help="suggest: team style rules JSON; in the prompt, and one redraft on style hints")
     pa.set_defaults(func=_cmd_ai)
 

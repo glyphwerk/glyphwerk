@@ -56,7 +56,9 @@ How a draft is accepted:
 
 With `--style style.json` the review team's style rules (sentence length, phrases to avoid, preferred words) go into the prompt, and a draft that still trips one is sent back once with the hints. Style never rejects a draft. See [AGENT_SKILLS.md](AGENT_SKILLS.md) for ready-made agent skills.
 
-Exit codes: 0 when every draft was accepted, 1 when some were rejected, 3 when the budget or quota stopped the run.
+With `--brief brief.txt` a short note about the game goes into every prompt: who the player is, who the main characters are, how they address each other, how the game sounds. A model that only sees twenty lines cannot know that.
+
+Exit codes: 0 when every draft was accepted, 1 when some were rejected, 3 when the budget or quota stopped the run. Drafts accepted before such a stop are still written to `--out`; run the command again on that file to continue.
 
 ## Several providers, accounts and instances
 
@@ -111,6 +113,7 @@ Local models need no API key, have no per-call fee and the text never leaves you
 
 - Local endpoints must be loopback addresses (`127.0.0.1`, `localhost`, `::1`). Set `"allow_remote": true` only if the text may go to another host, for example a GPU box in your own network.
 - Pin model files: download a GGUF only from its official source and put its published SHA-256 next to it (`"gguf"` or `"model_path"` plus `"sha256"`). `glyphwerk ai providers` reports a missing pin or a mismatch, and `llamacpp-python` refuses to load an unpinned or mismatching file.
+- Optional for API providers: `retries` (default 0) waits and asks again when the service answers 429 or 5xx, following its `Retry-After` header.
 - Optional per provider: `temperature` (default 0.2), `num_ctx`, `max_tokens`.
 - `glyphwerk ai providers` probes local servers (`/api/tags` for Ollama, `/health` for llama.cpp) without sending any catalog text and tells you when a model still has to be pulled.
 

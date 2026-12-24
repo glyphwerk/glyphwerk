@@ -44,9 +44,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
+import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -96,6 +99,9 @@ def gguf_check(spec: dict) -> tuple[bool, str]:
     return (have == want, "sha256 ok" if have == want else f"sha256 mismatch: {have[:12]}… != {want[:12]}…")
 
 
+RETRY_STATUS = (429, 500, 502, 503, 504)
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -138,7 +144,7 @@ def validate_config(config: dict) -> dict:
         for key in ("max_tokens", "num_ctx"):
             if key in spec and (not isinstance(spec[key], int) or isinstance(spec[key], bool) or spec[key] < 1):
                 raise ValueError(f"Provider {name}: {key} must be an integer >= 1")
-        for key, low in (("instances", 1), ("max_calls", 0)):
+        for key, low in (("instances", 1), ("max_calls", 0), ("retries", 0)):
             if key in spec and (not isinstance(spec[key], int) or isinstance(spec[key], bool) or spec[key] < low):
                 raise ValueError(f"Provider {name}: {key} must be an integer >= {low}")
         if "quota_account" in spec and not isinstance(spec["quota_account"], str):
@@ -424,30 +430,61 @@ def call_provider(spec: dict, prompt: str, *, system: str, timeout: int = 300) -
                 "messages": [{"role": "user", "content": prompt}]}
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
         url = spec.get("base_url", "https://api.anthropic.com").rstrip("/") + "/v1/messages"
-        data = _post(url, body, headers, timeout)
+        data = _post(url, body, headers, timeout, spec.get("retries", 0))
         return "".join(part.get("text", "") for part in data.get("content", []) if part.get("type") == "text")
     key = os.environ.get(spec.get("api_key_env", ""), "") if spec.get("api_key_env") else ""
     body = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
     headers = {"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})}
     data = _post(spec.get("base_url", "https://api.openai.com/v1").rstrip("/") + "/chat/completions", body, headers,
-                 timeout)
+                 timeout, spec.get("retries", 0))
     return data["choices"][0]["message"]["content"]
 
 
-def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
+def _post(url: str, body: dict, headers: dict, timeout: int, retries: int = 0) -> dict:
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - URL comes from the user config
-        return json.loads(response.read().decode("utf-8"))
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - URL from the user config
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRY_STATUS or attempt == retries:
+                raise
+            after = (exc.headers.get("retry-after") or "") if exc.headers else ""
+            time.sleep(min(int(after) if after.isdigit() else 5 * 2 ** attempt, 120))
+    raise AssertionError("unreachable")
 
 
 def parse_answer(text: str) -> dict[str, str]:
-    """Extract ``[{"id": ..., "target": ...}]`` from a model answer (code fences and prose are ignored)."""
+    """Extract ``[{"id": ..., "target": ...}]`` from a model answer (code fences and prose are ignored).
+
+    Game codes such as ``\\l`` and quotes inside a line make models write broken JSON. A broken list is read row
+    by row, so one bad row costs that row (it is asked again) and not the whole batch.
+    """
     start, end = text.find("["), text.rfind("]")
-    if start < 0 or end <= start:
+    if start < 0:
         raise ValueError("Answer contains no JSON list")
-    rows = json.loads(text[start:end + 1])
-    return {row["id"]: row["target"] for row in rows
+    try:
+        rows = json.loads(text[start:end + 1])
+    except ValueError:
+        rows = [row for match in _ROW.finditer(text, start) if (row := _read_row(match)) is not None]
+        if not rows:
+            raise ValueError("Answer contains no readable JSON row") from None
+    return {row["id"]: row["target"].replace("\r", "").replace("\n", "\\n") for row in rows
             if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("target"), str)}
+
+
+_ROW = re.compile(r'\{\s*"id"\s*:\s*"(?P<id>[^"\\]+)"\s*,\s*"target"\s*:\s*"(?P<target>.*?)"\s*\}(?=\s*(?:[,\]]|$))', re.S)
+
+
+def _read_row(match: re.Match) -> dict[str, str] | None:
+    """One row with stray quotes or single backslashes before game codes; ``None`` if it stays unreadable."""
+    body = re.sub(r'\\(\\|"|u[0-9a-fA-F]{4}|.)',
+                  lambda m: m[0] if m[1] in ("\\", '"') or len(m[1]) > 1 else "\\" + m[0], match["target"], flags=re.S)
+    body = re.sub(r'(\\.)|"', lambda m: m[1] or '\\"', body, flags=re.S)
+    try:
+        return {"id": match["id"], "target": json.loads(f'"{body}"', strict=False)}
+    except ValueError:
+        return None
 
 
 def style_prompt(style: StyleRules | None) -> str:
@@ -465,7 +502,8 @@ def style_prompt(style: StyleRules | None) -> str:
 
 
 def build_prompt(batch: list[dict], catalog: dict, profile: GameProfile, termbase: TermBase | None,
-                 feedback: dict[str, list[str]] | None = None, style: StyleRules | None = None) -> tuple[str, str]:
+                 feedback: dict[str, list[str]] | None = None, style: StyleRules | None = None,
+                 brief: str | None = None) -> tuple[str, str]:
     language = catalog.get("language", "the target language")
     system = (
         f"You translate video game text from {catalog.get('source_language', 'en')} into {language}. "
@@ -473,7 +511,8 @@ def build_prompt(batch: list[dict], catalog: dict, profile: GameProfile, termbas
         "\\n starts a new line, \\l scrolls, \\p starts a new page; you may move line breaks to fit the window. "
         "Write natural, idiomatic dialogue, not a literal gloss: short sentences, the way people talk. "
         "Use official terms where given."
-        + style_prompt(style) + " "
+        + style_prompt(style)
+        + (f" About this game: {brief.strip()} " if brief and brief.strip() else " ") +
         'Answer with a JSON list only: [{"id": "...", "target": "..."}].'
     )
     items = []
@@ -513,7 +552,8 @@ class SuggestResult:
 def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "translate",
             glossary: list[dict] | None = None, ids: list[str] | None = None, limit: int | None = None,
             batch_size: int = 20, dry_run: bool = False, budget: Budget | None = None,
-            fonts: FontWidths | None = None, parallel: int = 1, style: StyleRules | None = None) -> SuggestResult:
+            fonts: FontWidths | None = None, parallel: int = 1, style: StyleRules | None = None,
+            brief: str | None = None) -> SuggestResult:
     l10n.validate_catalog(catalog)
     validate_config(config)
     budget = budget or Budget()
@@ -526,7 +566,8 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
     todo = [e for e in merged["entries"] if (e["id"] in wanted if wanted else not e.get("target"))][:limit]
     batches = [todo[i:i + batch_size] for i in range(0, len(todo), batch_size)]
     if dry_run:
-        chars = sum(len("".join(build_prompt(b, merged, profile, termbase, style=style))) for b in batches)
+        chars = sum(len("".join(build_prompt(b, merged, profile, termbase, style=style, brief=brief)))
+                    for b in batches)
         return SuggestResult(merged, [], {}, 0, chars, len(batches), router.usage)
     accepted, rejected, provenance = set(), {}, {}
     lock = threading.Lock()
@@ -535,7 +576,7 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
         feedback: dict[str, list[str]] = {}
         pending = batch
         for attempt in range(2):
-            system, prompt = build_prompt(pending, merged, profile, termbase, feedback, style)
+            system, prompt = build_prompt(pending, merged, profile, termbase, feedback, style, brief)
             provider, answers = router.call(system, prompt)
             retry = []
             for entry in pending:
@@ -564,20 +605,33 @@ def suggest(catalog: dict, profile: GameProfile, config: dict, *, role: str = "t
         with lock:
             rejected.update({entry["id"]: feedback.get(entry["id"], []) for entry in pending})
 
-    if parallel <= 1:
-        for batch in batches:
-            run(batch)
-    else:
-        with ThreadPoolExecutor(max_workers=parallel) as pool:
-            futures = [pool.submit(run, batch) for batch in batches]
-            try:
-                for future in futures:
-                    future.result()
-            except BaseException:
-                for future in futures:
-                    future.cancel()
-                raise
     order = [e["id"] for e in todo]
+
+    def result() -> SuggestResult:
+        return _result(merged, order, accepted, rejected, budget, len(batches), router, provenance)
+
+    try:
+        if parallel <= 1:
+            for batch in batches:
+                run(batch)
+        else:
+            with ThreadPoolExecutor(max_workers=parallel) as pool:
+                futures = [pool.submit(run, batch) for batch in batches]
+                try:
+                    for future in futures:
+                        future.result()
+                except BaseException:
+                    for future in futures:
+                        future.cancel()
+                    raise
+    except BudgetExceeded as exc:
+        exc.partial = result()  # accepted drafts were paid for; the caller can still save them
+        raise
+    return result()
+
+
+def _result(merged: dict, order: list[str], accepted: set[str], rejected: dict[str, list[str]], budget: Budget,
+            planned: int, router: Router, provenance: dict[str, str]) -> SuggestResult:
     return SuggestResult(merged, [i for i in order if i in accepted], {i: rejected[i] for i in order if i in rejected},
-                         budget.calls, budget.prompt_chars, len(batches), router.usage,
+                         budget.calls, budget.prompt_chars, planned, router.usage,
                          {i: provenance[i] for i in order if i in provenance})

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### AI drafts for whole games
+- `glyphwerk ai suggest --brief FILE` puts a note about the game (cast, tone, form of address) into every prompt.
+- `retries` per API provider waits and asks again on 429 and 5xx, following `Retry-After`, instead of giving up on the provider.
+- A model answer with broken JSON (single backslashes before game codes, stray quotes, cut off at the end) is read row by row. Only unreadable rows are asked again.
+- A run stopped by its budget or quota now writes the drafts accepted so far. They used to be lost.
+
 ### Decomp: no silent gaps
 - `decomp extract` now reads `_()` and `COMPOUND_STRING()` calls with comments or `#if` branches between the literals (one entry per branch piece), ends an assembler text at its `$` even without a blank line, and lists calls it cannot read under `skipped` instead of dropping them (#242, #244). The top-level `test` folder is left out by default; `--include-tests` and `--exclude PATH` control that (#243).
 - `decomp apply` escapes a quote after an even number of backslashes and refuses a target that ends with a single backslash; both used to write invalid source (#241). It keeps the spacing and comments around a C text.
