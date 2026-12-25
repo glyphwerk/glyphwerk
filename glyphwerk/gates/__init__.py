@@ -1,5 +1,11 @@
 """Binary, textual, terminology, and repository-hygiene quality gates."""
 
+from glyphwerk.gates.code_pointers import (
+    CodePointerFinding,
+    CodePointerReport,
+    check_code_pointers,
+    restore_code_pointers,
+)
 from glyphwerk.gates.consistency import (
     ConsistencyFinding,
     ConsistencyReport,
@@ -16,6 +22,10 @@ from glyphwerk.gates.terminology import TermFinding, check_terminology
 from glyphwerk.gates.text_diff import TextFinding, check_text_entry
 
 __all__ = [
+    "CodePointerFinding",
+    "CodePointerReport",
+    "check_code_pointers",
+    "restore_code_pointers",
     "ConsistencyFinding",
     "ConsistencyReport",
     "ConsistencyVariant",
