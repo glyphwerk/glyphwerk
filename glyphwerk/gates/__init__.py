@@ -10,6 +10,7 @@ from glyphwerk.gates.consistency import (
 from glyphwerk.gates.gfx_pointers import GfxPointerFinding, check_gfx_pointers
 from glyphwerk.gates.real_width import RealWidthFinding, RealWidthReport, check_real_width
 from glyphwerk.gates.rom_header import check_rom_header_pointers
+from glyphwerk.gates.script_input import ScriptInputFinding, check_script_inputs
 from glyphwerk.gates.secret_scan import SecretFinding, scan_directory
 from glyphwerk.gates.strcpy_safety import StrcpyFinding, check_strcpy_safety
 from glyphwerk.gates.terminology import TermFinding, check_terminology
@@ -29,6 +30,8 @@ __all__ = [
     "StrcpyFinding",
     "check_strcpy_safety",
     "check_rom_header_pointers",
+    "ScriptInputFinding",
+    "check_script_inputs",
     "TextFinding",
     "check_text_entry",
     "TermFinding",
