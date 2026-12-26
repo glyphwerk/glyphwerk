@@ -4,13 +4,16 @@ Binary hacks keep their text in the ROM; decomp hacks keep it in source files an
 builds the ROM. This module turns that source text into a normal Glyphwerk catalog, so ``l10n check``,
 ``ai suggest``, PO/XLIFF exchange and the review workshop work unchanged, and writes approved targets back.
 
-Two source forms are read:
+Three source forms are read:
 
 - assembler text in ``*.inc`` / ``*.s``: a label line (``Text_Hello::``) followed by one or more
   ``.string "..."`` lines; the lines are joined, a trailing ``$`` (end of string) is kept as terminator;
 - C text: ``_("...")`` and ``COMPOUND_STRING("...")``, including adjacent literals ``_("a" "b")``. Comments between
   the literals are allowed. Text split by ``#if``/``#else``/``#endif`` becomes one entry per piece. A call that mixes
-  literals with another macro is not read; ``extract`` lists it under ``skipped`` so nobody misses it.
+  literals with another macro is not read; ``extract`` lists it under ``skipped`` so nobody misses it;
+- Poryscript (``*.pory``): ``.string`` lines inside ``raw`` blocks and ``format("...")``. The ``.inc`` that
+  Poryscript generates next to a ``.pory`` is left out, because the next build overwrites it. Any other quoted
+  text in a ``.pory`` is listed under ``skipped``.
 
 Text stays in the decomp notation (``\\n``, ``\\l``, ``\\p``, ``{PLAYER}``), which is also Glyphwerk's codec notation.
 Each entry carries ``origin`` (file, line, kind) so ``apply`` can find it again. ``apply`` is fail-closed: if the
@@ -28,12 +31,15 @@ from typing import NamedTuple
 
 ASM_SUFFIXES = (".inc", ".s")
 C_SUFFIXES = (".c", ".h")
+PORY_SUFFIX = ".pory"
 SKIP_DIRS = {".git", "build", "tools", "node_modules"}
 TEST_DIR = "test"  # unit-test fixtures at the top of pokeemerald-expansion, not game text
 
 _LABEL = re.compile(r"^([A-Za-z_]\w*)::?\s*(?:@.*)?$")
 _STRING_LINE = re.compile(r'^(\s*)\.string\s+"((?:[^"\\]|\\.)*)"\s*(?:@.*)?$')
 _C_CALL = re.compile(r"\b(_|COMPOUND_STRING)\(")
+_PORY_CALL = re.compile(r"\b(format)\(")
+_PORY_TEXT = re.compile(r'"(?:[^"\\\n]|\\.)*[A-Za-z](?:[^"\\\n]|\\.)*"')
 _C_TOKEN = re.compile(r"""
     (?P<space>\s+)
   | "(?P<text>(?:[^"\\\n]|\\.)*)"
@@ -62,7 +68,9 @@ def _source_files(root: Path, exclude: Iterable[str] = ()):
             continue
         if any(parts[:len(item)] == item for item in excluded):
             continue
-        if path.suffix in ASM_SUFFIXES or path.suffix in C_SUFFIXES:
+        if path.suffix == ".inc" and path.with_suffix(PORY_SUFFIX).is_file():
+            continue
+        if path.suffix in ASM_SUFFIXES or path.suffix in C_SUFFIXES or path.suffix == PORY_SUFFIX:
             yield path
 
 
@@ -138,10 +146,10 @@ class _Call(NamedTuple):
     readable: bool  # False: literals are mixed with something else, for example another macro
 
 
-def _c_calls(content: str) -> Iterator[_Call]:
+def _c_calls(content: str, macros: re.Pattern[str] = _C_CALL) -> Iterator[_Call]:
     """Every ``_( )`` / ``COMPOUND_STRING( )`` call that contains at least one string literal."""
     position = 0
-    while found := _C_CALL.search(content, position):
+    while found := macros.search(content, position):
         pieces: list[_Piece] = []
         depth, at, split, readable, joined = 1, found.end(), False, True, False
         branches: list[int] = []  # depth at each open #if; every branch may close the call itself
@@ -217,6 +225,7 @@ def extract(root: str | Path, *, language: str = "de", source_language: str = "e
     for path in _source_files(root, [*exclude, *([] if include_tests else [TEST_DIR])]):
         rel = _rel(path, root)
         found = (_asm_entries(path, rel, seen) if path.suffix in ASM_SUFFIXES
+                 else _pory_entries(path, rel, seen, skipped) if path.suffix == PORY_SUFFIX
                  else _c_entries(path, rel, seen, skipped))
         for entry in found:
             if not entry["source"]:
@@ -269,9 +278,34 @@ def _apply_asm(lines: list[str], entry: dict, target: str) -> bool:
     return True
 
 
+def _pory_entries(path: Path, rel: str, seen: set[str], skipped: list[dict]) -> list[dict]:
+    entries = _asm_entries(path, rel, seen)
+    content = path.read_text(encoding="utf-8", errors="strict")
+    covered: list[tuple[int, int]] = []
+    for call in _c_calls(content, _PORY_CALL):
+        if not call.readable or call.split:
+            continue
+        piece, line = call.pieces[0], _line_of(content, call.start)
+        covered.append((piece.start, piece.end))
+        entries.append({"id": _unique(f"{rel}:L{line}", seen), "source": piece.text, "target": "",
+                        "placement": "relocate", "origin": {"file": rel, "line": line, "kind": "c"}})
+    offset = 0
+    for number, line in enumerate(content.splitlines(keepends=True), 1):
+        if not _STRING_LINE.match(line.rstrip("\r\n")):
+            code = re.split(r"//|#|@", line, maxsplit=1)[0]
+            for found in _PORY_TEXT.finditer(code):
+                at = offset + found.start()
+                if not any(start <= at < end for start, end in covered):
+                    skipped.append({"file": rel, "line": number, "reason": "Poryscript text outside a plain format() call"})
+                    break  # one note per line
+        offset += len(line)
+    return entries
+
+
 def _apply_c(content: str, entry: dict, target: str) -> str | None:
     want, number = entry["origin"]["line"], entry["origin"].get("piece")
-    for call in _c_calls(content):
+    macros = _PORY_CALL if entry["origin"]["file"].endswith(PORY_SUFFIX) else _C_CALL
+    for call in _c_calls(content, macros):
         if not call.readable or call.split != (number is not None):
             continue
         if number is None:
