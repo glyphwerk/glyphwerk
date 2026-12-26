@@ -116,9 +116,15 @@ def live_pointer_target_guards(
     pool: list[list[int]],
     *,
     chain_min: int = 3,
+    max_depth: int = 0x10000,
     rom_base: int = ROM_BASE,
 ) -> list[tuple[int, int]]:
-    """Protect free-byte runs that are live targets of aligned pointer tables."""
+    """Protect free-byte runs that are live targets of aligned pointer tables.
+
+    A real asset made of fill bytes starts at or near the start of its run. A target more than ``max_depth`` bytes
+    into a run has that many fill bytes in front of it, so nothing is stored there: such words are map tiles that
+    look like pointers (``C9 09``). Without this limit one of them locked the rest of a multi-megabyte pool.
+    """
     if not pool:
         return []
     starts = [s for s, _ in pool]
@@ -131,7 +137,7 @@ def live_pointer_target_guards(
         if (t & 3) != 0:
             continue
         k = bisect.bisect_right(starts, t + 2) - 1
-        if k < 0 or not (pool[k][0] - 2 <= t < pool[k][1]):
+        if k < 0 or not (pool[k][0] - 2 <= t < min(pool[k][1], pool[k][0] + max_depth)):
             continue
         # Count contiguous aligned pointer chain around q
         lo = hi = q

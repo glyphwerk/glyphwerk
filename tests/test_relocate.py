@@ -49,3 +49,17 @@ def test_inplace_guard_rejects_mismatched_original(synthetic_rom):
     new_b, _ = encode("SINEL", terminate=True)
     with pytest.raises(ValueError, match="EN guard mismatch"):
         write_inplace(rom, synthetic_rom.table_base, new_b, slot_bytes=12, expected_old=bad_old)
+
+
+def _rom_with_table(target: int) -> bytes:
+    """1 MB ROM: data up to 0x40000, then free space; one table of four equal pointers to ``target``."""
+    rom = bytearray(b"\x01" * 0x40000 + b"\xff" * 0xC0000)
+    rom[0x1000:0x1010] = (0x08000000 + target).to_bytes(4, "little") * 4
+    return bytes(rom)
+
+
+def test_pointer_table_guards_only_the_start_of_a_free_run():
+    near = PoolAllocator(_rom_with_table(0x40100))
+    assert near.free_bytes < 0x100  # a table really points at this fill-byte asset
+    deep = PoolAllocator(_rom_with_table(0xB0000))  # map tiles that look like a table: 448 KB of 0xFF lie before it
+    assert deep.free_bytes == 0xC0000 - 2
