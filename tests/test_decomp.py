@@ -251,3 +251,46 @@ def test_test_folder_and_excludes(tree, tmp_path_factory, capsys):
     out = tmp_path_factory.mktemp("out") / "catalog.json"
     assert main(["decomp", "extract", str(tree), "--out", str(out), "--exclude", "src/test"]) == 0
     assert "src/mix.c:1" in capsys.readouterr().err
+
+
+PORY = """raw `
+MapDemo_Text_Sign: @ 8123456
+\t.string "A sign.\\n"
+\t.string "Read me.$"
+`
+
+script MapDemo_EventScript_Leader {
+\tmsgbox(format("Come back tomorrow, {PLAYER}."), MSGBOX_NPC)
+\tmsgbox("Plain text")
+}
+"""
+
+
+def _pory_tree(root):
+    folder = root / "data" / "maps" / "Demo"
+    folder.mkdir(parents=True)
+    (folder / "scripts.pory").write_text(PORY, encoding="utf-8", newline="\n")
+    (folder / "scripts.inc").write_text('MapDemo_Text_Sign:\n\t.string "generated$"\n', encoding="utf-8")
+    return folder
+
+
+def test_poryscript_is_read_and_its_generated_inc_is_not(tmp_path):
+    _pory_tree(tmp_path)
+    catalog = decomp.extract(tmp_path)
+    assert [(e["id"], e["source"]) for e in catalog["entries"]] == [
+        ("data/maps/Demo/scripts.pory:MapDemo_Text_Sign", "A sign.\\nRead me."),
+        ("data/maps/Demo/scripts.pory:L8", "Come back tomorrow, {PLAYER}."),
+    ]
+    assert [(s["line"], s["reason"]) for s in catalog["skipped"]] == [(9, "Poryscript text outside a plain format() call")]
+
+
+def test_poryscript_targets_are_written_back(tmp_path):
+    folder = _pory_tree(tmp_path)
+    catalog = decomp.extract(tmp_path)
+    catalog["entries"][0]["target"] = "Ein Schild.\\nLies mich."
+    catalog["entries"][1]["target"] = "Komm morgen wieder, {PLAYER}."
+    report = decomp.apply(tmp_path, catalog)
+    assert report["ok"] and len(report["written"]) == 2
+    assert (folder / "scripts.pory").read_text(encoding="utf-8") == (
+        PORY.replace("A sign.", "Ein Schild.").replace("Read me.", "Lies mich.").replace("Come back tomorrow", "Komm morgen wieder"))
+    assert "generated" in (folder / "scripts.inc").read_text(encoding="utf-8")

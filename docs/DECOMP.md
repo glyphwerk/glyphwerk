@@ -8,6 +8,7 @@ Many newer Gen-3 hacks are built from a decompilation (pokeemerald, pokefirered 
 |---|---|---|
 | `*.inc`, `*.s` | a label line, then one or more `.string "..."` lines | `path:Label` |
 | `*.c`, `*.h` | `_("...")` or `COMPOUND_STRING("...")`, also `_("a" "b")` | `path:VariableName`, else `path:L<line>` |
+| `*.pory` | `.string` lines in `raw` blocks, and `format("...")` | `path:Label`, else `path:L<line>` |
 | `*.c`, `*.h` | the same with `#if` / `#else` / `#endif` between the literals | one entry per piece: `path:VariableName:piece1`, `:piece2` |
 
 Folders `build`, `tools`, `.git` and `node_modules` are skipped, and so is the top-level `test` folder (unit-test fixtures; `--include-tests` reads it). `--exclude PATH` leaves out more folders or files. A trailing `$` (end of string) is stored as terminator and not shown to translators. Text keeps the decomp notation, which is also Glyphwerk's codec notation: `\n` new line, `\l` scroll, `\p` new page, `{PLAYER}` and other placeholders.
@@ -32,6 +33,10 @@ make                                                                  # the hack
 - **No real line breaks** in a target: use `\n`, `\l`, `\p`. A target with a raw line break is refused.
 - **Width and lines** are checked by `l10n check` with the profile's font, exactly as for binary hacks. Decomp entries carry `"placement": "relocate"`: the build system places text, so there is no in-place byte budget.
 - Game text stays in your checkout. Never commit the extracted catalog to a public repository unless the hack's authors allow it.
+
+## Poryscript
+
+Projects with [Poryscript](https://github.com/huderlem/poryscript) keep map scripts in `scripts.pory`; `make` generates `scripts.inc` from it. Glyphwerk reads and writes the `.pory` and leaves the generated `.inc` alone. `format("...")` wraps the text itself, so write its target without `\n`. Quoted text that is in neither form is printed and listed under `skipped`.
 
 ## Measured on pokeemerald
 

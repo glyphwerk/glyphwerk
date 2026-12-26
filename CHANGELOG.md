@@ -14,6 +14,7 @@
 - A run stopped by its budget or quota now writes the drafts accepted so far. They used to be lost.
 
 ### Decomp: no silent gaps
+- `decomp extract` and `decomp apply` read Poryscript (`*.pory`): `.string` lines in `raw` blocks and `format("...")`. The generated `.inc` next to a `.pory` is left alone. In one Emerald hack this found 5,331 texts, almost the whole story, that were missed without a word.
 - `decomp extract` now reads `_()` and `COMPOUND_STRING()` calls with comments or `#if` branches between the literals (one entry per branch piece), ends an assembler text at its `$` even without a blank line, and lists calls it cannot read under `skipped` instead of dropping them (#242, #244). The top-level `test` folder is left out by default; `--include-tests` and `--exclude PATH` control that (#243).
 - `decomp apply` escapes a quote after an even number of backslashes and refuses a target that ends with a single backslash; both used to write invalid source (#241). It keeps the spacing and comments around a C text.
 
