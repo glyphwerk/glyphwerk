@@ -71,7 +71,7 @@ def _make_rom() -> bytes:
     obj[8] = 3
     obj[9] = 7
     obj[12] = 1
-    obj[13] = 3
+    obj[14] = 3
     struct.pack_into("<I", obj, 16, 0x08005020)
     struct.pack_into("<H", obj, 20, 0x0123)
     rom[_off(OBJECTS):_off(OBJECTS) + 24] = obj

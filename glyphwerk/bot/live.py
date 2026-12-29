@@ -456,7 +456,7 @@ def read_live_map(
     if not rom:
         raise DumpError("ROM dump is empty")
     header_addr, buf = find_header(dump)
-    off = header_addr - (EWRAM_BASE if header_addr >= EWRAM_BASE else IWRAM_BASE)
+    off = header_addr - (IWRAM_BASE if header_addr >= IWRAM_BASE else EWRAM_BASE)
     layout, events, _scripts, connections = struct.unpack_from("<4I", buf, off)
 
     layout_off = _rom_offset(layout, len(rom))
@@ -523,9 +523,13 @@ def read_live_map(
                 x, y, elevation, warp_id, map_num, map_group = struct.unpack_from(
                     "<hhBBBB", rom, warp_off + i * 8
                 )
-                metatile, behavior, issue = _tile_behavior(
-                    rom, block_at(x, y), primary, secondary, behavior_offset
-                )
+                metatile = behavior = None
+                if 0 <= x < width and 0 <= y < height:
+                    metatile, behavior, issue = _tile_behavior(
+                        rom, block_at(x, y), primary, secondary, behavior_offset
+                    )
+                else:
+                    issue = f"outside the {width}x{height} map"
                 if issue:
                     live.issues.append(f"warp {i} at ({x},{y}): {issue}")
                 live.warps.append(
@@ -542,8 +546,7 @@ def read_live_map(
                 x, y = struct.unpack_from("<hh", rom, base + 4)
                 elevation = rom[base + 8]
                 movement = rom[base + 9]
-                trainer_type = rom[base + 12]
-                trainer_sight = rom[base + 13]
+                trainer_type, trainer_sight = struct.unpack_from("<HH", rom, base + 12)
                 script = struct.unpack_from("<I", rom, base + 16)[0]
                 flag = struct.unpack_from("<H", rom, base + 20)[0]
                 live.objects.append(
