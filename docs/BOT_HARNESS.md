@@ -138,6 +138,21 @@ a cold-boot state where the game had not yet advanced its story, standing on a
 warp tile did not transition, which is why the graph is described as a
 candidate route rather than a promise.
 
+### Adding a transition to the test world
+
+`tests/test_bot_router_world.py` pins the router down with an invented world of five
+small maps, no game data. The table `TEN_TRANSITIONS` lists each step of one route
+as start, kind, direction and target. To add a transition:
+
+1. Draw the map in `MAPS` (`.` is walkable, `#` is a wall) and give it an unused
+   bank and map number.
+2. Add the link: a door in `WARPS`, a map edge in `CONNECTIONS`, or a `ScriptWarp`
+   with `proven=True`.
+3. Add the row to `TEN_TRANSITIONS`, keep the route unique, and correct the count
+   in the test.
+4. Add a wrong neighbour as well: an unproven script warp or a target map that does
+   not exist has to end up in `rejected_script_warps`, not in the route.
+
 ## Live map: read the running game instead of a project
 
 A Porymap project does not exist while the hack is being played. `bot live`
