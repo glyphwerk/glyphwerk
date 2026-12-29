@@ -101,3 +101,41 @@ def test_changes_outside_code_region_are_ignored():
 
     assert check_code_pointers(base, patched, code_end=0x80).ok
     assert not check_code_pointers(base, patched, code_end=0x100).ok
+
+
+def _aligned_change(offset=0x40):
+    base = bytearray(0x100)
+    struct.pack_into("<I", base, offset, 0x08C08D98)
+    patched = bytearray(base)
+    struct.pack_into("<I", patched, offset, 0x0906FEDF)
+    return base, patched
+
+
+def test_aligned_word_without_a_load_is_reported_and_restorable():
+    base, patched = _aligned_change()
+    assert check_code_pointers(base, patched).ok
+    report = check_code_pointers(base, patched, require_literal_load=True)
+    assert [f.offset for f in report.findings] == [0x40]
+    assert report.aligned_pointers_changed == 0
+    assert restore_code_pointers(base, patched, report.findings) == bytes(base)
+
+
+def test_aligned_word_read_by_thumb_or_arm_load_is_a_pointer():
+    base, patched = _aligned_change()
+    for rom in (base, patched):
+        struct.pack_into("<H", rom, 0x32, 0x4903)  # ldr r1, [pc, #12]
+    report = check_code_pointers(base, patched, require_literal_load=True)
+    assert report.ok and report.aligned_pointers_changed == 1
+
+    for load, at in ((0xE59F1008, 0x30), (0xE51F1018, 0x50)):  # forwards, backwards
+        base, patched = _aligned_change()
+        for rom in (base, patched):
+            struct.pack_into("<I", rom, at, load)
+        assert check_code_pointers(base, patched, require_literal_load=True).ok
+
+
+def test_known_aligned_table_can_be_allowed():
+    base, patched = _aligned_change()
+    allowed = {0x40: bytes(patched[0x40:0x44])}
+    report = check_code_pointers(base, patched, require_literal_load=True, allowed_patches=allowed)
+    assert report.ok and report.allowed_patches_skipped == 1
