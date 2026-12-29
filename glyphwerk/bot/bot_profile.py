@@ -42,6 +42,11 @@ def _parse_pos_int(value: Any, name: str, *, minimum: int = 1, maximum: int = 0x
     return value
 
 
+def _keep_addr(spec: Any, field_name: str, name: str, *, allow_none: bool = False) -> None:
+    """Check an address of a frozen spec and store it as a number; hex strings are accepted."""
+    object.__setattr__(spec, field_name, _parse_addr(getattr(spec, field_name), name, allow_none=allow_none))
+
+
 @dataclass(frozen=True)
 class StoryVarSpec:
     """One named progression variable or flag counter tracked by the bot."""
@@ -62,6 +67,8 @@ class StoryVarSpec:
             raise ValueError(f"width_bytes must be 1, 2 or 4, got {self.width_bytes}")
         if self.ram_addr is None and self.saveblock_offset is None:
             raise ValueError(f"StoryVarSpec {self.name!r} needs ram_addr or saveblock_offset")
+        _keep_addr(self, "ram_addr", f"{self.name}.ram_addr", allow_none=True)
+        _keep_addr(self, "saveblock_offset", f"{self.name}.saveblock_offset", allow_none=True)
 
 
 @dataclass(frozen=True)
@@ -91,8 +98,8 @@ class QuestLogSpec:
     targets: tuple[QuestTargetSpec, ...] = ()
 
     def __post_init__(self) -> None:
-        _parse_addr(self.active_quest_addr, "quest_log.active_quest_addr", allow_none=True)
-        _parse_addr(self.quest_flags_addr, "quest_log.quest_flags_addr", allow_none=True)
+        _keep_addr(self, "active_quest_addr", "quest_log.active_quest_addr", allow_none=True)
+        _keep_addr(self, "quest_flags_addr", "quest_log.quest_flags_addr", allow_none=True)
         if isinstance(self.quest_count, bool) or self.quest_count < 0:
             raise ValueError(f"quest_log.quest_count must be >= 0, got {self.quest_count!r}")
         for key in self.menu_sequence:
@@ -116,8 +123,8 @@ class PartyLayoutSpec:
     max_slots: int = 6
 
     def __post_init__(self) -> None:
-        _parse_addr(self.party_addr, "party.party_addr")
-        _parse_addr(self.party_count_addr, "party.party_count_addr")
+        _keep_addr(self, "party_addr", "party.party_addr")
+        _keep_addr(self, "party_count_addr", "party.party_count_addr")
         _parse_pos_int(self.slot_bytes, "party.slot_bytes", minimum=32, maximum=512)
         _parse_pos_int(self.max_slots, "party.max_slots", minimum=1, maximum=6)
 
@@ -135,9 +142,9 @@ class BattleMenuSpec:
     supports_double_battles: bool = True
 
     def __post_init__(self) -> None:
-        _parse_addr(self.battle_flags_addr, "battle.battle_flags_addr")
-        _parse_addr(self.action_cursor_addr, "battle.action_cursor_addr")
-        _parse_addr(self.move_cursor_addr, "battle.move_cursor_addr")
+        _keep_addr(self, "battle_flags_addr", "battle.battle_flags_addr")
+        _keep_addr(self, "action_cursor_addr", "battle.action_cursor_addr")
+        _keep_addr(self, "move_cursor_addr", "battle.move_cursor_addr")
         if self.grid_cols != 2 or self.grid_rows != 2:
             raise ValueError("Only 2x2 Gen-3 battle menus are supported currently")
         if not 0 <= self.fight_slot <= 3:
@@ -180,9 +187,9 @@ class TextLoggerSpec:
     battle_string_buf_addr: int | None = None
 
     def __post_init__(self) -> None:
-        _parse_addr(self.string_var4_addr, "text_logger.string_var4_addr")
-        _parse_addr(self.add_text_printer_addr, "text_logger.add_text_printer_addr", allow_none=True)
-        _parse_addr(self.battle_string_buf_addr, "text_logger.battle_string_buf_addr", allow_none=True)
+        _keep_addr(self, "string_var4_addr", "text_logger.string_var4_addr")
+        _keep_addr(self, "add_text_printer_addr", "text_logger.add_text_printer_addr", allow_none=True)
+        _keep_addr(self, "battle_string_buf_addr", "text_logger.battle_string_buf_addr", allow_none=True)
 
 
 @dataclass(frozen=True)
@@ -207,6 +214,7 @@ class BotProfile:
         if self.engine not in _VALID_ENGINES:
             raise ValueError(f"Unknown engine {self.engine!r}; expected one of {sorted(_VALID_ENGINES)}")
         _parse_pos_int(self.loop_block_threshold, "loop_block_threshold", minimum=1, maximum=100)
+        object.__setattr__(self, "wram", {key: _parse_addr(value, f"wram.{key}") for key, value in self.wram.items()})
         names = [sv.name for sv in self.story_vars]
         if len(names) != len(set(names)):
             raise ValueError("Duplicate story_vars names in BotProfile")

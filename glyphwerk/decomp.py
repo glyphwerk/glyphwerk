@@ -25,6 +25,7 @@ No game text ships with Glyphwerk; this works on the user's own checkout.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -50,7 +51,8 @@ _C_TOKEN = re.compile(r"""
   | (?P<other>[A-Za-z_]\w*|.)
 """, re.S | re.X)
 _C_NAME = re.compile(r"(\w+)\s*\[\s*\w*\s*\]\s*=\s*$")
-_BREAK = re.compile(r"(\\[nlp])")
+_BREAK = re.compile(r"(\\p(?!k\\mn)|\\[nl])")  # ``\\pk\\mn`` is the PKMN ligature, not a page
+_C_QUIET = re.compile(r"""'(?:[^'\\\n]|\\.)'|"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*.*?\*/""", re.S)
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_.:/-]")
 
 
@@ -149,7 +151,13 @@ class _Call(NamedTuple):
 def _c_calls(content: str, macros: re.Pattern[str] = _C_CALL) -> Iterator[_Call]:
     """Every ``_( )`` / ``COMPOUND_STRING( )`` call that contains at least one string literal."""
     position = 0
+    quiet = [match.span() for match in _C_QUIET.finditer(content)]  # comments and literals hold no calls
+    begins = [begin for begin, _ in quiet]
     while found := macros.search(content, position):
+        inside = bisect_right(begins, found.start()) - 1
+        if inside >= 0 and found.start() < quiet[inside][1]:
+            position = quiet[inside][1]
+            continue
         pieces: list[_Piece] = []
         depth, at, split, readable, joined = 1, found.end(), False, True, False
         branches: list[int] = []  # depth at each open #if; every branch may close the call itself

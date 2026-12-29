@@ -56,7 +56,8 @@ def validate_pack(pack: dict, name: str = "pack") -> None:
                 re.compile(pattern)
         if rule.get("enforce") == "block" and not when.get("command"):
             raise ValueError(f"{name}:{rid}: a block rule needs when.command")
-        if rule.get("enforce") == "check" and not rule.get("check"):
+        check = rule.get("check", {})
+        if rule.get("enforce") == "check" and not (check.get("forbid") or check.get("require")):
             raise ValueError(f"{name}:{rid}: a check rule needs check.forbid or check.require")
 
 
@@ -80,7 +81,7 @@ def matches(rule: dict, *, action: str | None = None, text: str | None = None,
         if any(word.casefold() in low for word in when.get("keywords", [])):
             return True
     if command and when.get("command") and (not when.get("tools") or tool in when["tools"]):
-        return re.search(when["command"], command) is not None
+        return re.search(when["command"], command, re.MULTILINE) is not None  # a script has several commands
     return False
 
 
