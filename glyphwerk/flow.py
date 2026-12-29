@@ -52,7 +52,7 @@ def from_flow(text: str, fonts: FontWidths, max_px: int) -> str:
 
 def is_screen(text: str) -> bool:
     """True for one page in a window that does not scroll: descriptions, Pokédex entries, info pages."""
-    if "\\l" in text or "\\p" in text or text.count("\\n") < 2:
+    if "\\l" in text or _PAGE_BREAK.search(text) or text.count("\\n") < 2:
         return False
     return not re.search(r"  |^ |\\n $|\\n [^\\]", text)
 

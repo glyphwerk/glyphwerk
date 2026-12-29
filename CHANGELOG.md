@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixes from a review of the whole core
+- `decomp`: `_()` inside a comment or a string literal is no longer read as game text, so `apply` cannot rewrite a comment. `\pk\mn` is never split across two `.string` lines.
+- `gates.pool_targets`: text that starts in a free byte but runs into live data is reported.
+- `workflow`: a block rule with `^` also catches the command on a later line of a script. A check rule without `forbid` or `require` is refused.
+- `flow`: an info page with the `\pk\mn` ligature counts as one page again.
+- `bot`: profiles reject addresses outside 32 bits everywhere and store hex strings as numbers.
 - `ai`: an address such as `127.0.0.1.example.com` no longer counts as a local service. Text meant for a local model could have left the computer.
 - `ai`: a provider that answers without choices or content now counts as failed and the next one takes over. The run used to stop.
 - `atlas`: a read-only atlas opens with `#`, `?` or `%` in its path. An import with an invalid value reports an error instead of dropping the row. `atlas check` also lists reviewed lines without any context.

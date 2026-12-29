@@ -51,6 +51,16 @@ def changed_pointer_sites(
     return sites
 
 
+def _overwrites(base_rom: bytes | bytearray, patched_rom: bytes | bytearray, target: int) -> bool:
+    """True if the data written at ``target`` runs past the free bytes into live data."""
+    for before, after in zip(memoryview(base_rom)[target:], memoryview(patched_rom)[target:], strict=False):
+        if before == after:
+            return False
+        if before != FREE_BYTE:
+            return True
+    return False
+
+
 def check_pool_targets(
     base_rom: bytes | bytearray,
     patched_rom: bytes | bytearray,
@@ -81,7 +91,7 @@ def check_pool_targets(
         target = word - rom_base
         if not any(start <= target < end for start, end in pool_list):
             reason = "outside_pool"
-        elif base_rom[target] != FREE_BYTE:
+        elif base_rom[target] != FREE_BYTE or _overwrites(base_rom, patched_rom, target):
             reason = "not_free"
         else:
             continue
