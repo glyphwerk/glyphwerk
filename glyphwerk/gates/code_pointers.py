@@ -4,6 +4,12 @@ In ARM/Thumb ROMs (such as GBA), genuine pointers in code and literal-pool
 sections are 4-byte aligned. When a relocation pass mistakes instruction bytes
 for an unaligned ROM pointer and rewrites them, the resulting instruction is
 corrupted and crashes at runtime.
+
+Instruction bytes and number tables can look like a pointer on an aligned
+address too. A real literal is always read by a PC-relative load, so
+``require_literal_load=True`` also reports changed aligned words that no load
+reads. Use it for the pure code region. Pointer tables inside that region have
+no load either: check those findings by hand and pass them as allowed patches.
 """
 from __future__ import annotations
 
@@ -39,6 +45,21 @@ def _is_pointer(rom: bytes | bytearray, offset: int, rom_base: int, rom_limit: i
         return False
     word = struct.unpack_from("<I", rom, offset)[0]
     return rom_base <= word < rom_limit
+
+
+def _is_literal(rom: bytes | bytearray, offset: int) -> bool:
+    """True when a Thumb or ARM PC-relative load reads the aligned word at offset."""
+    for i in range(max(0, offset - 1024), min(offset, len(rom) - 1), 2):
+        op = rom[i] | rom[i + 1] << 8
+        if op & 0xF800 == 0x4800 and ((i + 4) & ~3) + 4 * (op & 0xFF) == offset:
+            return True
+    for i in range(max(0, offset - 8 - 4095) & ~3, min(offset + 4088, len(rom) - 3), 4):
+        op = struct.unpack_from("<I", rom, i)[0]
+        if op >> 28 != 0xF and op & 0x0F7F0000 == 0x051F0000:
+            distance = op & 0xFFF
+            if i + 8 + (distance if op & 0x00800000 else -distance) == offset:
+                return True
+    return False
 
 
 def _is_allowed_word(
@@ -77,6 +98,7 @@ def check_code_pointers(
     rom_base: int = ROM_BASE,
     rom_limit: int = DEFAULT_ROM_LIMIT,
     allowed_patches: Mapping[int, bytes] | None = None,
+    require_literal_load: bool = False,
 ) -> CodePointerReport:
     """Scan [code_start, code_end) for rewritten unaligned pointer-like words.
 
@@ -89,6 +111,8 @@ def check_code_pointers(
         rom_limit: Exclusive end of mapped ROM address space (default 0x0A000000).
         allowed_patches: Optional mapping ``{offset: expected_patched_bytes}``
             for intentional code edits (e.g. unit formatting patches).
+        require_literal_load: Also report changed aligned pointer-like words
+            that no PC-relative load reads in either ROM.
     """
     common_len = min(len(base_rom), len(patched_rom))
     start = max(0, code_start) & ~3
@@ -108,7 +132,22 @@ def check_code_pointers(
         base_word = struct.unpack_from("<I", base_rom, i)[0]
         patched_word = struct.unpack_from("<I", patched_rom, i)[0]
         if rom_base <= base_word < rom_limit and rom_base <= patched_word < rom_limit:
-            aligned_changed += 1
+            if (
+                not require_literal_load
+                or _is_literal(base_rom, i)
+                or _is_literal(patched_rom, i)
+            ):
+                aligned_changed += 1
+            elif _is_allowed_word(base_rom, patched_rom, i, allow):
+                skipped += 1
+            else:
+                findings.append(
+                    CodePointerFinding(
+                        offset=i,
+                        base_bytes=bytes(base_rom[i : i + 4]),
+                        patched_bytes=bytes(patched_rom[i : i + 4]),
+                    )
+                )
             continue
 
         unaligned = [
@@ -150,7 +189,7 @@ def restore_code_pointers(
     patched_rom: bytes | bytearray,
     findings: Iterable[CodePointerFinding],
 ) -> bytes:
-    """Return a copy of patched_rom with flagged unaligned words restored from base_rom."""
+    """Return a copy of patched_rom with flagged words restored from base_rom."""
     out = bytearray(patched_rom)
     for finding in findings:
         off = finding.offset

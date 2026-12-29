@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixes from a review of the whole core
+- `gates.check_code_pointers` takes `require_literal_load=True`: it also reports machine code on an aligned address that was rewritten as a text pointer. In one hack, such a word froze a battle.
 - `decomp`: `_()` inside a comment or a string literal is no longer read as game text, so `apply` cannot rewrite a comment. `\pk\mn` is never split across two `.string` lines.
 - `gates.pool_targets`: text that starts in a free byte but runs into live data is reported.
 - `workflow`: a block rule with `^` also catches the command on a later line of a script. A check rule without `forbid` or `require` is refused.
