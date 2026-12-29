@@ -258,7 +258,7 @@ class TestBotLaneD(unittest.TestCase):
             assert dec_quest.action is not None
             self.assertEqual(dec_quest.action.action_id, "npc_quest7")
 
-            self.assertEqual(probe_direction(0, 2), "up")
+            self.assertEqual(probe_direction(0, 2), "right")
             self.assertEqual(probe_direction(0, 3), "up")
             self.assertEqual(probe_direction(0, 0), "down")
 

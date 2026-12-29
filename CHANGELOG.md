@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixes from a review of the whole core
+- `ai`: an address such as `127.0.0.1.example.com` no longer counts as a local service. Text meant for a local model could have left the computer.
+- `ai`: a provider that answers without choices or content now counts as failed and the next one takes over. The run used to stop.
+- `atlas`: a read-only atlas opens with `#`, `?` or `%` in its path. An import with an invalid value reports an error instead of dropping the row. `atlas check` also lists reviewed lines without any context.
+- `bot live`: trainer sight is read from the right field, a map header in IWRAM works, and a warp outside the map is reported.
+- `bot`: the route planner no longer walks through a person standing on a door, and the battle probe finds the open menu when the two cursors are in different rows.
+
 ### Build: ranges that stay untouched
 - `glyphwerk l10n build --keep START-END` (and `keep_ranges` in `build_rom`) keeps relocated text out of a file range. Blank tiles are `0xFF` as well; in one hack, text had landed in a help window's picture.
 - `glyphwerk.flow` no longer reads the `\pk` of `\pk\mn` as a page break.

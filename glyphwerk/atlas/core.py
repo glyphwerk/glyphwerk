@@ -89,7 +89,7 @@ def connect(path: str | Path, *, readonly: bool = False) -> sqlite3.Connection:
     if not path.exists():
         raise AtlasError(f"atlas not found: {path} (run 'glyphwerk atlas init' first)")
     if readonly:
-        conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     else:
         conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
@@ -426,10 +426,10 @@ def import_jsonl(conn: sqlite3.Connection, project: str, lines: Iterable[str], *
             if table in UPSERT_KEYS:
                 _upsert(conn, table, row)
             else:
-                verb = "INSERT OR IGNORE" if table in ("coverage", "text_link") else "INSERT"
-                if table == "vote":
-                    verb = "INSERT OR REPLACE"
-                cur = conn.execute(f"{verb} INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                verb = "INSERT OR REPLACE" if table == "vote" else "INSERT"
+                # Only a duplicate may be skipped. OR IGNORE would also swallow rows that break a CHECK.
+                skip = " ON CONFLICT DO NOTHING" if table in ("coverage", "text_link") else ""
+                cur = conn.execute(f"{verb} INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))}){skip}",
                                    tuple(row.values()))
                 if table == "evidence":
                     for link in links:
@@ -499,7 +499,7 @@ def check(conn: sqlite3.Connection, project: str, gendered_words: Iterable[str] 
     missing = []
     rows = conn.execute(
         "SELECT r.label, t.address, t.status, c.event, c.speaker, c.speaker_gender, c.tone "
-        "FROM text t JOIN rom r ON r.id = t.rom_id JOIN context c ON c.text_id = t.id "
+        "FROM text t JOIN rom r ON r.id = t.rom_id LEFT JOIN context c ON c.text_id = t.id "
         "WHERE r.project_id = ? AND t.status IN ('reviewed', 'final') "
         f"AND coalesce(c.event, '') NOT IN ({', '.join('?' * len(SPOKEN_EXCLUDED))}) "
         "ORDER BY r.id, t.address", (project, *SPOKEN_EXCLUDED))

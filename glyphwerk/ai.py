@@ -70,10 +70,16 @@ STRATEGIES = {"priority", "spread", "quota"}
 
 
 def _is_loopback(url: str) -> bool:
+    import ipaddress
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "").lower()
-    return host in LOOPBACK_HOSTS or host.startswith("127.")
+    if host in LOOPBACK_HOSTS:
+        return True
+    try:  # "127.0.0.1.example.com" is a name on the internet, not an address
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def file_sha256(path: str | Path) -> str:
@@ -343,7 +349,8 @@ class Router:
                     answers = parse_answer(text)
                 except ValueError:  # models garble an answer now and then; ask the same one again, once
                     answers = parse_answer(self.caller(self.specs[name], prompt, system=system))
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            except (OSError, RuntimeError, ValueError, LookupError, TypeError, AttributeError,
+                    subprocess.SubprocessError) as exc:  # the last three: a 200 answer without choices or content
                 with self._cond:
                     self._busy[name] -= 1
                     self._streak[name] = self.failure_limit if isinstance(exc, QuotaExhausted) else self._streak[name] + 1

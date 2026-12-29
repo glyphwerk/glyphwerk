@@ -45,12 +45,16 @@ class BattleProbe:
 
 
 def probe_direction(action_cursor: int, move_cursor: int) -> str:
-    """Choose a 2x2 probe tap direction that will not clamp on a remembered bottom-row cursor."""
+    """Choose a 2x2 probe tap that moves the cursor whichever of the two menus is open.
+
+    Same row: up or down. Same column: left or right. On a diagonal no single tap moves both,
+    so the move cursor decides, because it is the one that is remembered between turns.
+    """
     if not (0 <= action_cursor <= 3 and 0 <= move_cursor <= 3):
         raise ValueError("cursors must be in 0..3")
-    if move_cursor >= 2 or action_cursor >= 2:
-        return "up"
-    return "down"
+    if action_cursor // 2 != move_cursor // 2 and action_cursor % 2 == move_cursor % 2:
+        return "left" if move_cursor % 2 else "right"
+    return "up" if move_cursor >= 2 else "down"
 
 
 def safe_battle_keys(

@@ -159,6 +159,8 @@ class WorldGraph:
         for d_key, (dx, dy) in DIRS.items():
             nx, ny = x + dx, y + dy
             if 0 <= nx < w and 0 <= ny < h:
+                if self.is_npc_blocking(b, m, nx, ny):
+                    continue  # also on a door: nobody walks through a person
                 if (b, m, nx, ny) in self.warps:
                     out.append(RouteStep("warp", d_key, self.warps[(b, m, nx, ny)]))
                 elif (b, m, nx, ny) in self.script_warps:
