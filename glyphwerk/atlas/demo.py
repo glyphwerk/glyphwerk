@@ -79,7 +79,7 @@ def demo_rows(*, texts: int = 300, seed: int = 1, rom: str = DEMO_ROM_LABEL) -> 
         text = {"table": "text", "rom": rom, "address": address, "key": f"demo.{index:05d}", "source": source,
                 "status": status, "machine": machine, "origin": "ai" if machine else "demo",
                 "category": {"person": "dialogue", "sign": "sign", "menu": "menu"}[kind],
-                "window_name": "menu" if kind == "menu" else "msgbox_standard",
+                "window_name": "menu_compact" if kind == "menu" else "msgbox_standard",
                 "byte_length": len(source) + 1, "max_bytes": len(source) + 1}
         if status != "untranslated":
             text["target"] = german
